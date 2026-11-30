@@ -44,6 +44,29 @@ At that point the register holds the slot address: the compiler automatically in
 while <code>&amp;ch</code> directly yields the slot address. When a macro performs textual substitution it must be aware of this layer,
 otherwise it will store an address as if it were a value. For the language-level semantics, see the <a href="../02_sla_lang/06_ownership.html">Ownership and Lifetimes</a> page.</div>
 
+<h2>The alloc Register Is the Allocation Root: Drop Means free</h2>
+<p>The pointer register returned by <code>alloc</code> is not a view or handle onto some block — it <em>is</em> the
+<strong>allocation root (the malloc root)</strong> of that heap block: ownership of the block is attached to the register itself.
+Releasing it with <code>!p</code> frees the whole heap block, exactly like calling <code>free</code> on the pointer returned by <code>malloc</code>.
+The root register is affine: dropped exactly once — a second <code>!p</code> reports <code>UseAfterMove</code> (1009);
+never dropping it reports <code>MemoryLeak</code> (1012) at the exit.</p>
+<p>Conversely, <strong>a register not produced directly by <code>alloc</code> is not an allocation root</strong>. An interior pointer
+derived with <code>ptr_add</code> (the <code>InteriorPtr</code> bit in the capability mask) merely points into the block:
+<code>!q</code> ends its own lifetime only, <strong>does not free the block, and does not discharge the root's obligation</strong> —
+dropping only <code>q</code> still reports <code>MemoryLeak</code> at the exit (charged to the root); dropping only <code>p</code>
+while <code>q</code> is still live reports <code>MemoryLeak</code> as well (charged to <code>q</code>). Release derived registers first, drop the root last:</p>
+<pre><code>    p = alloc 16            # p is the allocation root of these 16 bytes
+    store p+0, 42 as i64
+    q = ptr_add p, 8        # q is an interior pointer, not an allocation root
+    store q+0, 7 as i64
+    !q                      # ends q's own lifetime only; does not free the block
+    !p                      # frees the whole heap block (equivalent to free(p))
+    return 0</code></pre>
+<div class="note"><span class="label">Note for frontend authors</span>A frontend that generates drops must track the allocation root of every heap value
+and emit a free-semantics drop only for the root; dropping an alloc root as if it were an ordinary value frees the whole block
+while its owner still holds it. The TSSLA transpiler therefore routes all allocations through the <code>@__ts_alloc</code> wrapper,
+avoiding direct mishandling of alloc roots.</div>
+
 <h2>The Five-Symbol Contract</h2>
 <table>
 <tr><th>Symbol</th><th>Meaning</th><th>Typical form</th></tr>

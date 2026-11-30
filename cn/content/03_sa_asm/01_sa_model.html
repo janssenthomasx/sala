@@ -44,6 +44,28 @@
 <code>&amp;ch</code> 则直接得到槽地址。宏做文本替换时必须感知这一层，
 否则会把地址当成值存入。语言层语义见 <a href="../02_sla_lang/06_ownership.html">所有权：取地址与栈驻留</a>。</div>
 
+<h2>alloc 寄存器就是分配根：drop 即 free</h2>
+<p><code>alloc</code> 返回的指针寄存器不是指向某块内存的视图或句柄——它本身就是这块堆内存的
+<strong>分配根（malloc 根）</strong>：这块内存的所有权直接系于该寄存器。对它执行释放
+<code>!p</code>，即释放整块堆内存，等价于对 <code>malloc</code> 返回的指针调用 <code>free</code>。
+根寄存器是仿射的：一生只能 drop 一次——第二次 <code>!p</code> 报 <code>UseAfterMove</code>（1009）；
+一直不 drop、留到函数出口，则报 <code>MemoryLeak</code>（1012）。</p>
+<p>反过来，<strong>不是 <code>alloc</code> 直产的寄存器都不是分配根</strong>。例如 <code>ptr_add</code>
+派生的内部指针（能力掩码中的 <code>InteriorPtr</code> 位）只是指向块内偏移的指针：对它 <code>!q</code>
+只结束它自身的生命周期，<strong>不释放堆块、也不解除根的释放义务</strong>——只 <code>!q</code> 不
+<code>!p</code>，出口仍报 <code>MemoryLeak</code>（记在根名下）；只 <code>!p</code> 而留着 <code>q</code>
+活跃，同样报 <code>MemoryLeak</code>（记在 <code>q</code> 名下）。正确顺序是先释放派生寄存器、最后 drop 根：</p>
+<pre><code>    p = alloc 16            # p 是这 16 字节的分配根
+    store p+0, 42 as i64
+    q = ptr_add p, 8        # q 是内部指针，不是分配根
+    store q+0, 7 as i64
+    !q                      # 只结束 q 自身，不释放堆块
+    !p                      # 释放整块堆内存（等价于 free(p)）
+    return 0</code></pre>
+<div class="note"><span class="label">前端作者注意</span>生成 drop 的前端必须追踪每个堆值的分配根，
+只对根发出带 free 语义的 drop；把 alloc 根当作普通值随手 drop，会在所有者仍持有该块时提前释放整块内存。
+TSSLA 转译器即为此把分配统一改走 <code>@__ts_alloc</code> 包装，避开对 alloc 根的直接误操作。</div>
+
 <h2>五符号契约</h2>
 <table>
 <tr><th>符号</th><th>含义</th><th>典型形态</th></tr>
