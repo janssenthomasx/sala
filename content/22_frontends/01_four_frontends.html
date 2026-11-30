@@ -1,0 +1,173 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Four Frontends, One SLA Core</title>
+<link rel="stylesheet" href="../../assets/help.css">
+</head>
+<body class="topic">
+<div class="topic-header">The Four Frontends and Unified Extensions &gt; Four Frontends, One SLA Core</div>
+<h1>Four Frontends, One SLA Core</h1>
+
+<p>SLA no longer has a single way in. Four frontends translate four
+source languages into SLA: <strong>psa</strong> from Python,
+<strong>gsa</strong> from Go, <strong>tsa</strong> from TypeScript,
+and <strong>esa</strong> from Erlang. Each frontend is exactly one
+translator. Everything after translation — the checker, sa_std, the
+backends — is shared by all four, and is written once. This chapter
+records what the four frontends are, the unified source-file
+extensions adopted on 2026-11-30, and why the family exists at all.
+All status figures are as measured on 2026-11-30.</p>
+
+<h2>1. The four frontends</h2>
+
+<table>
+<tr><th>Short name</th><th>Source language</th><th>Implementation</th><th>Status on 2026-11-30</th></tr>
+<tr><td>psa</td><td>Python</td><td><code>layola13/sapy</code> (Rust)</td>
+<td>Acceptance harness fully green, PASS 21 / FAIL 0 at main
+<code>d28760c</code>; diagnostics humanisation in progress
+(271 entries, rewritten in batches).</td></tr>
+<tr><td>gsa (gosla)</td><td>Go</td><td><code>layola13/gosa</code> (Rust)</td>
+<td>Gate 0 closed, including a 100% current-head resit; gate 1
+standard-library census at 115/180.</td></tr>
+<tr><td>tsa (tssla)</td><td>TypeScript</td><td><code>layola13/tsgosa</code> (translator in <code>tssla/</code>)</td>
+<td>Semantics decided 9/9 before opening; gate 0 fields F1/F3/F4
+pass, F2 still blocked; negative examples 9/9 rejected loudly.</td></tr>
+<tr><td>esa</td><td>Erlang</td><td><code>erlsa</code> work repository (Rust workspace)</td>
+<td>Gate 0 passed on its first day (2026-11-30): exam set 8/8,
+<code>@test</code> 7/7, byte comparisons 6/6; the Rust rewrite is
+gate 1's first item.</td></tr>
+</table>
+
+<p>The short names are the working vocabulary of the whole project:
+reports, task assignments, and this book use psa / gsa / tsa / esa
+directly. The newest of the four, esa, was renamed from its working
+title <em>eta</em> on 2026-11-30 so that all four names share one
+shape: source-language initial + <em>sa</em>.</p>
+
+<h2>2. One extension per frontend: .psa / .tsa / .gsa / .esa</h2>
+
+<p>From 2026-11-30, source files in the four frontends' corpora,
+exam sets, and tooling carry the frontend's own extension:</p>
+
+<table>
+<tr><th>Extension</th><th>Frontend</th><th>File content</th></tr>
+<tr><td><code>.psa</code></td><td>psa</td><td>Python source</td></tr>
+<tr><td><code>.gsa</code></td><td>gsa</td><td>Go source</td></tr>
+<tr><td><code>.tsa</code></td><td>tsa</td><td>TypeScript source</td></tr>
+<tr><td><code>.esa</code></td><td>esa</td><td>Erlang source</td></tr>
+</table>
+
+<p>The extension is the same word as the short name, so a file
+announces both its frontend and its source language at a glance —
+no opening the file, no guessing from the directory. Corpora, exam
+sets, and toolchain file recognition follow this one convention
+across all four lines; each line renamed its own tree mechanically,
+and the rename changes no landed result. Translated output is
+uniform too: every frontend emits SLA (<code>.sla</code>), and no
+frontend emits SA directly.</p>
+
+<h2>3. Why four frontends: everything converges on SLA</h2>
+
+<p>The alternative to this family is four toolchains: a checker,
+a standard library, and backends rebuilt per language. The family
+pays the translation cost once per language and the
+infrastructure cost once, period. A defect fixed in the SLA
+checker is fixed for Python, Go, TypeScript, and Erlang programs
+in the same commit; a sa_std addition is immediately available to
+all four ecosystems. The frontends are deliberately thin — a
+translator plus a per-language standard-surface mapping — because
+everything they would otherwise duplicate already exists below
+them.</p>
+
+<h2>4. Each frontend brings an ecosystem in</h2>
+
+<ul>
+<li><strong>psa</strong> brings Python's scripting and data world:
+the programs people already write to glue, automate, and analyse.</li>
+<li><strong>gsa</strong> brings Go's concurrency-and-services world:
+goroutine-shaped servers and command-line infrastructure, with the
+Go standard library as its census target (the gate 1 count above
+is exactly that census).</li>
+<li><strong>tsa</strong> brings TypeScript's web-frontend world —
+the largest body of application code written today — under a
+checked target it natively lacks.</li>
+<li><strong>esa</strong> brings Erlang's actor model and its
+telecom-grade reliability tradition: message-passing processes
+whose failure semantics were settled by decades of production
+use.</li>
+</ul>
+
+<h2>5. Frontends are the base layer's discovery engine</h2>
+
+<p>Four languages' semantics pressing on one SLA core find defects
+that no single language would have produced. This is not a slogan;
+each frontend has already done it:</p>
+
+<ul>
+<li><strong>psa found a place-write defect.</strong> psa's runtime
+had to write <code>Vec</code> element fields one field at a time
+because compound place writes (<code>vec[i].field = x</code>) were
+defective in the compiler. The base fix (unified place-write,
+"Form 4") landed in the compiler; psa then removed its workaround,
+restored the original single-assignment form, and re-passed its
+harness 21/0 with a failure name set identical to the baseline
+(sapy <code>d28760c</code>).</li>
+<li><strong>tsa found the any-escape surface.</strong> TypeScript's
+<code>any</code> slipped past the translator's checks in three
+different ways — a build trap, a silent wrong answer, and a
+runtime segfault — documented in full in chapter 21 of this book.
+The equality and <code>instanceof</code> holes are closed; the
+index-access hole is being closed by a full any-escape census.</li>
+<li><strong>gsa found surface gaps in the standard mapping.</strong>
+Its gate 1 census registered gaps that single-language work had
+not surfaced, among them string-keyed maps
+(<code>GOSLA-MAP-STRKEY</code>) and a set of string-utility exam
+gaps — each registered as a named item instead of being silently
+worked around.</li>
+<li><strong>esa is pressing the actor primitives — and has already
+found base defects.</strong> Erlang's actor semantics forced the
+question of base-level actor primitives; the ruling (vote G3) is a
+hybrid gate: gate 0 ships a sequential simulation subset, loudly
+labelled as simulation (diagnostic 3001), and true actor
+primitives are a separate base-layer line. The same gate 0 also
+layered the f64 shortest-printing gap (G1) to the compiler's
+emission sites and the host runtime, and registered a further
+base defect (G2) with a corpus — findings recorded in the erlsa
+repository's own RESULT file.</li>
+</ul>
+
+<p>The pattern generalises: the frontend corpus is the cheapest
+defect-discovery instrument the base layer has, because each new
+language arrives with a semantics the core has never been tested
+against.</p>
+
+<h2>6. Semantic differences are decided explicitly, never drifted into</h2>
+
+<p>Every frontend meets constructs its target cannot represent.
+The family rule is: decide once, in the open, and reject the rest
+loudly — no silent dialect drift. tsa's nine semantic questions
+were all decided before its gate 0 opened: <code>number</code> is
+a single f64 track, <code>bigint</code> is rejected at source,
+<code>any</code> is rejected by default behind an explicit gate.
+psa's stance is the same shape: the dynamic layer follows Python,
+the static layer follows SLA, and unsupported constructs are
+rejected loudly rather than silently re-meaned. esa labels its
+actor simulation as simulation instead of letting users believe
+they have concurrency. A frontend that quietly changes the source
+language's meaning has failed at its one job.</p>
+
+<h2>7. A repeatable pattern, not four one-offs</h2>
+
+<p>The four lines run the same operating pattern: exam-driven
+gates (real programs translated and compared against the native
+runtime, gate by gate), unified naming, unified extensions,
+fail-before/pass-after corpora for every defect, and landings
+verified name-by-name rather than by counts. The proof that the
+pattern — not any individual — carries the weight is esa: it was
+built by Beacon, the family's newest member, following the same
+gate discipline, and passed its gate 0 on its first day. A fifth
+frontend would start from this chapter, not from a blank page.</p>
+
+</body>
+</html>

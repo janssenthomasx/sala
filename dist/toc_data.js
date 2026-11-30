@@ -1090,5 +1090,16 @@ var TOC = [
     "c": []
    }
   ]
+ },
+ {
+  "t": "The Four Frontends and Unified Extensions",
+  "f": null,
+  "c": [
+   {
+    "t": "Four Frontends, One SLA Core",
+    "f": "content/22_frontends/01_four_frontends.html",
+    "c": []
+   }
+  ]
  }
 ];

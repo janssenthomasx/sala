@@ -1,0 +1,137 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>四个新前端与统一扩展名</title>
+<link rel="stylesheet" href="../../assets/help.css">
+</head>
+<body class="topic">
+<div class="topic-header">四个新前端与统一扩展名 &gt; 四前端、一颗 SLA 内核</div>
+<h1>四前端、一颗 SLA 内核</h1>
+
+<p>SLA 的入口不再只有一条。四个前端把四种源语言翻译进 SLA：
+<strong>psa</strong> 译 Python、<strong>gsa</strong> 译 Go、
+<strong>tsa</strong> 译 TypeScript、<strong>esa</strong> 译
+Erlang。每个前端就是一个翻译器；翻译之后的一切——检查器、
+sa_std、各后端——由四端共用、只写一遍。本章记录四前端的现状、
+2026-11-30 定下的统一源文件扩展名，以及这个家族存在的意义。
+文中进度数字均为 2026-11-30 实测口径。</p>
+
+<h2>1. 四个前端</h2>
+
+<table>
+<tr><th>简称</th><th>源语言</th><th>实现仓</th><th>2026-11-30 状态</th></tr>
+<tr><td>psa</td><td>Python</td><td><code>layola13/sapy</code>（Rust）</td>
+<td>验收 harness 全绿，PASS 21 / FAIL 0（main <code>d28760c</code>）；
+诊断人话化进行中（271 条，分批改写）。</td></tr>
+<tr><td>gsa（gosla）</td><td>Go</td><td><code>layola13/gosa</code>（Rust）</td>
+<td>门 0 已收口（含现头补考 100%）；门 1 标准库普查 115/180。</td></tr>
+<tr><td>tsa（tssla）</td><td>TypeScript</td><td><code>layola13/tsgosa</code>（翻译器在 <code>tssla/</code>）</td>
+<td>语义 9/9 开工前定案；门 0 考场 F1/F3/F4 通过、F2 仍阻塞；
+负例 9/9 响亮拒绝。</td></tr>
+<tr><td>esa</td><td>Erlang</td><td><code>erlsa</code> 工作仓（Rust workspace）</td>
+<td>门 0 开工首日通过（2026-11-30）：考试集 8/8、<code>@test</code>
+7/7、逐字节比对 6/6；Rust 重写是门 1 第一件。</td></tr>
+</table>
+
+<p>简称是全项目的日常词汇：汇报、派单与本书都直接用
+psa / gsa / tsa / esa。四端里最新的 esa 于 2026-11-30 由工作名
+<em>eta</em> 改名，使四个名字同形：源语言首字母 + <em>sa</em>。</p>
+
+<h2>2. 一端一扩展名：.psa / .tsa / .gsa / .esa</h2>
+
+<p>2026-11-30 起，四端的语料、考试与工具链里的源文件一律带
+前端自己的扩展名：</p>
+
+<table>
+<tr><th>扩展名</th><th>前端</th><th>文件内容</th></tr>
+<tr><td><code>.psa</code></td><td>psa</td><td>Python 源文件</td></tr>
+<tr><td><code>.gsa</code></td><td>gsa</td><td>Go 源文件</td></tr>
+<tr><td><code>.tsa</code></td><td>tsa</td><td>TypeScript 源文件</td></tr>
+<tr><td><code>.esa</code></td><td>esa</td><td>Erlang 源文件</td></tr>
+</table>
+
+<p>扩展名与简称同形：看一眼文件名就知道它属于哪个前端、源语言
+是什么，不用打开文件、不用猜目录。语料、考试、工具链文件识别
+四线同一套约定；各线在自己树里机械改名，不改变任何已落地结论。
+产物同样统一：每个前端只输出 SLA（<code>.sla</code>），没有任何
+前端直出 SA。</p>
+
+<h2>3. 四个前端的意义之一：一切归 SLA</h2>
+
+<p>另一条路是四套工具链：每种语言各重做一遍检查器、标准库与
+后端。这个家族只付一次翻译成本（每种语言一份）和一次基础设施
+成本（总共一份）。SLA 检查器里修掉的一个缺陷，同一笔提交同时
+修好 Python、Go、TypeScript、Erlang 四种程序；sa_std 新增的
+能力，四端生态立即可用。前端刻意做薄——一个翻译器加一层
+源语言标准面映射——因为它们本会重复造的东西，下面全都有了。</p>
+
+<h2>4. 意义之二：各带一个生态进来</h2>
+
+<ul>
+<li><strong>psa</strong> 带进来 Python 的脚本与数据世界：人们
+已经在写的胶水、自动化与分析程序。</li>
+<li><strong>gsa</strong> 带进来 Go 的并发与服务世界：goroutine
+形态的服务端与命令行基础设施；门 1 的计数就是以 Go 标准库为
+靶的普查。</li>
+<li><strong>tsa</strong> 带进来 TypeScript 的 Web 前端世界——
+当今存量最大的应用代码——并把它放到它原生没有的受检目标上。</li>
+<li><strong>esa</strong> 带进来 Erlang 的 actor 模型与电信级
+可靠传统：消息传递进程，其失败语义由数十年生产实践定型。</li>
+</ul>
+
+<h2>5. 意义之三：前端是底座的发现引擎</h2>
+
+<p>四种语言的语义同时压同一颗 SLA 内核，能撞出任何单一语言
+都撞不出的缺陷。这不是口号——四端都已经撞出过实据：</p>
+
+<ul>
+<li><strong>psa 撞出 place-write 缺陷。</strong>psa 的运行时
+一度只能把 <code>Vec</code> 元素逐字段写，因为复合场所写
+（<code>vec[i].field = x</code>）在编译器里是坏的。底座修复
+（统一 place-write，Form 4）落地后，psa 撤掉绕法、恢复单赋值
+原形，harness 复过 21/0 且失败名集与基线逐名一致
+（sapy <code>d28760c</code>）。</li>
+<li><strong>tsa 撞出 any 逃逸面。</strong>TypeScript 的
+<code>any</code> 以三种方式绕过翻译器检查——构建陷阱、静默
+错答、运行时段错误——全过程见本书第 21 章。相等与
+<code>instanceof</code> 两洞已关；下标洞正由 any 逃逸面全量
+普查收口。</li>
+<li><strong>gsa 撞出标准面缺口。</strong>门 1 普查登记了单语言
+工作没暴露过的缺口，其中包括字符串键 map
+（<code>GOSLA-MAP-STRKEY</code>）与一组 stringutil 考试缺口——
+每项都登记成有名有姓的条目，而不是静默绕过去。</li>
+<li><strong>esa 正在压 actor 原语——而且已经撞出底座缺陷。</strong>
+Erlang 的 actor 语义把「底座 actor 原语」逼成必须回答的问题；
+裁决（投票 G3）是混合门：门 0 先交顺序模拟子集并响亮标注为
+模拟（诊断码 3001），真正的 actor 原语另立底座线。同一个门 0
+还把 f64 最短打印缺口（G1）定层到编译器发射面与 host 运行时，
+并登记了又一个底座缺陷（G2）附语料——结论都记在 erlsa 仓
+自己的 RESULT 文件里。</li>
+</ul>
+
+<p>规律可以推广：前端语料是底座最便宜的缺陷发现仪器，因为每种
+新语言带来的语义，都是这颗内核从未被考过的。</p>
+
+<h2>6. 意义之四：语义差异显式定案，不搞静默漂移</h2>
+
+<p>每个前端都会遇到目标表示不了的构造。家族规矩是：一次定清、
+公开定清，其余响亮拒绝——绝不静默漂移成方言。tsa 的九个语义
+问题在门 0 开考前全部定案：<code>number</code> 只走 f64 单轨、
+<code>bigint</code> 源级拒绝、<code>any</code> 默认拒绝加显式门。
+psa 同形：动态层随 Python、静态层随 SLA，不支持的构造响亮
+拒绝而不是悄悄改义。esa 把 actor 模拟标注为模拟，不让用户误以为
+拿到了真并发。一个会悄悄改变源语言语义的前端，恰恰没做好它
+唯一的工作。</p>
+
+<h2>7. 意义之五：家族可复制</h2>
+
+<p>四条线跑同一套模式：考试驱动的门禁（真实程序翻译后与原生
+运行时逐项对拍，一门一门过）、统一命名、统一扩展名、每个缺陷
+一份 fail-before/pass-after 语料、落地按名字集验收而不是只看
+计数。证明「扛事的是模式而不是个人」的，是 esa：它由大家庭
+最新的成员 Beacon 照同一套门禁纪律建成，门 0 开工首日通过。
+第五个前端会从本章出发，而不是从一张白纸出发。</p>
+
+</body>
+</html>

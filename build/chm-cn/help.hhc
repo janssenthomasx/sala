@@ -1702,6 +1702,22 @@
 </OBJECT>
 </UL>
 </UL>
+<UL>
+<LI> <OBJECT type="text/site properties">
+<param name="ImageNumber" value="11">
+</OBJECT>
+<LI> <OBJECT type="text/sitemap"><param name="Name" value="四个新前端与统一扩展名">
+<param name="Local" value="../../dist/cn/content/22_frontends/01_four_frontends.html">
+</OBJECT>
+<UL>
+<LI> <OBJECT type="text/site properties">
+<param name="ImageNumber" value="11">
+</OBJECT>
+<LI> <OBJECT type="text/sitemap"><param name="Name" value="四个新前端与统一扩展名">
+<param name="Local" value="../../dist/cn/content/22_frontends/01_four_frontends.html">
+</OBJECT>
+</UL>
+</UL>
 </UL>
 </BODY>
 </HTML>

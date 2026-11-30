@@ -1090,5 +1090,16 @@ var TOC = [
     "c": []
    }
   ]
+ },
+ {
+  "t": "四个新前端与统一扩展名",
+  "f": null,
+  "c": [
+   {
+    "t": "四个新前端与统一扩展名",
+    "f": "content/22_frontends/01_four_frontends.html",
+    "c": []
+   }
+  ]
  }
 ];
