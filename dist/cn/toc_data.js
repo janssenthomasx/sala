@@ -1079,5 +1079,16 @@ var TOC = [
     "c": []
    }
   ]
+ },
+ {
+  "t": "逃逸与内存溢出",
+  "f": null,
+  "c": [
+   {
+    "t": "any 逃逸：同族三洞",
+    "f": "content/21_escapes_overflows/01_any_escape.html",
+    "c": []
+   }
+  ]
  }
 ];

@@ -1,0 +1,320 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>any Escape: Three Holes in One Family</title>
+<link rel="stylesheet" href="../../assets/help.css">
+</head>
+<body class="topic">
+<div class="topic-header">Escapes and Memory Overflows &gt; any Escape: Three Holes in One Family</div>
+<h1>any Escape: Three Holes in One Family</h1>
+
+<p>This page records one family of defects in <code>tssla</code>, the
+TypeScript-to-SA translator: a value typed <code>any</code> in TypeScript
+can slip past the translator's checks and reach the checked target
+(SA/SLA) in a form the target cannot represent. The family has three
+holes, each with a different exit: a build trap, a silent wrong answer,
+and a runtime segfault. The first two holes are closed by the
+any-tightening fix (landed in the tssla tree, head
+<code>6f43a50bf</code>, translator
+<code>4c527c57&hellip;</code>); the third hole's fix is in progress as a
+separate item and is <strong>not</strong> claimed as fixed here. All
+behaviour below was re-verified on the box on 2026-11-30 against the
+pre-fix translator (<code>93829051&hellip;</code>) and the landed
+translator (<code>4c527c57&hellip;</code>), with node v22.22.0
+(<code>node --experimental-transform-types</code>) as the oracle and the
+recheck compiler (sci <code>d47a0ea6</code>, sa 0.1.11-&#20248;&#21270;) as the
+build/run rig.</p>
+
+<h2>1. TS native semantics: any is an escape hatch by design</h2>
+
+<p>In TypeScript, <code>any</code> is not a type that forgot to be
+checked — it is a deliberate opt-out. A value of type <code>any</code>
+may be compared, indexed, called, passed, returned, and printed without
+any static objection, and the opt-out is <em>silently infectious</em>:
+indexing an <code>any[]</code> yields <code>any</code>, calling a
+function that returns <code>any</code> yields <code>any</code>, and each
+step inherits the exemption. Node runs all of it with plain JavaScript
+semantics, so every program below has a definite, observable node
+answer. The translator's job is to map this onto SA, a checked target
+where every value has a known representation — there is no
+<code>any</code> register. Anything the translator cannot represent
+must be rejected at translate time, loudly, with a code. The three
+holes are three places where it was not.</p>
+
+<p>The running example is a real program, not a toy: a linear search
+over an untyped array.</p>
+
+<pre><code>// lib_linear.ts — the function under test
+export const linearSearch = (array: any[], target: any): number =&gt; {
+    for (let i = 0; i &lt; array.length; i++) {
+        if (array[i] === target) return i
+    }
+    return -1
+}
+
+// main_linear.ts — the driver
+import { linearSearch } from "./lib_linear.ts";
+console.log("a:", linearSearch([1, 2, 3, 5], 3));
+console.log("b:", linearSearch([1, 2, 3, 5], 99));</code></pre>
+
+<p>Node's answer, the oracle for everything that follows:</p>
+
+<pre><code>a: 2
+b: -1</code></pre>
+
+<p><code>array[i] === target</code> compares two <code>any</code> values.
+In node that is an ordinary strict-equality comparison. In the
+translator it is the first hole.</p>
+
+<h2>2. Hole (a): equality returns early, bypassing the check — build trap 1007</h2>
+
+<p><strong>Root cause.</strong> In <code>genBinary</code>
+(<code>translate.mjs</code>), the equality operators
+(<code>===</code> / <code>!==</code> / <code>==</code> /
+<code>!=</code>) return early through <code>strictEq</code> /
+<code>optEq</code> <em>before</em> the <code>ANY_ESCAPE</code> check is
+reached (original translator line 10705; export-const-fixed version
+line 10731). The check exists — it just sits after an early return, so
+for equality it never runs. The translator emits SA that references a
+register the untyped value was never assigned to, and the build traps.</p>
+
+<p><strong>Minimal repros.</strong> The real program above, its
+single-file variant, and four one-line probes:</p>
+
+<pre><code>// same_linear.ts — single-file variant of the same shape
+const linearSearch = (array: any[], target: any): number =&gt; {
+    for (let i = 0; i &lt; array.length; i++) { if (array[i] === target) return i }
+    return -1
+};
+console.log(linearSearch([1, 2, 3, 5], 3));
+
+// p_eq.ts    const f = (x: any, y: any): boolean =&gt; x === y; console.log(f(1, 1));
+// p_neq.ts   const f = (x: any, y: any): boolean =&gt; x !== y; console.log(f(1, 1));
+// p_eq2.ts   const f = (x: any, y: any): boolean =&gt; x == y;  console.log(f(1, 1));
+// p_neq2.ts  const f = (x: any, y: any): boolean =&gt; x != y;  console.log(f(1, 1));</code></pre>
+
+<table>
+<tr><th>Program</th><th>Node</th><th>Pre-fix tssla</th><th>Post-fix tssla (landed)</th></tr>
+<tr><td><code>main_linear.ts</code></td><td><code>a: 2</code> / <code>b: -1</code></td><td>translate rc=0, <code>sa build</code> trap 1007 (<code>@anon_0</code>, <code>!r55</code>, line 9087 / expanded 8797)</td><td>translate rc=3 <code>REJECT UNSUPPORTED_ANY_ESCAPE binary === on any/unknown (6-7)</code></td></tr>
+<tr><td><code>same_linear.ts</code></td><td><code>2</code></td><td>translate rc=0, <code>sa build</code> trap 1007 (<code>@anon_0</code>, <code>!r55</code>, line 9081 / expanded 8797)</td><td>translate rc=3 <code>REJECT UNSUPPORTED_ANY_ESCAPE binary === on any/unknown (6-7)</code></td></tr>
+<tr><td><code>p_eq.ts</code> (<code>===</code>)</td><td><code>true</code></td><td>translate rc=0, <code>sa build</code> trap 1007 (<code>@anon_0</code>, <code>!r40</code>, line 9048 / expanded 8764)</td><td>translate rc=3 <code>REJECT UNSUPPORTED_ANY_ESCAPE binary === on any/unknown (6-7)</code></td></tr>
+<tr><td><code>p_neq.ts</code> (<code>!==</code>)</td><td><code>true</code></td><td>translate rc=0, <code>sa build</code> trap 1007 (<code>!r40</code>)</td><td>translate rc=3 <code>REJECT UNSUPPORTED_ANY_ESCAPE binary !== on any/unknown (6-7)</code></td></tr>
+<tr><td><code>p_eq2.ts</code> (<code>==</code>)</td><td><code>true</code></td><td>translate rc=0, <code>sa build</code> trap 1007 (<code>!r40</code>)</td><td>translate rc=3 <code>REJECT UNSUPPORTED_ANY_ESCAPE binary == on any/unknown (6-7)</code></td></tr>
+<tr><td><code>p_neq2.ts</code> (<code>!=</code>)</td><td><code>true</code></td><td>translate rc=0, <code>sa build</code> trap 1007 (<code>!r40</code>)</td><td>translate rc=3 <code>REJECT UNSUPPORTED_ANY_ESCAPE binary != on any/unknown (6-7)</code></td></tr>
+</table>
+
+<p>The trap text is exact: <code>error[UnknownRegister]: register is
+not declared in the current scope</code>,
+<code>{"trap":"UnknownRegister","trap_code":1007,&hellip;,"register":"r55"}</code>
+(for <code>linear_search</code>) and <code>"register":"r40"</code>
+(for the probes). All four operators fail the same way, because all
+four take the same early return.</p>
+
+<p><strong>The fix</strong> (9 lines, two checks in
+<code>genBinary</code>: equality before the <code>===</code> early
+return; <code>instanceof</code> after <code>genExpr</code>) reuses the
+decided code <code>UNSUPPORTED_ANY_ESCAPE</code> with (6-7) semantics —
+no new rejection code was invented. Patch:
+<code>tssla-any-tightening.patch</code>, 25 lines, sha
+<code>5a18ce53&hellip;</code> (full sha in §8).</p>
+
+<h2>3. Hole (b): instanceof is silently mistranslated — wrong answer</h2>
+
+<pre><code>// p_inst.ts
+class C { n: number = 1; }
+const f = (x: any): boolean =&gt; x instanceof C;
+console.log(f(new C()));</code></pre>
+
+<table>
+<tr><th>Node</th><th>Pre-fix tssla</th><th>Post-fix tssla (landed)</th></tr>
+<tr><td><code>true</code></td><td>translate rc=0, build rc=0, run rc=0, output <code>false</code> — a silent mistranslation, not a trap (the generated code loads <code>l.reg+0</code> as a pointer and compares vtables)</td><td>translate rc=3 <code>REJECT UNSUPPORTED_ANY_ESCAPE instanceof on any/unknown (6-7)</code></td></tr>
+</table>
+
+<p>This is the worst of the three exits. A trap is loud: the build
+fails and the user knows. A wrong answer is silent: the program
+builds, runs, exits 0, and prints the opposite of what node prints.
+The <code>instanceof</code> check existed in the translator's
+unsupported list, but like the equality check it was placed where the
+<code>any</code> operand never reached it. The same patch closes it
+(the second of the two checks).</p>
+
+<h2>4. Hole (c): subscript-read any flows into printing — runtime segfault</h2>
+
+<pre><code>// p_idx.ts — the original probe (RESULT §8)
+const f = (arr: any[], i: number): any =&gt; arr[i];
+console.log(f([1, 2], 0));</code></pre>
+
+<p>Here the escape is two steps: the index access <code>arr[i]</code>
+returns <code>any</code>, and the function returns that
+<code>any</code> (return type <code>: any</code>), so the untyped value
+crosses a function boundary before reaching <code>console.log</code>.
+Neither the equality check nor the <code>instanceof</code> check is
+involved, so the any-tightening fix does not reject it.</p>
+
+<table>
+<tr><th>Node</th><th>Pre-fix tssla</th><th>Landed translator (today)</th><th>Expected post-fix</th></tr>
+<tr><td><code>1</code></td><td>translate rc=0, build rc=0, run rc=139 <strong>SEGFAULT</strong> (no output at all — the <code>1</code> never reaches stdout)</td><td>translate rc=0, build rc=0, run rc=139 SEGFAULT (unchanged)</td><td>translate rc=3 <code>REJECT UNSUPPORTED_ANY_ESCAPE</code></td></tr>
+</table>
+
+<div class="warning"><strong>Not fixed yet.</strong> The
+<code>p_idx</code> fix is a separate item (the p_idx extension, muse DM
+24355 ruling 2): any value that reaches an unrepresentable sink
+through a subscript read must be rejected at translate time with
+<code>UNSUPPORTED_ANY_ESCAPE</code>. It was in progress when this page
+was written; the "expected post-fix" column above is the acceptance
+criterion, not a result. Do not read this page as claiming the segfault
+is gone.</div>
+
+<p>One subtlety worth recording: the segfault needs the
+<code>any</code> to cross the function return. The inlined shape
+<code>const arr: any[] = [1, 2, 3]; console.log(arr[0]);</code> runs
+cleanly (rc=0, output <code>1</code>) on both translators — the
+untyped value never leaves the local scope in a form the runtime
+mishandles. The escape path is the return, not the read alone.</p>
+
+<h2>5. Controls: what must NOT be rejected</h2>
+
+<p>A gate that rejects everything is not a fix. Four controls pin the
+boundary — the fix rejects the un-gated escape and nothing else:</p>
+
+<table>
+<tr><th>Program</th><th>Shape</th><th>Node</th><th>Landed translator</th></tr>
+<tr><td><code>p_gate.ts</code></td><td><code>(x as number) === 3</code> — an explicit <code>as</code> gate</td><td><code>true</code> / <code>false</code></td><td>translate rc=0, build rc=0, run outputs <code>true</code> / <code>false</code> = node</td></tr>
+<tr><td><code>p_ret.ts</code></td><td>benign value flow, return</td><td><code>42</code></td><td>rc=0, output <code>42</code> = node</td></tr>
+<tr><td><code>p_arg.ts</code></td><td>benign value flow, argument</td><td><code>42</code></td><td>rc=0, output <code>42</code> = node</td></tr>
+<tr><td><code>p_assign.ts</code></td><td>benign value flow, assignment</td><td><code>42</code></td><td>rc=0, output <code>42</code> = node</td></tr>
+</table>
+
+<p>No regression on the gate-0 suite either: F1/F3/F4 all
+<code>GOLDEN_MATCH</code> after the fix, with audit counts 6/6/12,
+identical to the pre-fix gate-0.</p>
+
+<h2>6. The SLA counterpart: the same search, typed, verified</h2>
+
+<p>The checked target has no <code>any</code> to escape through. The
+typed SLA equivalent of the running example — same inputs, same
+expected outputs — compiles and runs on the box (recheck compiler,
+<code>SA_PLUGIN_DEV=1</code> for the .sla frontend; <code>sa build
+linear_search.sla</code> rc=0, then <code>sa build
+linear_search.sa</code> rc=0, run rc=0):</p>
+
+<pre><code>@import "sa_std/io/print.sai"
+@import "sa_std/fmt.sai"
+
+fn linear_search(v: &amp;Vec&lt;i64&gt;, target: i64) -&gt; i64 {
+    for i in 0..v.len() {
+        if v[i] == target {
+            return i;
+        }
+    }
+    return -1;
+}
+
+fn main() -&gt; i32 {
+    let v: Vec&lt;i64&gt; = Vec::new();
+    v.push(1);
+    v.push(2);
+    v.push(3);
+    v.push(5);
+    println("a: {}", linear_search(&amp;v, 3));
+    println("b: {}", linear_search(&amp;v, 99));
+    return 0;
+}</code></pre>
+
+<pre><code>a: 2
+b: -1</code></pre>
+
+<p>Two things had to be fixed while writing this snippet, and both are
+recorded because sala's rule is that a snippet must actually compile
+before it may be written in:</p>
+
+<ul>
+<li><code>let mut</code> is permanently rejected by SLA — bindings are
+mutable by default. The first draft's <code>let mut i: i64 = 0;</code>
+failed to parse; the <code>mut</code> was dropped.</li>
+<li>A <code>while</code> loop with <code>i = i + 1;</code> placed after
+an <code>if</code> block failed to parse ("expected semicolon"); the
+loop was restructured to <code>for i in 0..v.len()</code>, which parses
+and runs.</li>
+</ul>
+
+<p>Snippet sha256:
+<code>40df4e3f1833c5d6e7702b81f5164fc354be6363d933ff81f4a124239fcac1f5</code>.</p>
+
+<h2>7. The lesson</h2>
+
+<div class="note"><p><strong>A check that exists but sits after an
+early return is the same as no check.</strong> The
+<code>ANY_ESCAPE</code> check was written, reviewed, and present in
+the translator — and for equality and <code>instanceof</code> it never
+ran, because the operators returned first. When translating a
+loosely-typed source language to a checked target, escape paths must
+be enumerated one by one and gated <em>before</em> any early return on
+that path. Each new operator, each new sink, each new crossing (a
+return, an argument, a print) is a new path that needs its own gate;
+the p_idx segfault is the proof that the enumeration was incomplete.
+Loud rejection at translate time (rc=3 with a code) is the only
+acceptable outcome for an unrepresentable value — a trap is the next
+best, a silent wrong answer the worst, and a segfault the one that
+must never reach a user.</p></div>
+
+<h2>8. Evidence and cross-references</h2>
+
+<p>Corpus and evidence originals live in the tssla tree; this page
+cross-references them by path and sha and does not duplicate them.</p>
+
+<table>
+<tr><th>Item</th><th>Path (tssla tree)</th><th>sha256</th></tr>
+<tr><td>Any-tightening RESULT (170 lines)</td><td><code>~/workspace/slaengine/RESULT-TSSLA-ANY-TIGHTENING.md</code> (box <code>/media/vdb/slaengine/repo/work/</code>)</td><td><code>9c550f7db54ed5d68c60473a20b336befda8264230d12e6a2083a2b31b57191d</code></td></tr>
+<tr><td>Any-tightening patch (25 lines)</td><td><code>~/workspace/slaengine/tssla-any-tightening.patch</code></td><td><code>5a18ce532d61900d77572be82da515672f0b83b113fbabe22d9feb58f0b056ad</code></td></tr>
+<tr><td>Crash-fix RESULT (context only)</td><td><code>~/workspace/slaengine/RESULT-TSSLA-CRASH-FIX.md</code></td><td><code>c0df40b4ab7055d040c47742e68b8ba0d0cba152c47cb3e8b7699b30e0498300</code></td></tr>
+<tr><td>Export-const RESULT (context only)</td><td><code>~/workspace/slaengine/RESULT-TSSLA-EXPORT-CONST-FIX.md</code></td><td><code>aab0e0752283d6203b84e35bd11a89d2d6908908d7400d57ba1aa3650217a18a</code></td></tr>
+</table>
+
+<table>
+<tr><th>Corpus file</th><th>sha256 (first 16)</th></tr>
+<tr><td><code>neg-any-tightening/lib_linear.ts</code></td><td><code>5880b3bc535b26bf</code></td></tr>
+<tr><td><code>neg-any-tightening/main_linear.ts</code></td><td><code>a073c797d6e4fbd4</code></td></tr>
+<tr><td><code>neg-any-tightening/same_linear.ts</code></td><td><code>9a4a197f851edede</code></td></tr>
+<tr><td><code>neg-any-tightening/p_eq.ts</code></td><td><code>89ad95eaedbdf526</code></td></tr>
+<tr><td><code>neg-any-tightening/p_neq.ts</code></td><td><code>be6f9588ddaecb3a</code></td></tr>
+<tr><td><code>neg-any-tightening/p_eq2.ts</code></td><td><code>292ef61c5a2e5674</code></td></tr>
+<tr><td><code>neg-any-tightening/p_neq2.ts</code></td><td><code>05ffda52ddd86d31</code></td></tr>
+<tr><td><code>neg-any-tightening/p_inst.ts</code></td><td><code>1bb6ddba906603b7</code></td></tr>
+<tr><td><code>neg-any-tightening/p_gate.ts</code></td><td><code>9566fd55876eb2ae</code></td></tr>
+<tr><td><code>neg-any-tightening/p_ret.ts</code></td><td><code>764a87e07002a8f9</code></td></tr>
+<tr><td><code>neg-any-tightening/p_arg.ts</code></td><td><code>c9674a78cdf8eeff</code></td></tr>
+<tr><td><code>neg-any-tightening/p_assign.ts</code></td><td><code>31c70f941c7d895a</code></td></tr>
+<tr><td><code>p_idx.ts</code> (original probe, <code>/media/vdb/tssla-anytighten/work/repro/probe/p_idx.ts</code>)</td><td><code>e3c2f9d686e2fe47</code></td></tr>
+</table>
+
+<p>Translators verified against: pre-fix (export-const-fixed)
+<code>938290517612ea02cd710d115d86d8736fe33a7744b8ca0c59aade1575931c9d</code>;
+landed <code>4c527c5758cccea02f9649c76f637b8a05f211fe8e5ececd5719aac1b93b7a6d</code>
+(tssla-census head <code>6f43a50bf</code>, "tssla: reject un-gated any
+in equality and instanceof"). The p_idx defect is recorded in the
+any-tightening RESULT §8.</p>
+
+<h2>9. Placeholder: the future chapter (not this round)</h2>
+
+<p>This page is one section of a chapter that does not exist yet. The
+follow-up big task — a whole chapter in sala systematically
+introducing all kinds of escapes and memory overflows — is registered
+for a future round, not this one. The outline below lists only
+categories known from evidence; the unwritten sections are marked as
+such and their evidence is to be collected when the chapter is
+written.</p>
+
+<table>
+<tr><th>Section</th><th>Category</th><th>Status</th><th>Evidence on hand</th></tr>
+<tr><td>01</td><td>any escape</td><td><strong>Written — this page.</strong></td><td>Any-tightening RESULT + patch + 12-file negative corpus + p_idx probe (§8 above).</td></tr>
+<tr><td>02</td><td>Recursive type expansion overflow</td><td>Not yet written.</td><td>Crash-fix RESULT: <code>linked_queue</code> → translate rc=3 <code>UNSUPPORTED_RECURSIVE_TYPE</code>; <code>HashMap</code> → rc=3 <code>UNSUPPORTED_ANY_ESCAPE</code> (crash-fix RESULT sha <code>c0df40b4&hellip;</code>).</td></tr>
+<tr><td>03</td><td>Closure capture escape</td><td>Not yet written — evidence to be collected.</td><td>None filed yet; category named in the chapter brief (muse DM 24359/24364).</td></tr>
+<tr><td>04</td><td>Memory overflows (other kinds)</td><td>Not yet written — evidence to be collected.</td><td>None filed yet; the chapter's second half, to be scoped from evidence when written.</td></tr>
+</table>
+
+<div class="lang-switch" style="margin:16px 0 8px;font-size:13px;"><a href="../../cn/content/21_escapes_overflows/01_any_escape.html">中文版</a></div>
+<footer class="copyright">© 2026 layola13 · SA / SLA Help Documentation · Please credit the source when reposting<br>The SA compiler (<a href="https://github.com/layola13/sci">sci</a>) is released under the Apache License 2.0, with copyright held by the authors listed in NOTICE; the plugins and upstream components mentioned in this documentation remain under their respective original licenses.</footer>
+</body>
+</html>

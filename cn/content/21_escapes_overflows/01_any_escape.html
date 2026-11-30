@@ -1,0 +1,298 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>any 逃逸：同族三洞</title>
+<link rel="stylesheet" href="../../assets/help.css">
+</head>
+<body class="topic">
+<div class="topic-header">逃逸与内存溢出 &gt; any 逃逸：同族三洞</div>
+<h1>any 逃逸：同族三洞</h1>
+
+<p>本页记录 <code>tssla</code>（TypeScript → SA 翻译器）的一族缺陷：
+TypeScript 里类型为 <code>any</code> 的值可以绕过翻译器的检查，以
+目标语言（SA/SLA）无法表示的形式到达受检目标。这一族有三个洞，
+出口各不相同：一次构建陷阱、一次静默错答、一次运行时段错误。
+前两个洞由 any-tightening 修复关闭（已合入 tssla 树，head
+<code>6f43a50bf</code>，翻译器
+<code>4c527c57&hellip;</code>）；第三个洞的修复作为独立事项正在
+进行，<strong>本页不声称它已修复</strong>。以下行为均于 2026-11-30
+在 box 上复验：修复前翻译器（<code>93829051&hellip;</code>）与已落地
+翻译器（<code>4c527c57&hellip;</code>），以 node v22.22.0
+（<code>node --experimental-transform-types</code>）为 oracle，
+以 recheck 编译器（sci <code>d47a0ea6</code>，sa 0.1.11-&#20248;&#21270;）
+为构建/运行环境。</p>
+
+<h2>1. TS 原生语义：any 按设计就是逃逸口</h2>
+
+<p>在 TypeScript 里，<code>any</code> 不是一个忘了被检查的类型——它是
+一个刻意的退出机制。类型为 <code>any</code> 的值可以比较、取下标、
+调用、传参、返回、打印，全程没有任何静态异议，而且这种退出是
+<em>静默传染</em>的：对 <code>any[]</code> 取下标得到
+<code>any</code>，调用返回 <code>any</code> 的函数得到
+<code>any</code>，每一步都继承了豁免。Node 用纯 JavaScript 语义
+运行这一切，所以下面每个程序都有确定的、可观测的 node 答案。
+翻译器的任务是把这些映射到 SA——一个受检目标，每个值都有已知的
+表示形式，不存在 <code>any</code> 寄存器。翻译器无法表示的东西
+必须在翻译时大声拒绝，带上错误码。三个洞就是三个没做到这一点
+的地方。</p>
+
+<p>贯穿的例子是一个真实程序，不是玩具：对无类型数组做线性查找。</p>
+
+<pre><code>// lib_linear.ts —— 被测函数
+export const linearSearch = (array: any[], target: any): number =&gt; {
+    for (let i = 0; i &lt; array.length; i++) {
+        if (array[i] === target) return i
+    }
+    return -1
+}
+
+// main_linear.ts —— 驱动
+import { linearSearch } from "./lib_linear.ts";
+console.log("a:", linearSearch([1, 2, 3, 5], 3));
+console.log("b:", linearSearch([1, 2, 3, 5], 99));</code></pre>
+
+<p>Node 的答案，即后面一切的 oracle：</p>
+
+<pre><code>a: 2
+b: -1</code></pre>
+
+<p><code>array[i] === target</code> 比较了两个 <code>any</code> 值。
+在 node 里这是一次普通的严格相等比较。在翻译器里，它是第一个洞。</p>
+
+<h2>2. 洞（a）：相等运算提前返回，绕过检查——构建陷阱 1007</h2>
+
+<p><strong>根因。</strong><code>genBinary</code>
+（<code>translate.mjs</code>）中，相等运算符
+（<code>===</code> / <code>!==</code> / <code>==</code> /
+<code>!=</code>）经由 <code>strictEq</code> /
+<code>optEq</code> 提前返回，<em>在</em>
+<code>ANY_ESCAPE</code> 检查到达之前（原始翻译器第 10705 行；
+export-const 修复版第 10731 行）。检查是存在的——只是它位于提前
+返回之后，所以对相等运算它从不执行。翻译器于是生成了引用某个
+寄存器的 SA 代码，而那个无类型值从未被赋给该寄存器，构建随之
+陷阱。</p>
+
+<p><strong>最小复现。</strong>上面那个真实程序、它的单文件变体，
+以及四个单行探针：</p>
+
+<pre><code>// same_linear.ts —— 同一形状的单文件变体
+const linearSearch = (array: any[], target: any): number =&gt; {
+    for (let i = 0; i &lt; array.length; i++) { if (array[i] === target) return i }
+    return -1
+};
+console.log(linearSearch([1, 2, 3, 5], 3));
+
+// p_eq.ts    const f = (x: any, y: any): boolean =&gt; x === y; console.log(f(1, 1));
+// p_neq.ts   const f = (x: any, y: any): boolean =&gt; x !== y; console.log(f(1, 1));
+// p_eq2.ts   const f = (x: any, y: any): boolean =&gt; x == y;  console.log(f(1, 1));
+// p_neq2.ts  const f = (x: any, y: any): boolean =&gt; x != y;  console.log(f(1, 1));</code></pre>
+
+<table>
+<tr><th>程序</th><th>Node</th><th>修复前 tssla</th><th>修复后 tssla（已落地）</th></tr>
+<tr><td><code>main_linear.ts</code></td><td><code>a: 2</code> / <code>b: -1</code></td><td>翻译 rc=0，<code>sa build</code> 陷阱 1007（<code>@anon_0</code>，<code>!r55</code>，第 9087 行 / 展开后 8797 行）</td><td>翻译 rc=3 <code>REJECT UNSUPPORTED_ANY_ESCAPE binary === on any/unknown (6-7)</code></td></tr>
+<tr><td><code>same_linear.ts</code></td><td><code>2</code></td><td>翻译 rc=0，<code>sa build</code> 陷阱 1007（<code>@anon_0</code>，<code>!r55</code>，第 9081 行 / 展开后 8797 行）</td><td>翻译 rc=3 <code>REJECT UNSUPPORTED_ANY_ESCAPE binary === on any/unknown (6-7)</code></td></tr>
+<tr><td><code>p_eq.ts</code>（<code>===</code>）</td><td><code>true</code></td><td>翻译 rc=0，<code>sa build</code> 陷阱 1007（<code>@anon_0</code>，<code>!r40</code>，第 9048 行 / 展开后 8764 行）</td><td>翻译 rc=3 <code>REJECT UNSUPPORTED_ANY_ESCAPE binary === on any/unknown (6-7)</code></td></tr>
+<tr><td><code>p_neq.ts</code>（<code>!==</code>）</td><td><code>true</code></td><td>翻译 rc=0，<code>sa build</code> 陷阱 1007（<code>!r40</code>）</td><td>翻译 rc=3 <code>REJECT UNSUPPORTED_ANY_ESCAPE binary !== on any/unknown (6-7)</code></td></tr>
+<tr><td><code>p_eq2.ts</code>（<code>==</code>）</td><td><code>true</code></td><td>翻译 rc=0，<code>sa build</code> 陷阱 1007（<code>!r40</code>）</td><td>翻译 rc=3 <code>REJECT UNSUPPORTED_ANY_ESCAPE binary == on any/unknown (6-7)</code></td></tr>
+<tr><td><code>p_neq2.ts</code>（<code>!=</code>）</td><td><code>true</code></td><td>翻译 rc=0，<code>sa build</code> 陷阱 1007（<code>!r40</code>）</td><td>翻译 rc=3 <code>REJECT UNSUPPORTED_ANY_ESCAPE binary != on any/unknown (6-7)</code></td></tr>
+</table>
+
+<p>陷阱文本是逐字的：<code>error[UnknownRegister]: register is not
+declared in the current scope</code>，
+<code>{"trap":"UnknownRegister","trap_code":1007,&hellip;,"register":"r55"}</code>
+（<code>linear_search</code>）与 <code>"register":"r40"</code>
+（探针）。四个运算符以同样方式失败，因为它们走的是同一条提前
+返回。</p>
+
+<p><strong>修复</strong>（9 行，<code>genBinary</code> 中的两处检查：
+相等运算在 <code>===</code> 提前返回之前；
+<code>instanceof</code> 在 <code>genExpr</code> 之后）复用了已定
+的错误码 <code>UNSUPPORTED_ANY_ESCAPE</code>（(6-7) 语义）——没有
+发明新的拒绝码。补丁：<code>tssla-any-tightening.patch</code>，
+25 行，sha <code>5a18ce53&hellip;</code>（完整 sha 见 §8）。</p>
+
+<h2>3. 洞（b）：instanceof 被静默误译——错答</h2>
+
+<pre><code>// p_inst.ts
+class C { n: number = 1; }
+const f = (x: any): boolean =&gt; x instanceof C;
+console.log(f(new C()));</code></pre>
+
+<table>
+<tr><th>Node</th><th>修复前 tssla</th><th>修复后 tssla（已落地）</th></tr>
+<tr><td><code>true</code></td><td>翻译 rc=0，构建 rc=0，运行 rc=0，输出 <code>false</code>——静默误译，不是陷阱（生成的代码把 <code>l.reg+0</code> 当指针加载并比较虚表）</td><td>翻译 rc=3 <code>REJECT UNSUPPORTED_ANY_ESCAPE instanceof on any/unknown (6-7)</code></td></tr>
+</table>
+
+<p>这是三个出口中最坏的一个。陷阱是响亮的：构建失败，用户知道
+出了问题。错答是静默的：程序构建成功、运行成功、退出码为 0，
+却打印出与 node 相反的答案。<code>instanceof</code> 检查存在于
+翻译器的不支持列表中，但与相等检查一样，它被放在
+<code>any</code> 操作数到不了的位置。同一补丁关闭了它（两处检查
+中的第二处）。</p>
+
+<h2>4. 洞（c）：下标读出的 any 流入打印——运行时段错误</h2>
+
+<pre><code>// p_idx.ts —— 原始探针（RESULT §8）
+const f = (arr: any[], i: number): any =&gt; arr[i];
+console.log(f([1, 2], 0));</code></pre>
+
+<p>这里的逃逸分两步：下标访问 <code>arr[i]</code> 返回
+<code>any</code>，而函数又返回这个 <code>any</code>（返回类型
+<code>: any</code>），于是无类型值在到达
+<code>console.log</code> 之前跨过了一个函数边界。相等检查与
+<code>instanceof</code> 检查都不涉及，因此 any-tightening 修复不
+会拒绝它。</p>
+
+<table>
+<tr><th>Node</th><th>修复前 tssla</th><th>已落地翻译器（今日）</th><th>预期的修复后行为</th></tr>
+<tr><td><code>1</code></td><td>翻译 rc=0，构建 rc=0，运行 rc=139 <strong>段错误</strong>（没有任何输出——<code>1</code> 从未到达 stdout）</td><td>翻译 rc=0，构建 rc=0，运行 rc=139 段错误（未变）</td><td>翻译 rc=3 <code>REJECT UNSUPPORTED_ANY_ESCAPE</code></td></tr>
+</table>
+
+<div class="warning"><strong>尚未修复。</strong><code>p_idx</code>
+的修复是一个独立事项（p_idx 扩展，muse DM 24355 裁决第 2 项）：
+经下标读出到达不可表示汇点的 any 值，必须在翻译时以
+<code>UNSUPPORTED_ANY_ESCAPE</code> 拒绝。本页撰写时它正在进行中；
+上表中的"预期的修复后行为"一栏是验收标准，不是结果。请勿把本页
+读作"段错误已消失"。</div>
+
+<p>一个值得记录的微妙之处：段错误需要 <code>any</code> 跨过函数
+返回。内联形状 <code>const arr: any[] = [1, 2, 3];
+console.log(arr[0]);</code> 在两个翻译器上都干净运行（rc=0，输出
+<code>1</code>）——无类型值从未以运行时会误处理的形式离开局部
+作用域。逃逸路径是返回，不只是读取本身。</p>
+
+<h2>5. 对照：哪些必须不被拒绝</h2>
+
+<p>什么都拒绝的门不是修复。四个对照钉住了边界——修复只拒绝
+未设防的逃逸，别的一概不碰：</p>
+
+<table>
+<tr><th>程序</th><th>形状</th><th>Node</th><th>已落地翻译器</th></tr>
+<tr><td><code>p_gate.ts</code></td><td><code>(x as number) === 3</code>——显式的 <code>as</code> 设防</td><td><code>true</code> / <code>false</code></td><td>翻译 rc=0，构建 rc=0，运行输出 <code>true</code> / <code>false</code>，与 node 一致</td></tr>
+<tr><td><code>p_ret.ts</code></td><td>良性值流，返回</td><td><code>42</code></td><td>rc=0，输出 <code>42</code>，与 node 一致</td></tr>
+<tr><td><code>p_arg.ts</code></td><td>良性值流，传参</td><td><code>42</code></td><td>rc=0，输出 <code>42</code>，与 node 一致</td></tr>
+<tr><td><code>p_assign.ts</code></td><td>良性值流，赋值</td><td><code>42</code></td><td>rc=0，输出 <code>42</code>，与 node 一致</td></tr>
+</table>
+
+<p>gate-0 套件也没有回归：修复后 F1/F3/F4 全部
+<code>GOLDEN_MATCH</code>，审计计数 6/6/12，与修复前 gate-0
+完全相同。</p>
+
+<h2>6. SLA 对照：同一个查找，带类型，已验证</h2>
+
+<p>受检目标里没有 <code>any</code> 可供逃逸。上面例子的带类型
+SLA 等价物——相同输入、相同预期输出——已在 box 上编译并运行
+（recheck 编译器，<code>SA_PLUGIN_DEV=1</code> 启用 .sla 前端；
+<code>sa build linear_search.sla</code> rc=0，再 <code>sa build
+linear_search.sa</code> rc=0，运行 rc=0）：</p>
+
+<pre><code>@import "sa_std/io/print.sai"
+@import "sa_std/fmt.sai"
+
+fn linear_search(v: &amp;Vec&lt;i64&gt;, target: i64) -&gt; i64 {
+    for i in 0..v.len() {
+        if v[i] == target {
+            return i;
+        }
+    }
+    return -1;
+}
+
+fn main() -&gt; i32 {
+    let v: Vec&lt;i64&gt; = Vec::new();
+    v.push(1);
+    v.push(2);
+    v.push(3);
+    v.push(5);
+    println("a: {}", linear_search(&amp;v, 3));
+    println("b: {}", linear_search(&amp;v, 99));
+    return 0;
+}</code></pre>
+
+<pre><code>a: 2
+b: -1</code></pre>
+
+<p>写这段代码时有两处不得不改，两处都如实记录——因为 sala 的铁律
+是代码片段必须实际编译通过才能写进来：</p>
+
+<ul>
+<li>SLA 永久拒绝 <code>let mut</code>——绑定默认就是可变的。第一稿
+的 <code>let mut i: i64 = 0;</code> 解析失败，<code>mut</code> 被
+去掉。</li>
+<li><code>while</code> 循环里 <code>if</code> 块后跟
+<code>i = i + 1;</code> 解析失败（"expected semicolon"）；循环被
+重构成 <code>for i in 0..v.len()</code>，可以解析并运行。</li>
+</ul>
+
+<p>片段 sha256：
+<code>40df4e3f1833c5d6e7702b81f5164fc354be6363d933ff81f4a124239fcac1f5</code>。</p>
+
+<h2>7. 教训</h2>
+
+<div class="note"><p><strong>存在但位于提前返回之后的检查，
+等同于没有检查。</strong><code>ANY_ESCAPE</code> 检查写了、审了、
+存在于翻译器中——而对相等运算与
+<code>instanceof</code> 它从不执行，因为运算符先返回了。把一个
+弱类型源语言翻译到受检目标时，必须逐一枚举逃逸路径，并在该路径
+上的任何提前返回<em>之前</em>设防。每一个新运算符、每一个新汇点、
+每一次跨越（返回、传参、打印）都是一条需要自己设防的新路径；
+p_idx 段错误正是枚举不完整的证明。对无法表示的值，翻译时大声
+拒绝（rc=3，带错误码）是唯一可接受的结果——陷阱是次优，静默错答
+最坏，而段错误是绝不能到达用户手里的东西。</p></div>
+
+<h2>8. 证据与交叉引用</h2>
+
+<p>语料与证据原件保存在 tssla 树中；本页按路径与 sha 交叉引用，
+不复制原件。</p>
+
+<table>
+<tr><th>条目</th><th>路径（tssla 树）</th><th>sha256</th></tr>
+<tr><td>Any-tightening RESULT（170 行）</td><td><code>~/workspace/slaengine/RESULT-TSSLA-ANY-TIGHTENING.md</code>（box <code>/media/vdb/slaengine/repo/work/</code>）</td><td><code>9c550f7db54ed5d68c60473a20b336befda8264230d12e6a2083a2b31b57191d</code></td></tr>
+<tr><td>Any-tightening 补丁（25 行）</td><td><code>~/workspace/slaengine/tssla-any-tightening.patch</code></td><td><code>5a18ce532d61900d77572be82da515672f0b83b113fbabe22d9feb58f0b056ad</code></td></tr>
+<tr><td>Crash-fix RESULT（仅作背景）</td><td><code>~/workspace/slaengine/RESULT-TSSLA-CRASH-FIX.md</code></td><td><code>c0df40b4ab7055d040c47742e68b8ba0d0cba152c47cb3e8b7699b30e0498300</code></td></tr>
+<tr><td>Export-const RESULT（仅作背景）</td><td><code>~/workspace/slaengine/RESULT-TSSLA-EXPORT-CONST-FIX.md</code></td><td><code>aab0e0752283d6203b84e35bd11a89d2d6908908d7400d57ba1aa3650217a18a</code></td></tr>
+</table>
+
+<table>
+<tr><th>语料文件</th><th>sha256（前 16 位）</th></tr>
+<tr><td><code>neg-any-tightening/lib_linear.ts</code></td><td><code>5880b3bc535b26bf</code></td></tr>
+<tr><td><code>neg-any-tightening/main_linear.ts</code></td><td><code>a073c797d6e4fbd4</code></td></tr>
+<tr><td><code>neg-any-tightening/same_linear.ts</code></td><td><code>9a4a197f851edede</code></td></tr>
+<tr><td><code>neg-any-tightening/p_eq.ts</code></td><td><code>89ad95eaedbdf526</code></td></tr>
+<tr><td><code>neg-any-tightening/p_neq.ts</code></td><td><code>be6f9588ddaecb3a</code></td></tr>
+<tr><td><code>neg-any-tightening/p_eq2.ts</code></td><td><code>292ef61c5a2e5674</code></td></tr>
+<tr><td><code>neg-any-tightening/p_neq2.ts</code></td><td><code>05ffda52ddd86d31</code></td></tr>
+<tr><td><code>neg-any-tightening/p_inst.ts</code></td><td><code>1bb6ddba906603b7</code></td></tr>
+<tr><td><code>neg-any-tightening/p_gate.ts</code></td><td><code>9566fd55876eb2ae</code></td></tr>
+<tr><td><code>neg-any-tightening/p_ret.ts</code></td><td><code>764a87e07002a8f9</code></td></tr>
+<tr><td><code>neg-any-tightening/p_arg.ts</code></td><td><code>c9674a78cdf8eeff</code></td></tr>
+<tr><td><code>neg-any-tightening/p_assign.ts</code></td><td><code>31c70f941c7d895a</code></td></tr>
+<tr><td><code>p_idx.ts</code>（原始探针，<code>/media/vdb/tssla-anytighten/work/repro/probe/p_idx.ts</code>）</td><td><code>e3c2f9d686e2fe47</code></td></tr>
+</table>
+
+<p>复验所用的翻译器：修复前（export-const 修复版）
+<code>938290517612ea02cd710d115d86d8736fe33a7744b8ca0c59aade1575931c9d</code>；
+已落地
+<code>4c527c5758cccea02f9649c76f637b8a05f211fe8e5ececd5719aac1b93b7a6d</code>
+（tssla-census head <code>6f43a50bf</code>，"tssla: reject un-gated
+any in equality and instanceof"）。p_idx 缺陷记录在
+any-tightening RESULT §8。</p>
+
+<h2>9. 占位：未来的整章（不在本轮）</h2>
+
+<p>本页是尚不存在的一章中的一节。后续大任务——在 sala 中系统地
+介绍各类逃逸与内存溢出，整整一章——已登记在未来轮次，不在本轮。
+下面的大纲只列出有证据依据的类别；未写的节如实标注，证据待写
+章时再收集。</p>
+
+<table>
+<tr><th>节</th><th>类别</th><th>状态</th><th>现有证据</th></tr>
+<tr><td>01</td><td>any 逃逸</td><td><strong>已写——本页。</strong></td><td>Any-tightening RESULT + 补丁 + 12 文件负语料 + p_idx 探针（见上 §8）。</td></tr>
+<tr><td>02</td><td>递归类型展开溢出</td><td>尚未写。</td><td>Crash-fix RESULT：<code>linked_queue</code> → 翻译 rc=3 <code>UNSUPPORTED_RECURSIVE_TYPE</code>；<code>HashMap</code> → rc=3 <code>UNSUPPORTED_ANY_ESCAPE</code>（crash-fix RESULT sha <code>c0df40b4&hellip;</code>）。</td></tr>
+<tr><td>03</td><td>闭包捕获逃逸</td><td>尚未写——证据待收集。</td><td>暂无归档证据；类别见章节任务书（muse DM 24359/24364）。</td></tr>
+<tr><td>04</td><td>内存溢出（其他种类）</td><td>尚未写——证据待收集。</td><td>暂无归档证据；本章的后半部分，写章时按证据划定范围。</td></tr>
+</table>
+
+</body>
+</html>
