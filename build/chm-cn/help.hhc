@@ -693,6 +693,14 @@
 <param name="Local" value="../../dist/cn/content/03_sa_asm/09_ownership_transfer.html">
 </OBJECT>
 </UL>
+<UL>
+<LI> <OBJECT type="text/site properties">
+<param name="ImageNumber" value="11">
+</OBJECT>
+<LI> <OBJECT type="text/sitemap"><param name="Name" value="直出汇编（asm）后端">
+<param name="Local" value="../../dist/cn/content/03_sa_asm/10_asm_backend.html">
+</OBJECT>
+</UL>
 </UL>
 <UL>
 <LI> <OBJECT type="text/site properties">

@@ -1,0 +1,34 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>直出汇编（asm）后端</title>
+<link rel="stylesheet" href="../../assets/help.css">
+</head>
+<body class="topic">
+<div class="topic-header">SA 汇编与 SAB &gt; 直出汇编（asm）后端</div>
+<h1>直出汇编（asm）后端</h1>
+
+<p>SA 有一个实验性的直出汇编后端（asm）。它直接从 SA 文本发射 x86-64 汇编文本，
+再由 <code>nasm</code> 汇编、<code>ld -static</code> 链接，产物不依赖 libc。发射器写在 sci 里，
+沿用仓内手写 WASM 发射器（<code>emit_wasm</code>）的先例。SA 的名字即「safe asm」（安全的汇编），
+直出汇编正是回到 SA 的初心。</p>
+<p>这个后端的目标是编译速度，不是产物代码的运行速度。它的目标场景是 AI vibe-coding：
+编译器处在生成-编译-运行的紧循环里，用户直接感受到的是编译延迟，目标是毫秒级编译。
+发射的代码来自朴素的栈槽后端，预计运行慢于 LLVM -O2 的产物；这个取舍是接受的，
+因为这里的产品价值就是编译速度。</p>
+
+<h2>实测状态</h2>
+<p>实测状态（2026-12-01，开发盒上单次计时）：T1 考题语料（q1-q3 加 p1-p5）共 8 个程序，
+与 LLVM 路在 stdout 与退出码上逐字节一致，asm 路每个程序编译耗时 7-21 ms，
+LLVM 路为 96-2840 ms。</p>
+
+<h2>状态与路线</h2>
+<p>状态：实验性。覆盖按层推进——T2（递归、嵌套循环、多函数调用、栈数组、全套整数运算、
+i32/i64/无符号），然后 T3（f64 运算与打印、字符串/字节输出、rosetta 整数类程序），
+再扫剩余构造直至全特征覆盖。这条线有一条常设规矩：扩覆盖不许牺牲编译速度——
+编译耗时明显回退与编错同级，算缺陷。</p>
+
+<p>上一页：<a href="09_ownership_transfer.html">transfer：可见的所有权转移</a>。</p>
+</body>
+</html>

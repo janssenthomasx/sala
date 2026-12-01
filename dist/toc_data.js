@@ -433,6 +433,11 @@ var TOC = [
     "t": "transfer: Visible Ownership Transfer",
     "f": "content/03_sa_asm/09_ownership_transfer.html",
     "c": []
+   },
+   {
+    "t": "The Direct-Assembly (asm) Backend",
+    "f": "content/03_sa_asm/10_asm_backend.html",
+    "c": []
    }
   ]
  },

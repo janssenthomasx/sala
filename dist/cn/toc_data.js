@@ -433,6 +433,11 @@ var TOC = [
     "t": "transfer：可见的所有权转移",
     "f": "content/03_sa_asm/09_ownership_transfer.html",
     "c": []
+   },
+   {
+    "t": "直出汇编（asm）后端",
+    "f": "content/03_sa_asm/10_asm_backend.html",
+    "c": []
    }
   ]
  },
