@@ -10,7 +10,7 @@
 <h1>The Direct-Assembly (asm) Backend</h1>
 
 <p>SA has an experimental direct-assembly backend (asm). It takes SA text and emits
-x86-64 assembly text directly; the assembly is assembled with <code>nasm</code> and linked with
+x86-64 assembly text directly; the assembly is assembled with GNU <code>as</code> and linked with
 <code>ld -static</code>, so the resulting binary has no libc dependency. The emitter lives in sci and
 follows the precedent of the hand-written WASM emitter (<code>emit_wasm</code>). SA's name stands for
 <em>safe asm</em>, so a backend that goes straight to assembly is a return to SA's original intent.</p>
@@ -19,6 +19,85 @@ use is AI vibe-coding workflows, where the compiler sits inside a tight generate
 compile latency is what the user actually feels: the aim is millisecond-level compiles. The emitted code
 comes from a naive stack-slot backend and is expected to run slower than LLVM -O2 output; that trade is
 accepted, because compile speed is the product value here.</p>
+
+<h2>A Worked Example: SLA → SA → asm</h2>
+<p>One small computation carried through all three stages. The SLA source (it returns
+(7+5)*3-4 = 32 as the process exit code):</p>
+<pre><code>fn main() -&gt; i32 {
+    let a = 7 + 5;
+    let b = a * 3;
+    let c = b - 4;
+    return c;
+}</code></pre>
+<p>The SLA compiler lowers it to SA. A macro prelude and a function-pointer vtable constant
+precede this in the real output and are not shown; the <code>!</code> lines are SA's
+register-release markers, part of its ownership discipline, and the final shift pair is the
+i32 sign-extension:</p>
+<pre><code>@main() -&gt; i32:
+L_ENTRY:
+    tmp_0 = 7
+    tmp_1 = 5
+    tmp_2 = add tmp_0, tmp_1
+    !tmp_0
+    !tmp_1
+    a = add tmp_2, 0
+    !tmp_2
+    tmp_3 = 3
+    tmp_4 = mul a, tmp_3
+    !tmp_3
+    b = add tmp_4, 0
+    !tmp_4
+    tmp_5 = 4
+    tmp_6 = sub b, tmp_5
+    !tmp_5
+    c = add tmp_6, 0
+    !tmp_6
+    tmp_7 = 32
+    tmp_8 = shl c, tmp_7
+    tmp_9 = ashr tmp_8, tmp_7
+    !tmp_8
+    !tmp_7
+    !a
+    !b
+    !c
+    return tmp_9</code></pre>
+<p>The asm backend emits x86-64 assembly from SA. It currently accepts the SA subset shown
+in the exam corpus; the same computation in that subset (exam program p1) emits the following
+(the emitted file also carries a <code>__sa_print_i64</code> runtime helper, not used by this
+program and omitted here). Note how every SA register lands in a fixed stack slot -
+<code>-8(%rbp)</code>, <code>-16(%rbp)</code>, <code>-24(%rbp)</code> - which is the
+stack-slot baseline allocation:</p>
+<pre><code>    .text
+    .section .text
+.global _start
+_start:
+    call main
+    movl %eax, %edi
+    movq $60, %rax
+    syscall
+main:
+    pushq %rbp
+    movq %rsp, %rbp
+    subq $32, %rsp
+main_L_ENTRY:
+    movq $7, %rax
+    movq $5, %rcx
+    addq %rcx, %rax
+    movq %rax, -8(%rbp)
+    movq -8(%rbp), %rax
+    movq $3, %rcx
+    imulq %rcx, %rax
+    movq %rax, -16(%rbp)
+    movq -16(%rbp), %rax
+    movq $4, %rcx
+    subq %rcx, %rax
+    movq %rax, -24(%rbp)
+    movq -24(%rbp), %rax
+    leave
+    ret</code></pre>
+<p>Accepting the compiler's full SA output - vtable constants, release markers, the works -
+is part of the T2/T3 coverage work described below. On the exam bench this program exits
+with code 32 on both the asm and LLVM paths, byte-identical.</p>
 
 <h2>Measured State</h2>
 <p>Measured state (2026-12-01, single-run timings on the development box): on the T1 exam corpus

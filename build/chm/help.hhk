@@ -388,6 +388,7 @@
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="GLB"><param name="Local" value="../dist/content/01_overview/21_sax3d_whitepaper.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="glTF"><param name="Local" value="../dist/content/01_overview/21_sax3d_whitepaper.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="gltf"><param name="Local" value="../dist/content/05_plugins/08_3dengines.html"></OBJECT>
+<LI> <OBJECT type="text/sitemap"><param name="Name" value="GNU as"><param name="Local" value="../dist/content/03_sa_asm/10_asm_backend.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="Go"><param name="Local" value="../dist/content/22_frontends/01_four_frontends.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="go"><param name="Local" value="../dist/content/06_stdlib/22_go_net_census.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="go2sa"><param name="Local" value="../dist/content/01_overview/14_cpp2sa_go2sa.html"></OBJECT>
@@ -565,7 +566,6 @@
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="Mutex"><param name="Local" value="../dist/content/17_rust_beginners/06_concurrency.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="MySQL"><param name="Local" value="../dist/content/10_db/08_mysql_sqlite_compare.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="naming conventions"><param name="Local" value="../dist/content/07_ui/03_project_structure.html"></OBJECT>
-<LI> <OBJECT type="text/sitemap"><param name="Name" value="nasm"><param name="Local" value="../dist/content/03_sa_asm/10_asm_backend.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="native"><param name="Local" value="../dist/content/14_zig017_perf/01_zig017_vs_014.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="native replacement"><param name="Local" value="../dist/content/05_plugins/11_deno.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="net"><param name="Local" value="../dist/content/06_stdlib/24_python_net_census.html"></OBJECT>

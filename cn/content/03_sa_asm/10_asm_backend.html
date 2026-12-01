@@ -10,13 +10,89 @@
 <h1>直出汇编（asm）后端</h1>
 
 <p>SA 有一个实验性的直出汇编后端（asm）。它直接从 SA 文本发射 x86-64 汇编文本，
-再由 <code>nasm</code> 汇编、<code>ld -static</code> 链接，产物不依赖 libc。发射器写在 sci 里，
+再由 GNU <code>as</code> 汇编、<code>ld -static</code> 链接，产物不依赖 libc。发射器写在 sci 里，
 沿用仓内手写 WASM 发射器（<code>emit_wasm</code>）的先例。SA 的名字即「safe asm」（安全的汇编），
 直出汇编正是回到 SA 的初心。</p>
 <p>这个后端的目标是编译速度，不是产物代码的运行速度。它的目标场景是 AI vibe-coding：
 编译器处在生成-编译-运行的紧循环里，用户直接感受到的是编译延迟，目标是毫秒级编译。
 发射的代码来自朴素的栈槽后端，预计运行慢于 LLVM -O2 的产物；这个取舍是接受的，
 因为这里的产品价值就是编译速度。</p>
+
+<h2>一个完整例子：SLA → SA → asm</h2>
+<p>一个小计算走完三段。SLA 源码（以 (7+5)*3-4 = 32 作为进程退出码返回）：</p>
+<pre><code>fn main() -&gt; i32 {
+    let a = 7 + 5;
+    let b = a * 3;
+    let c = b - 4;
+    return c;
+}</code></pre>
+<p>SLA 编译器把它降为 SA。真实输出前面还有一段宏前置和一个函数指针 vtable 常量，
+此处略去；<code>!</code> 行是 SA 的寄存器释放标记、属其所有权纪律，
+末尾的移位对是 i32 的符号扩展：</p>
+<pre><code>@main() -&gt; i32:
+L_ENTRY:
+    tmp_0 = 7
+    tmp_1 = 5
+    tmp_2 = add tmp_0, tmp_1
+    !tmp_0
+    !tmp_1
+    a = add tmp_2, 0
+    !tmp_2
+    tmp_3 = 3
+    tmp_4 = mul a, tmp_3
+    !tmp_3
+    b = add tmp_4, 0
+    !tmp_4
+    tmp_5 = 4
+    tmp_6 = sub b, tmp_5
+    !tmp_5
+    c = add tmp_6, 0
+    !tmp_6
+    tmp_7 = 32
+    tmp_8 = shl c, tmp_7
+    tmp_9 = ashr tmp_8, tmp_7
+    !tmp_8
+    !tmp_7
+    !a
+    !b
+    !c
+    return tmp_9</code></pre>
+<p>asm 后端从 SA 发射 x86-64 汇编。它当前接受的是考题语料所用的 SA 子集；
+同一计算在该子集下的写法（考题 p1）发射结果如下（发射文件还带一个
+<code>__sa_print_i64</code> 运行时辅助例程，本程序不用，此处略去）。
+注意每个 SA 寄存器都落在一个固定栈槽——<code>-8(%rbp)</code>、<code>-16(%rbp)</code>、
+<code>-24(%rbp)</code>——这就是栈槽基线分配：</p>
+<pre><code>    .text
+    .section .text
+.global _start
+_start:
+    call main
+    movl %eax, %edi
+    movq $60, %rax
+    syscall
+main:
+    pushq %rbp
+    movq %rsp, %rbp
+    subq $32, %rsp
+main_L_ENTRY:
+    movq $7, %rax
+    movq $5, %rcx
+    addq %rcx, %rax
+    movq %rax, -8(%rbp)
+    movq -8(%rbp), %rax
+    movq $3, %rcx
+    imulq %rcx, %rax
+    movq %rax, -16(%rbp)
+    movq -16(%rbp), %rax
+    movq $4, %rcx
+    subq %rcx, %rax
+    movq %rax, -24(%rbp)
+    movq -24(%rbp), %rax
+    leave
+    ret</code></pre>
+<p>让发射器接受编译器的完整 SA 输出——vtable 常量、释放标记等全套——
+是下文 T2/T3 覆盖工作的一部分。在考题台上，这个程序在 asm 与 LLVM 两条路上
+都以退出码 32 结束，逐字节一致。</p>
 
 <h2>实测状态</h2>
 <p>实测状态（2026-12-01，开发盒上单次计时）：T1 考题语料（q1-q3 加 p1-p5）共 8 个程序，

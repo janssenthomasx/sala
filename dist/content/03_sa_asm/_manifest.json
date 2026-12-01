@@ -150,7 +150,7 @@
         "asm",
         "direct assembly",
         "x86-64",
-        "nasm",
+        "GNU as",
         "compile speed",
         "millisecond",
         "vibe-coding",
