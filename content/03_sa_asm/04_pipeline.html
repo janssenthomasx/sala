@@ -90,6 +90,26 @@ using a one-shot fill instead of per-element generation, bringing projects conta
 In addition, the SLA compiler generates a separate <code>.sa</code>/<code>.sab</code> per module and references them via imports,
 avoiding a “fully expanded merge” that produces a giant single file of tens of thousands of lines and burdens the Referee.</p>
 
+<h2>The Direct-Assembly (asm) Backend: Compile Speed as the Selling Point</h2>
+<p>SA now also has an experimental direct-assembly backend (asm). It takes SA text and emits
+x86-64 assembly text directly; the assembly is assembled with <code>nasm</code> and linked with
+<code>ld -static</code>, so the resulting binary has no libc dependency. The emitter lives in sci and
+follows the precedent of the hand-written WASM emitter (<code>emit_wasm</code>). SA's name stands for
+<em>safe asm</em>, so a backend that goes straight to assembly is a return to SA's original intent.</p>
+<p>The goal of this backend is compilation speed, not the runtime speed of the emitted code. Its target
+use is AI vibe-coding workflows, where the compiler sits inside a tight generate–compile–run loop and
+compile latency is what the user actually feels: the aim is millisecond-level compiles. The emitted code
+comes from a naive stack-slot backend and is expected to run slower than LLVM -O2 output; that trade is
+accepted, because compile speed is the product value here.</p>
+<p>Measured state (2026-12-01, single-run timings on the development box): on the T1 exam corpus
+(q1–q3 plus p1–p5), all 8 programs match the LLVM path byte-for-byte on stdout and exit code, and the
+asm path compiles each program in 7–21 ms, against 96–2840 ms for the LLVM path.</p>
+<p>Status: experimental. Coverage is expanding in tiers — T2 (recursion, nested loops, multi-function
+calls, stack arrays, the full integer operation set, i32/i64/unsigned), then T3 (f64 arithmetic and
+printing, string/byte output, rosetta integer programs), then the remaining constructs toward full
+feature coverage. A standing rule governs this work: expanding coverage must not sacrifice compile
+speed — a marked compile-time regression counts as a defect, on the same level as a wrong result.</p>
+
 <p>Next page: <a href="05_diagnostics.html">Error Codes and Diagnostics</a>.</p>
 </body>
 </html>
