@@ -1,0 +1,105 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>SA2 at a Glance</title>
+<link rel="stylesheet" href="../../assets/help.css">
+</head>
+<body class="topic">
+<div class="topic-header">SA2: Structured Sugar over SA &gt; SA2 at a Glance</div>
+<h1>SA2 at a Glance</h1>
+
+<p><strong>SA2 is not a new language.</strong> It is a thin layer of
+syntactic sugar over SA text: structured control flow
+(<code>if</code> / <code>else</code>, <code>for</code> /
+<code>while</code>, <code>break</code> / <code>continue</code>),
+scope-exit automatic release (<code>!</code>), an integer expression
+layer, and the ternary operator. An <em>expander</em> rewrites
+<code>.sa2</code> text into plain <code>.sa</code> text, which then
+goes through the existing <code>sa check</code> / <code>sa run</code> /
+<code>sa build</code> pipeline unchanged. Every SA2 construct lowers
+to SA instructions that already exist; the expander invents nothing.</p>
+
+<h2>1. Why SA2 exists</h2>
+
+<p>SA is the writing surface of the direct-to-assembly fast path, but
+hand-written (or LLM-written) SA has two dominant error classes:
+forgetting a <code>!</code> release, and jumping to the wrong label.
+SA2 removes both by construction: blocks replace label plumbing, and
+the expander inserts the scope-exit releases the SA checker would
+otherwise demand by hand. Its second job is volume: SA2 is meant to
+shrink hand-written SA, starting with the hand-written
+<code>.sa</code> files inside <code>sa_std</code> and the compiler
+corpus. The existing hand-written corpus doubles as SA2's built-in
+validation set: rewrite to <code>.sa2</code>, expand, and compare
+against the original under semantic equivalence (<code>sa check</code>
+plus behaviour probes).</p>
+
+<h2>2. The admission test</h2>
+
+<p>A construct is admitted into SA2 only if it passes one test:
+<strong>it must lower purely structurally to existing SA, with zero
+new semantics</strong>. That single rule, not a fixed feature list,
+decides the boundary:</p>
+
+<table>
+<tr><th>Admitted</th><th>Not admitted</th></tr>
+<tr><td><code>if</code>/<code>else</code>, <code>for</code>/<code>while</code>,
+<code>break</code>/<code>continue</code> (labels + <code>br</code> + <code>jmp</code>)</td>
+<td>Type inference</td></tr>
+<tr><td>Scope-exit auto-<code>!</code> (never last-use analysis)</td>
+<td>Closures</td></tr>
+<tr><td>Integer expressions: arithmetic, comparison, compound assignment</td>
+<td>String sugar</td></tr>
+<tr><td>Bitwise / shift operators (<code>&amp; | ^ &lt;&lt; &gt;&gt;</code>)</td>
+<td>Floating point (loud error, <code>FloatOutOfScope</code>)</td></tr>
+<tr><td>Unsigned operators via the <code>u</code> prefix
+(<code>u&lt;</code>, <code>u/</code>, <code>u%</code>, &hellip;)</td>
+<td>Short-circuit booleans (<code>&amp;&amp;</code> / <code>||</code>)</td></tr>
+<tr><td>Ternary <code>cond ? a : b</code> (stack-slot merge)</td>
+<td>Macro expansion (<code>EXPAND</code>) &mdash; macro bodies pass through verbatim</td></tr>
+</table>
+
+<p>Two boundary rulings show the test at work. <em>Address
+arithmetic</em> (the <code>memory_addr</code> construct class in
+compiler-emitted SA) was admitted on 2026-12-03: it is the same family
+as the expression layer and lowers back to a single existing
+instruction. <em>Macro expansion</em> was refused in the same ruling:
+structuring macros would pull macro semantics into the sugar layer,
+so macro definitions and <code>EXPAND</code> lines stay pass-through
+forever.</p>
+
+<h2>3. Where SA2 is going</h2>
+
+<p>The set direction is for <strong>SLA to emit SA2</strong> instead of
+raw SA: the expander absorbs control flow, expressions and temporary
+chains, the SLA emitter keeps only semantics, and the SA kernel
+(checker + asm emitter) stays the single speed-critical component.
+Once SA2 is complete enough, the subset frontends may emit SA2
+directly as well. A standard library written in SA2
+(<code>sa2_std</code>, the counterpart of <code>sla_std</code>) is
+planned on top of <code>.sa2</code> import support: an
+<code>@import</code> of a <code>.sa2</code> module expands it to SA at
+import time, cached per module, while <code>sa_std</code>'s
+<code>.sai</code> declaration surface stays frozen and compatible.</p>
+
+<h2>4. Status (2026-12-03)</h2>
+
+<p>The expander lives in the <code>sci</code> tree (branch
+<code>sa2</code>) with 68 unit tests and per-phase acceptance suites,
+all green. Measured against the construct inventory of SLA-emitted SA
+(41,998 author-owned lines after splitting out inlined imports), the
+pressure ladder stands at <strong>20.53% coverage</strong> and rising
+in steps; the <code>memory_addr</code> step is next. Rewriting the
+three largest function-bearing <code>sa_std</code> files under
+semantic-equivalence acceptance saves about 4.2% of lines &mdash; the
+ceiling is set by the corpus itself, since roughly half its lines are
+macro bodies, which pass through by design. Productisation (moving
+the expander into the toolchain and wiring <code>.sa2</code> imports)
+is in progress; until it lands, the expander is a standalone tool and
+this chapter describes the language, not a shipped command.</p>
+
+<div class="lang-switch" style="margin:16px 0 8px;font-size:13px;"><a href="../../cn/content/24_sa2/01_overview.html">中文版</a></div>
+<footer class="copyright">© 2026 layola13 · SA / SLA Help Documentation · Please credit the source when reposting<br>The SA compiler (<a href="https://github.com/layola13/sci">sci</a>) is released under the Apache License 2.0, with copyright held by the authors listed in NOTICE; the plugins and upstream components mentioned in this documentation remain under their respective original licenses.</footer>
+</body>
+</html>

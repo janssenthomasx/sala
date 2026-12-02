@@ -1,0 +1,192 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>SA2 Worked Examples</title>
+<link rel="stylesheet" href="../../assets/help.css">
+</head>
+<body class="topic">
+<div class="topic-header">SA2: Structured Sugar over SA &gt; SA2 Worked Examples</div>
+<h1>SA2 Worked Examples</h1>
+
+<p>Each example is a complete program from the expander's acceptance
+corpus (exit codes are the process exit codes). Where the hand-written
+SA twin is shown, the expansion is required to match it in behaviour;
+the pairs are checked by <code>sa check</code> plus run probes.</p>
+
+<h2>1. if / else</h2>
+
+<p>SA2 (exit code 11):</p>
+
+<pre>
+@main() -&gt; i32:
+L_ENTRY:
+    x = add 2, 3
+    cond = slt x, 6
+    if cond {
+        return 11
+    } else {
+        return 22
+    }
+</pre>
+
+<p>The same program in plain SA &mdash; this is what the expander
+emits (both arms end in <code>return</code>, so no merge label is
+needed):</p>
+
+<pre>
+@main() -&gt; i32:
+L_ENTRY:
+    x = add 2, 3
+    cond = slt x, 6
+    br cond -&gt; L_TRUE, L_FALSE
+L_TRUE:
+    return 11
+L_FALSE:
+    return 22
+</pre>
+
+<h2>2. for as a while synonym</h2>
+
+<p>Sum of 1..5 (exit code 15). Initialisation and stepping are
+ordinary SA lines around and inside the body; the condition register
+<code>more</code> is recomputed as the body's last lines, exactly as
+in hand-written SA:</p>
+
+<pre>
+@main() -&gt; i32:
+L_ENTRY:
+    i_slot = stack_alloc 8
+    sum_slot = stack_alloc 8
+    store i_slot+0, 1 as i64
+    store sum_slot+0, 0 as i64
+    i = load i_slot+0 as i64
+    more = sle i, 5
+    for more {
+        sum = load sum_slot+0 as i64
+        sum_next = add sum, i
+        store sum_slot+0, sum_next as i64
+        i_next = add i, 1
+        store i_slot+0, i_next as i64
+        i = load i_slot+0 as i64
+        more = sle i, 5
+    }
+    sum = load sum_slot+0 as i64
+    return sum
+</pre>
+
+<h2>3. Scope-exit auto-<code>!</code></h2>
+
+<p>The <code>!p</code> is omitted from the SA2 source; the expander
+restores it before the <code>return</code>, because <code>p</code>'s
+right-hand side is an <code>alloc</code> (exit code 7):</p>
+
+<pre>
+// SA2
+@main() -&gt; i32:
+L_ENTRY:
+    p = alloc 8
+    store p+0, 7 as i64
+    v = load p+0 as i64
+    return v
+</pre>
+
+<pre>
+// expanded SA (tail)
+    v = load p+0 as i64
+    !p
+    return v
+</pre>
+
+<h2>4. Expressions</h2>
+
+<p>Precedence and compound assignment (exit codes 12 and 24):</p>
+
+<pre>
+    x = 2 + 3 * 4 - 6 / 3        // = 12, C precedence
+
+    x = 2
+    x += 3 * 4
+    x -= 2
+    x *= 2                        // = 24
+</pre>
+
+<p>Expressions also work as conditions, with the comparison computed
+at the loop head on every iteration (sum of squares 0&sup2;+1&sup2;+2&sup2;,
+exit code 5):</p>
+
+<pre>
+    i = load i_slot+0 as i64
+    n = add 0, 4
+    while i &lt; n - 1 {
+        sum = load sum_slot+0 as i64
+        square = i * i
+        sum_next = sum + square
+        store sum_slot+0, sum_next as i64
+        i_next = i + 1
+        store i_slot+0, i_next as i64
+        i = load i_slot+0 as i64
+    }
+</pre>
+
+<h2>5. Bitwise operators</h2>
+
+<p><code>&amp;</code> binds tighter than <code>^</code>, which binds
+tighter than <code>|</code> (exit code 11):</p>
+
+<pre>
+    a = 12
+    b = 10
+    c = 3
+    d = 1
+    x = a &amp; b ^ c | d          // (12&amp;10)=8, 8^3=11, 11|1=11
+    return x
+</pre>
+
+<h2>6. Unsigned operators</h2>
+
+<p>The <code>u</code> prefix selects the unsigned instruction per
+operator (exit code 5):</p>
+
+<pre>
+    a = 17
+    b = 5
+    x = a u/ b                  // udiv: 3
+    y = a u% b                  // urem: 2
+    t0 = add x, y
+    return t0
+</pre>
+
+<h2>7. Ternary</h2>
+
+<p>SA2 (exit code 3):</p>
+
+<pre>
+    a = add 0, 3
+    b = add 0, 7
+    x = a &lt; b ? a : b
+    return x
+</pre>
+
+<p>Expanded, this is the hand-written stack-slot merge: evaluate the
+condition, allocate the slot, store from the taken arm only, load
+after the merge label.</p>
+
+<pre>
+    c = slt a, b
+    slot = stack_alloc 8
+    br c -&gt; L_THEN, L_ELSE
+L_THEN:
+    store slot+0, a as i64
+    jmp L_MERGE
+L_ELSE:
+    store slot+0, b as i64
+L_MERGE:
+    x = load slot+0 as i64
+    return x
+</pre>
+
+<div class="lang-switch" style="margin:16px 0 8px;font-size:13px;"><a href="../../cn/content/24_sa2/03_examples.html">中文版</a></div>
+<footer class="copyright">© 2026 layola13 · SA / SLA Help Documentation · Please credit the source when reposting<br>The SA compiler (<a href="https://github.com/layola13/sci">sci</a>) is released under the Apache License 2.0, with copyright held by the authors listed in NOTICE; the plugins and upstream components mentioned in this documentation remain under their respective original licenses.</footer>
+</body>
+</html>

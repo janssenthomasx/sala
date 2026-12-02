@@ -1,0 +1,185 @@
+<!DOCTYPE html>
+<html lang="zh">
+<head>
+<meta charset="utf-8">
+<title>SA2 实例</title>
+<link rel="stylesheet" href="../../assets/help.css">
+</head>
+<body class="topic">
+<div class="topic-header">SA2：SA 的结构化语法糖 &gt; SA2 实例</div>
+<h1>SA2 实例</h1>
+
+<p>每个例子都是展开器验收语料里的完整程序（退出码即进程退出码）。
+给出手工 SA 对照的，展开结果必须与之行为一致；每对都过
+<code>sa check</code> 与运行探针。</p>
+
+<h2>1. if / else</h2>
+
+<p>SA2（退出码 11）：</p>
+
+<pre>
+@main() -&gt; i32:
+L_ENTRY:
+    x = add 2, 3
+    cond = slt x, 6
+    if cond {
+        return 11
+    } else {
+        return 22
+    }
+</pre>
+
+<p>同一程序的裸 SA——这正是展开器发出的形态（两臂都以
+<code>return</code> 结尾，不需要汇合标签）：</p>
+
+<pre>
+@main() -&gt; i32:
+L_ENTRY:
+    x = add 2, 3
+    cond = slt x, 6
+    br cond -&gt; L_TRUE, L_FALSE
+L_TRUE:
+    return 11
+L_FALSE:
+    return 22
+</pre>
+
+<h2>2. for 即 while 的同义词</h2>
+
+<p>求 1..5 之和（退出码 15）。初始化与步进是循环外与循环体内的普通
+SA 行；条件寄存器 <code>more</code> 在体末尾重算，与手写 SA 完全
+一样：</p>
+
+<pre>
+@main() -&gt; i32:
+L_ENTRY:
+    i_slot = stack_alloc 8
+    sum_slot = stack_alloc 8
+    store i_slot+0, 1 as i64
+    store sum_slot+0, 0 as i64
+    i = load i_slot+0 as i64
+    more = sle i, 5
+    for more {
+        sum = load sum_slot+0 as i64
+        sum_next = add sum, i
+        store sum_slot+0, sum_next as i64
+        i_next = add i, 1
+        store i_slot+0, i_next as i64
+        i = load i_slot+0 as i64
+        more = sle i, 5
+    }
+    sum = load sum_slot+0 as i64
+    return sum
+</pre>
+
+<h2>3. 作用域出口自动补 <code>!</code></h2>
+
+<p>SA2 源里省略 <code>!p</code>；展开器在 <code>return</code> 前把它
+补回，因为 <code>p</code> 的右值是 <code>alloc</code>（退出码 7）：</p>
+
+<pre>
+// SA2
+@main() -&gt; i32:
+L_ENTRY:
+    p = alloc 8
+    store p+0, 7 as i64
+    v = load p+0 as i64
+    return v
+</pre>
+
+<pre>
+// 展开后的 SA（尾部）
+    v = load p+0 as i64
+    !p
+    return v
+</pre>
+
+<h2>4. 表达式</h2>
+
+<p>优先级与复合赋值（退出码 12 与 24）：</p>
+
+<pre>
+    x = 2 + 3 * 4 - 6 / 3        // = 12，C 优先级
+
+    x = 2
+    x += 3 * 4
+    x -= 2
+    x *= 2                        // = 24
+</pre>
+
+<p>表达式也能作条件，比较在每次迭代的循环头重算（平方和
+0&sup2;+1&sup2;+2&sup2;，退出码 5）：</p>
+
+<pre>
+    i = load i_slot+0 as i64
+    n = add 0, 4
+    while i &lt; n - 1 {
+        sum = load sum_slot+0 as i64
+        square = i * i
+        sum_next = sum + square
+        store sum_slot+0, sum_next as i64
+        i_next = i + 1
+        store i_slot+0, i_next as i64
+        i = load i_slot+0 as i64
+    }
+</pre>
+
+<h2>5. 位运算</h2>
+
+<p><code>&amp;</code> 紧于 <code>^</code>，<code>^</code> 紧于
+<code>|</code>（退出码 11）：</p>
+
+<pre>
+    a = 12
+    b = 10
+    c = 3
+    d = 1
+    x = a &amp; b ^ c | d          // (12&amp;10)=8，8^3=11，11|1=11
+    return x
+</pre>
+
+<h2>6. 无符号运算符</h2>
+
+<p><code>u</code> 前缀逐运算符选无符号指令（退出码 5）：</p>
+
+<pre>
+    a = 17
+    b = 5
+    x = a u/ b                  // udiv：3
+    y = a u% b                  // urem：2
+    t0 = add x, y
+    return t0
+</pre>
+
+<h2>7. 三元</h2>
+
+<p>SA2（退出码 3）：</p>
+
+<pre>
+    a = add 0, 3
+    b = add 0, 7
+    x = a &lt; b ? a : b
+    return x
+</pre>
+
+<p>展开后就是手写的那套栈槽汇合：算条件、分配槽、只从命中臂存入、
+汇合标签后取出。</p>
+
+<pre>
+    c = slt a, b
+    slot = stack_alloc 8
+    br c -&gt; L_THEN, L_ELSE
+L_THEN:
+    store slot+0, a as i64
+    jmp L_MERGE
+L_ELSE:
+    store slot+0, b as i64
+L_MERGE:
+    x = load slot+0 as i64
+    return x
+</pre>
+
+<div class="lang-switch" style="margin:16px 0 8px;font-size:13px;"><a href="../../../content/24_sa2/03_examples.html">English version</a></div>
+<footer class="copyright">© 2026 layola13 · SA / SLA 帮助文档 · 转载请注明出处<br>SA 编译器（<a href="https://github.com/layola13/sci">sci</a>）为 Apache License 2.0 授权发布，版权归 NOTICE 所列作者所有；本文档提及的各插件与上游组件遵循各自原始许可证。</footer>
+</body>
+</html>

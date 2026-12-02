@@ -1122,5 +1122,26 @@ var TOC = [
     "c": []
    }
   ]
+ },
+ {
+  "t": "SA2: Structured Sugar over SA",
+  "f": null,
+  "c": [
+   {
+    "t": "SA2 at a Glance",
+    "f": "content/24_sa2/01_overview.html",
+    "c": []
+   },
+   {
+    "t": "SA2 Syntax and Expansion",
+    "f": "content/24_sa2/02_syntax.html",
+    "c": []
+   },
+   {
+    "t": "SA2 Worked Examples",
+    "f": "content/24_sa2/03_examples.html",
+    "c": []
+   }
+  ]
  }
 ];

@@ -1,0 +1,171 @@
+<!DOCTYPE html>
+<html lang="zh">
+<head>
+<meta charset="utf-8">
+<title>SA2 语法与展开</title>
+<link rel="stylesheet" href="../../assets/help.css">
+</head>
+<body class="topic">
+<div class="topic-header">SA2：SA 的结构化语法糖 &gt; SA2 语法与展开</div>
+<h1>SA2 语法与展开</h1>
+
+<p>SA2 文件就是 SA 文本加上下列构造。其余一切——指令、块外标签、
+宏定义——原样透传。生成名用两个保留前缀：<code>L_SA2_</code>（标签）
+与 <code>__sa2_</code>（临时量）；源文本里出现任一前缀（注释里也算）
+即拒绝。</p>
+
+<h2>1. 控制流</h2>
+
+<pre>
+if &lt;cond&gt; {
+    &lt;SA 语句 / 嵌套 if / 嵌套循环&gt;
+} else {
+    &lt;SA 语句 / 嵌套 if / 嵌套循环&gt;
+}
+
+while &lt;cond&gt; { &hellip; }
+for &lt;cond&gt; { &hellip; }
+
+break       // 仅最内层循环
+continue    // 仅最内层循环
+</pre>
+
+<ul>
+<li><code>while</code> 与 <code>for</code> 共享完全相同的展开，
+<code>for</code> 只是同义关键字。没有 C 式
+<code>for (init; cond; step)</code>：初始化与步进是写在循环外与
+循环体内的普通 SA 行。</li>
+<li>表达式层（第 3 节）之后，<code>&lt;cond&gt;</code> 可以是表达式。
+裸标识符直接作分支寄存器；比较为根时展开为比较指令 + <code>br</code>；
+其他根用 <code>ne &lt;v&gt;, 0</code> 判真（非零即真）。</li>
+<li><code>{</code> 必须与关键字同行，<code>}</code> 独占一行，
+<code>else</code> 只能写成 <code>} else {</code>。</li>
+<li>块内不得出现手写的列 0 标签或跨块跳转——那会破坏结构化不变量，
+是响亮报错，不是降级路径。</li>
+<li>在循环体内更新条件寄存器（含 <code>continue</code> 之前）是源
+程序的责任，与 SA 相同。</li>
+</ul>
+
+<h3>展开形态</h3>
+
+<p>结构化块按源码顺序共享一个计数器编号。带 <code>else</code> 的
+<code>if</code> 展开为：</p>
+
+<pre>
+    br C -&gt; L_SA2_then_N, L_SA2_else_N
+L_SA2_then_N:
+    &lt;then 体原文&gt;
+    jmp L_SA2_end_N          ; 仅当体末尾不是终止指令时生成
+L_SA2_else_N:
+    &lt;else 体原文&gt;
+    jmp L_SA2_end_N          ; 同上
+L_SA2_end_N:                 ; 仅当有臂落空时生成
+</pre>
+
+<p>循环生成三个标签——<code>L_SA2_loop_N_cond</code>（<code>continue</code>
+目标）、<code>L_SA2_loop_N_body</code>、<code>L_SA2_loop_N_end</code>
+（<code>break</code> 目标）——条件标签处放 <code>br</code>，体末尾跳回。
+体末尾要不要补 <code>jmp</code>，是对最后一条有效行的纯词法判断
+（<code>return</code> / <code>jmp</code> / <code>br</code> /
+<code>br_null</code> / <code>panic</code> 算终止指令）。控制流里没有
+phi、没有跨臂值合并：跨臂传值用栈槽（<code>stack_alloc</code> /
+<code>store</code> / <code>load</code>），它们都是普通 SA 行。</p>
+
+<h2>2. 作用域出口自动补 <code>!</code></h2>
+
+<p>在结构化块（与函数体）内，展开器在每个作用域出口插入 SA 所有权
+要求的 <code>!</code> 释放，源里可以省略：</p>
+
+<ul>
+<li><strong>可释放声明：</strong>只有右值首 token 为 <code>alloc</code>
+或 <code>call</code> 的名字。<code>stack_alloc</code> 结果（释放它报
+<code>StackEscape</code>）与 <code>load</code> / 算术 / 比较的标量
+结果永不由本规则释放。</li>
+<li><strong>出口：</strong>块自然结束（只释放该块作用域）、
+<code>break</code> / <code>continue</code>（最内层循环体及其中间的
+<code>if</code> 臂）、<code>return</code> / <code>ret</code>（全部活动
+作用域）。释放行插在生成的 <code>jmp</code> 或 <code>return</code> 行
+之前。</li>
+<li><strong>顺序：</strong>最内层作用域优先；同层内按声明逆序。</li>
+<li><strong>去重：</strong>同路径上已被手写 <code>!x</code> 释放、或被
+<code>return x</code>、<code>transfer c, x</code>、裸 <code>^x</code>
+move 走的名字，不再重复补。注意 SA 的实测语义：把值传给
+<code>call</code> 或 <code>store</code><em>不</em>转移所有权——只有
+<code>return</code>、<code>transfer</code>、<code>^</code> 才是 move。</li>
+<li><strong>函数参数不在内：</strong>参数不算作用域声明，其
+<code>!</code> 仍手写。</li>
+</ul>
+
+<h2>3. 整数表达式层</h2>
+
+<p>表达式可出现在赋值右值、<code>if</code> / <code>while</code> /
+<code>for</code> 条件与三元臂里。优先级（自紧到松），除三元外全为
+左结合：</p>
+
+<pre>
+primary        INT | IDENT | call @f(args) | ( expr )
+unary          - unary | primary
+multiplicative *  /  %  u/  u%
+additive       +  -
+shift          &lt;&lt;  &gt;&gt;
+bitAnd         &amp;
+bitXor         ^
+bitOr          |
+relational     &lt;  &lt;=  &gt;  &gt;=  u&lt;  u&lt;=  u&gt;  u&gt;=
+equality       ==  !=
+ternary        cond ? expr : ternary      （右结合）
+</pre>
+
+<p>与 C 的一处有意差异：位运算层级绑得比比较<em>更紧</em>（C 里更松），
+所以 <code>a &amp; b == c</code> 读作 <code>(a &amp; b) == c</code>。
+括号永远可以覆盖。复合赋值 <code>x += e</code>、<code>x -= e</code>、
+<code>x *= e</code> 先改写为 <code>x = x &lt;op&gt; e</code> 再展开。
+<code>call @f(&hellip;)</code> 是一个 primary，实参原文透传不解析。</p>
+
+<p>每个运算符只映射到一条在 <code>sa_std</code> 语料中实证存在的 SA
+指令；没有映射的运算符响亮报错——展开器绝不臆造指令名。</p>
+
+<table>
+<tr><th>运算符</th><th>SA</th><th>运算符</th><th>SA</th><th>运算符</th><th>SA</th></tr>
+<tr><td><code>+</code></td><td>add</td><td><code>&lt;&lt;</code></td><td>shl</td><td><code>u&lt;</code></td><td>ult</td></tr>
+<tr><td><code>-</code></td><td>sub</td><td><code>&gt;&gt;</code></td><td>shr</td><td><code>u&lt;=</code></td><td>ule</td></tr>
+<tr><td><code>*</code></td><td>mul</td><td><code>&amp;</code></td><td>and</td><td><code>u&gt;</code></td><td>ugt</td></tr>
+<tr><td><code>/</code></td><td>sdiv</td><td><code>^</code></td><td>xor</td><td><code>u&gt;=</code></td><td>uge</td></tr>
+<tr><td><code>%</code></td><td>srem</td><td><code>|</code></td><td>or</td><td><code>u/</code></td><td>udiv</td></tr>
+<tr><td><code>==</code></td><td>eq</td><td><code>&lt;</code></td><td>slt</td><td><code>u%</code></td><td>urem</td></tr>
+<tr><td><code>!=</code></td><td>ne</td><td><code>&lt;=</code></td><td>sle</td><td></td><td></td></tr>
+<tr><td></td><td></td><td><code>&gt;</code></td><td>sgt</td><td></td><td></td></tr>
+<tr><td></td><td></td><td><code>&gt;=</code></td><td>sge</td><td></td><td></td></tr>
+</table>
+
+<p>裸运算符固定为<em>有符号</em>形式，一次定死：没有类型推导就无法猜
+有无符号，所以无符号形式由用户在每个运算符上用 <code>u</code> 前缀
+显式选择——一条规则覆盖六个，与语料自身的 <code>s</code>/<code>u</code>
+首字母对照（<code>slt</code> 对 <code>ult</code>）同构。比较在 SA 里是
+产值指令，所以 <code>x = a &lt; b</code> 可以作右值。中间结果进确定性
+临时量（<code>__sa2_e_N</code>），它们是实现细节，永不自动补
+<code>!</code>。表达式<em>不</em>在 <code>return</code> 内展开（先写
+<code>r = a + b</code> 再返回），也不进宏体。</p>
+
+<h2>4. 三元</h2>
+
+<p><code>cond ? a : b</code> 右结合；条件是表达式（标识符、比较、算术
+或括号复合式——不能是 SA 指令形）。两臂都必须是表达式，且<strong>只
+求值命中臂</strong>：展开器在分支前分配栈槽、命中臂把值存入、汇合标签
+后取出——正是语料手写的那套栈槽汇合。owned 值（<code>alloc</code>
+结果、<code>^ptr</code> 返回）不能跨汇合；<code>sa check</code> 会
+响亮拒绝，这是设计。</p>
+
+<h2>5. 响亮边界</h2>
+
+<p>规则说不清的形态一律硬错误、非零退出、不产半成品，绝不静默降级：
+浮点字面量或浮点指令；<code>&amp;&amp;</code> / <code>||</code> /
+<code>~</code> 等无映射运算符（透传给 <code>sa check</code> 拒绝）；
+循环外用 <code>break</code> / <code>continue</code>；花括号不配对；
+源中出现保留前缀；三元臂里出现语句形；三元结果赋给活跃的可释放
+寄存器。每份展开产物最终都由 <code>sa check</code> 裁判。</p>
+
+<div class="lang-switch" style="margin:16px 0 8px;font-size:13px;"><a href="../../../content/24_sa2/02_syntax.html">English version</a></div>
+<footer class="copyright">© 2026 layola13 · SA / SLA 帮助文档 · 转载请注明出处<br>SA 编译器（<a href="https://github.com/layola13/sci">sci</a>）为 Apache License 2.0 授权发布，版权归 NOTICE 所列作者所有；本文档提及的各插件与上游组件遵循各自原始许可证。</footer>
+</body>
+</html>

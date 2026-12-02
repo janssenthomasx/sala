@@ -1750,6 +1750,38 @@
 </OBJECT>
 </UL>
 </UL>
+<UL>
+<LI> <OBJECT type="text/site properties">
+<param name="ImageNumber" value="11">
+</OBJECT>
+<LI> <OBJECT type="text/sitemap"><param name="Name" value="SA2：SA 的结构化语法糖">
+<param name="Local" value="../../dist/cn/content/24_sa2/01_overview.html">
+</OBJECT>
+<UL>
+<LI> <OBJECT type="text/site properties">
+<param name="ImageNumber" value="11">
+</OBJECT>
+<LI> <OBJECT type="text/sitemap"><param name="Name" value="SA2 总览">
+<param name="Local" value="../../dist/cn/content/24_sa2/01_overview.html">
+</OBJECT>
+</UL>
+<UL>
+<LI> <OBJECT type="text/site properties">
+<param name="ImageNumber" value="11">
+</OBJECT>
+<LI> <OBJECT type="text/sitemap"><param name="Name" value="SA2 语法与展开">
+<param name="Local" value="../../dist/cn/content/24_sa2/02_syntax.html">
+</OBJECT>
+</UL>
+<UL>
+<LI> <OBJECT type="text/site properties">
+<param name="ImageNumber" value="11">
+</OBJECT>
+<LI> <OBJECT type="text/sitemap"><param name="Name" value="SA2 实例">
+<param name="Local" value="../../dist/cn/content/24_sa2/03_examples.html">
+</OBJECT>
+</UL>
+</UL>
 </UL>
 </BODY>
 </HTML>

@@ -1,0 +1,205 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>SA2 Syntax and Expansion</title>
+<link rel="stylesheet" href="../../assets/help.css">
+</head>
+<body class="topic">
+<div class="topic-header">SA2: Structured Sugar over SA &gt; SA2 Syntax and Expansion</div>
+<h1>SA2 Syntax and Expansion</h1>
+
+<p>An SA2 file is SA text plus the constructs below. Everything else
+&mdash; instructions, labels outside blocks, macro definitions &mdash;
+passes through the expander verbatim. Generated names use two
+reserved prefixes, <code>L_SA2_</code> (labels) and
+<code>__sa2_</code> (temporaries); source text containing either
+prefix, even in a comment, is rejected.</p>
+
+<h2>1. Control flow</h2>
+
+<pre>
+if &lt;cond&gt; {
+    &lt;SA statements / nested if / nested loops&gt;
+} else {
+    &lt;SA statements / nested if / nested loops&gt;
+}
+
+while &lt;cond&gt; { &hellip; }
+for &lt;cond&gt; { &hellip; }
+
+break       // innermost loop only
+continue    // innermost loop only
+</pre>
+
+<ul>
+<li><code>while</code> and <code>for</code> share one expansion
+exactly; <code>for</code> is a synonym keyword. There is no C-style
+<code>for (init; cond; step)</code>: initialisation and stepping are
+ordinary SA lines written outside and inside the body.</li>
+<li>Since the expression layer (section 3), <code>&lt;cond&gt;</code>
+may be an expression. A bare identifier is used directly as the
+branch register; a comparison root expands to the comparison
+instruction plus <code>br</code>; any other root is tested with
+<code>ne &lt;v&gt;, 0</code> (non-zero is true).</li>
+<li><code>{</code> must be on the keyword's line, <code>}</code> alone
+on its line, and <code>else</code> written only as
+<code>} else {</code>.</li>
+<li>Blocks may not contain hand-written column-0 labels or jumps that
+cross the block boundary; that would break the structural invariant
+and is a loud error, not a fallback.</li>
+<li>Updating the condition register inside the loop body (including
+before <code>continue</code>) is the source program's job, exactly as
+in SA.</li>
+</ul>
+
+<h3>Expansion</h3>
+
+<p>Blocks are numbered by one shared counter in source order. An
+<code>if</code> with <code>else</code> becomes:</p>
+
+<pre>
+    br C -&gt; L_SA2_then_N, L_SA2_else_N
+L_SA2_then_N:
+    &lt;then body, verbatim&gt;
+    jmp L_SA2_end_N          ; only if the body does not end in a terminator
+L_SA2_else_N:
+    &lt;else body, verbatim&gt;
+    jmp L_SA2_end_N          ; same rule
+L_SA2_end_N:                 ; only if some arm falls through
+</pre>
+
+<p>A loop becomes three labels &mdash; <code>L_SA2_loop_N_cond</code>
+(the <code>continue</code> target), <code>L_SA2_loop_N_body</code>,
+<code>L_SA2_loop_N_end</code> (the <code>break</code> target) &mdash;
+with a <code>br</code> at the condition label and a jump back from
+the body tail. Whether a trailing <code>jmp</code> is needed is a
+purely lexical check on the body's last effective line
+(<code>return</code> / <code>jmp</code> / <code>br</code> /
+<code>br_null</code> / <code>panic</code> count as terminators).
+There is no phi and no cross-arm value merging in control flow: pass
+values through stack slots (<code>stack_alloc</code> /
+<code>store</code> / <code>load</code>), which are ordinary SA lines.</p>
+
+<h2>2. Scope-exit auto-<code>!</code></h2>
+
+<p>Inside structured blocks (and function bodies), the expander
+inserts the <code>!</code> releases that SA ownership requires at
+every scope exit, so they can be omitted from the source:</p>
+
+<ul>
+<li><strong>Eligible declarations:</strong> only names whose defining
+right-hand side starts with <code>alloc</code> or <code>call</code>.
+<code>stack_alloc</code> results (releasing them is a
+<code>StackEscape</code> error) and scalar results of
+<code>load</code> / arithmetic / comparison are never released by
+this rule.</li>
+<li><strong>Exits:</strong> a block's natural end (that block's scope
+only), <code>break</code> / <code>continue</code> (the innermost loop
+body plus any <code>if</code> arms in between), and
+<code>return</code> / <code>ret</code> (all active scopes). Releases
+are inserted just before the generated <code>jmp</code> or the
+<code>return</code> line.</li>
+<li><strong>Order:</strong> innermost scope first; within a scope,
+reverse declaration order.</li>
+<li><strong>Deduplication:</strong> a name already released by a
+hand-written <code>!x</code> on the same path, or moved by
+<code>return x</code>, <code>transfer c, x</code> or a bare
+<code>^x</code>, is not released again. Note the measured SA
+semantics: passing a value to <code>call</code> or <code>store</code>
+does <em>not</em> move ownership &mdash; only <code>return</code>,
+<code>transfer</code> and <code>^</code> do.</li>
+<li><strong>Function parameters are not covered:</strong> they are not
+scope declarations, so their <code>!</code> stays hand-written.</li>
+</ul>
+
+<h2>3. Integer expression layer</h2>
+
+<p>Expressions may appear as an assignment right-hand side, in
+<code>if</code> / <code>while</code> / <code>for</code> conditions,
+and inside ternary arms. Precedence (tightest first), all
+left-associative except the ternary:</p>
+
+<pre>
+primary        INT | IDENT | call @f(args) | ( expr )
+unary          - unary | primary
+multiplicative *  /  %  u/  u%
+additive       +  -
+shift          &lt;&lt;  &gt;&gt;
+bitAnd         &amp;
+bitXor         ^
+bitOr          |
+relational     &lt;  &lt;=  &gt;  &gt;=  u&lt;  u&lt;=  u&gt;  u&gt;=
+equality       ==  !=
+ternary        cond ? expr : ternary      (right-associative)
+</pre>
+
+<p>One deliberate deviation from C: the bitwise levels bind
+<em>tighter</em> than comparison (in C they bind looser), so
+<code>a &amp; b == c</code> reads as <code>(a &amp; b) == c</code>.
+Parentheses always override. Compound assignment
+<code>x += e</code>, <code>x -= e</code>, <code>x *= e</code> is
+rewritten to <code>x = x &lt;op&gt; e</code> first. A
+<code>call @f(&hellip;)</code> is one primary; its argument text
+passes through unparsed.</p>
+
+<p>Every operator maps to exactly one SA instruction that is
+attested in the <code>sa_std</code> corpus; an operator with no
+mapping is a loud error &mdash; the expander never invents an
+instruction name.</p>
+
+<table>
+<tr><th>Operator</th><th>SA</th><th>Operator</th><th>SA</th><th>Operator</th><th>SA</th></tr>
+<tr><td><code>+</code></td><td>add</td><td><code>&lt;&lt;</code></td><td>shl</td><td><code>u&lt;</code></td><td>ult</td></tr>
+<tr><td><code>-</code></td><td>sub</td><td><code>&gt;&gt;</code></td><td>shr</td><td><code>u&lt;=</code></td><td>ule</td></tr>
+<tr><td><code>*</code></td><td>mul</td><td><code>&amp;</code></td><td>and</td><td><code>u&gt;</code></td><td>ugt</td></tr>
+<tr><td><code>/</code></td><td>sdiv</td><td><code>^</code></td><td>xor</td><td><code>u&gt;=</code></td><td>uge</td></tr>
+<tr><td><code>%</code></td><td>srem</td><td><code>|</code></td><td>or</td><td><code>u/</code></td><td>udiv</td></tr>
+<tr><td><code>==</code></td><td>eq</td><td><code>&lt;</code></td><td>slt</td><td><code>u%</code></td><td>urem</td></tr>
+<tr><td><code>!=</code></td><td>ne</td><td><code>&lt;=</code></td><td>sle</td><td></td><td></td></tr>
+<tr><td></td><td></td><td><code>&gt;</code></td><td>sgt</td><td></td><td></td></tr>
+<tr><td></td><td></td><td><code>&gt;=</code></td><td>sge</td><td></td><td></td></tr>
+</table>
+
+<p>The plain operators are the <em>signed</em> forms, fixed once and
+for all: with no type inference, signedness cannot be guessed, so the
+unsigned forms are chosen explicitly per operator with the
+<code>u</code> prefix &mdash; one rule for all six, mirroring the
+corpus's own <code>s</code>/<code>u</code> first-letter contrast
+(<code>slt</code> vs <code>ult</code>). Comparisons are value-producing
+instructions in SA, so <code>x = a &lt; b</code> is legal as a
+right-hand side. Intermediate results go to deterministic temporaries
+(<code>__sa2_e_N</code>), which are implementation detail: they never
+receive an auto-<code>!</code>. Expressions are <em>not</em> expanded
+inside <code>return</code> (write <code>r = a + b</code> first) or
+inside macro bodies.</p>
+
+<h2>4. Ternary</h2>
+
+<p><code>cond ? a : b</code> is right-associative; the condition is an
+expression (identifier, comparison, arithmetic, or a parenthesised
+compound &mdash; not an SA instruction form). Both arms must be
+expressions, and <strong>only the taken arm is evaluated</strong>:
+the expander allocates a stack slot before the branch, stores the
+taken arm's value into it, and loads it after the merge label &mdash;
+the same stack-slot merge the corpus uses by hand. Owned values
+(<code>alloc</code> results, <code>^ptr</code> returns) cannot cross
+the merge; <code>sa check</code> rejects them loudly, by design.</p>
+
+<h2>5. Loud boundaries</h2>
+
+<p>Anything the rules cannot decide is a hard error with a non-zero
+exit and no partial output, never a silent fallback: float literals
+or float instructions; <code>&amp;&amp;</code> / <code>||</code> /
+<code>~</code> and any other unmapped operator (passed through so
+<code>sa check</code> rejects them); <code>break</code> /
+<code>continue</code> outside a loop; unbalanced braces; reserved
+prefixes in the source; statement forms inside ternary arms; a
+ternary result assigned over a live release-eligible register.
+<code>sa check</code> on the expanded output is the final judge of
+every expansion.</p>
+
+<div class="lang-switch" style="margin:16px 0 8px;font-size:13px;"><a href="../../cn/content/24_sa2/02_syntax.html">中文版</a></div>
+<footer class="copyright">© 2026 layola13 · SA / SLA Help Documentation · Please credit the source when reposting<br>The SA compiler (<a href="https://github.com/layola13/sci">sci</a>) is released under the Apache License 2.0, with copyright held by the authors listed in NOTICE; the plugins and upstream components mentioned in this documentation remain under their respective original licenses.</footer>
+</body>
+</html>

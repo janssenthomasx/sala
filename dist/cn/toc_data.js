@@ -1122,5 +1122,26 @@ var TOC = [
     "c": []
    }
   ]
+ },
+ {
+  "t": "SA2：SA 的结构化语法糖",
+  "f": null,
+  "c": [
+   {
+    "t": "SA2 总览",
+    "f": "content/24_sa2/01_overview.html",
+    "c": []
+   },
+   {
+    "t": "SA2 语法与展开",
+    "f": "content/24_sa2/02_syntax.html",
+    "c": []
+   },
+   {
+    "t": "SA2 实例",
+    "f": "content/24_sa2/03_examples.html",
+    "c": []
+   }
+  ]
  }
 ];

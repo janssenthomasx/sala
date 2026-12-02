@@ -1750,6 +1750,38 @@
 </OBJECT>
 </UL>
 </UL>
+<UL>
+<LI> <OBJECT type="text/site properties">
+<param name="ImageNumber" value="11">
+</OBJECT>
+<LI> <OBJECT type="text/sitemap"><param name="Name" value="SA2: Structured Sugar over SA">
+<param name="Local" value="../dist/content/24_sa2/01_overview.html">
+</OBJECT>
+<UL>
+<LI> <OBJECT type="text/site properties">
+<param name="ImageNumber" value="11">
+</OBJECT>
+<LI> <OBJECT type="text/sitemap"><param name="Name" value="SA2 at a Glance">
+<param name="Local" value="../dist/content/24_sa2/01_overview.html">
+</OBJECT>
+</UL>
+<UL>
+<LI> <OBJECT type="text/site properties">
+<param name="ImageNumber" value="11">
+</OBJECT>
+<LI> <OBJECT type="text/sitemap"><param name="Name" value="SA2 Syntax and Expansion">
+<param name="Local" value="../dist/content/24_sa2/02_syntax.html">
+</OBJECT>
+</UL>
+<UL>
+<LI> <OBJECT type="text/site properties">
+<param name="ImageNumber" value="11">
+</OBJECT>
+<LI> <OBJECT type="text/sitemap"><param name="Name" value="SA2 Worked Examples">
+<param name="Local" value="../dist/content/24_sa2/03_examples.html">
+</OBJECT>
+</UL>
+</UL>
 </UL>
 </BODY>
 </HTML>
