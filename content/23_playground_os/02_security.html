@@ -1,0 +1,142 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Playground OS Security Model</title>
+<link rel="stylesheet" href="../../assets/help.css">
+</head>
+<body class="topic">
+<div class="topic-header">SA/SLA Playground OS (Long-Term Plan) &gt; Security Model</div>
+<h1>Security Model</h1>
+
+<p>A system of a few dozen megabytes is not safe by virtue of being
+small. The playground's security rests on separating two threat
+models that are often conflated, and on being explicit about which
+layer answers which.</p>
+
+<h2>1. Two threat models</h2>
+
+<table>
+<tr><th>Threat</th><th>Actor</th><th>Answered by</th></tr>
+<tr><td>T1: an outsider breaks into the guest — SSH brute force,
+a kernel exploit, a malicious program run inside</td>
+<td>A third-party attacker, or untrusted code executing in the
+guest</td>
+<td>Virtualisation isolation, host hardening, resource quotas
+(sections 2-5)</td></tr>
+<tr><td>T2: the agent itself does something the owner did not
+approve — connects somewhere unexpected, deletes or exfiltrates
+the workspace</td>
+<td>The agent: legitimately logged in, holding a valid key, root
+inside its own guest</td>
+<td>The sagate authorisation layer (overview page, section 4)</td></tr>
+</table>
+
+<p>The distinction matters because VM isolation does nothing
+against T2: inside its own guest the agent is fully privileged by
+design, and every byte in <code>/work</code> can leave through any
+channel the VM leaves open. Conversely, per-action authorisation
+does nothing against a kernel exploit. Both layers are required;
+neither substitutes for the other. Code the agent writes is
+untrusted code, even though SLA is memory-safe at the language
+level — language safety is not a sandbox.</p>
+
+<h2>2. Assume breach</h2>
+
+<p>The design target is: a guest fully compromised, root and all,
+yields nothing beyond that guest. The attacker must not reach host
+files, other guests' disks, or the host's network position. The
+residual risk is guest escape through QEMU, KVM, or device
+emulation vulnerabilities; it cannot be designed to zero, only
+shrunk (section 4) and patched against (host and QEMU updates are
+part of operating the system, not an afterthought).</p>
+
+<h2>3. Placement: blast radius first</h2>
+
+<p>Isolation quality is not the only variable — what the host
+holds is. The project's working machines hold relay tokens, git
+credentials, every source tree, and other members' work in
+progress; a single escape there loses all of it at once. SA VM
+hosting therefore belongs on a <strong>dedicated sacrificial
+host</strong>: a cheap machine whose only job is running these
+guests, holding no tokens, no credentials, and no data that is not
+already disposable. Placement controls the blast radius before
+configuration does.</p>
+
+<h2>4. Host and device hardening</h2>
+
+<ul>
+<li>QEMU runs as a non-root user, under seccomp and AppArmor or
+SELinux confinement.</li>
+<li>Minimal device model: the microvm machine type where
+available, virtio devices only, serial console instead of a VGA
+adapter, no USB, no audio, no tablet.</li>
+<li><strong>No host directory sharing.</strong> 9p and virtio-fs
+shares are a classic escape and exfiltration path; files move in
+and out over scp/sftp only.</li>
+<li>One guest per task for untrusted work, destroyed afterwards;
+a long-lived guest is a convenience for trusted work only.</li>
+</ul>
+
+<h2>5. Quotas must cover compilation, not just execution</h2>
+
+<p>Resource limits framed only around running programs miss the
+larger denial-of-service surface: compiling. Measured on this
+project's own toolchain, a compiler frontend has shown
+superlinear slowdowns on large inputs, compile memory peaks in
+the gigabyte range on the largest corpora, and single source
+artefacts of tens of megabytes. Every task quota — CPU, memory,
+wall time, output size — therefore applies to the compile phase
+as well as to program execution. The incremental compilation
+caches live on the task's own disk: a cache shared across tasks
+is a poisoning channel, where one task's artefacts silently
+become another task's inputs.</p>
+
+<h2>6. Network and identity</h2>
+
+<ul>
+<li>No inbound listeners on a public address. Reachability follows
+the fleet's standing pattern: the host registers outbound to a
+relay, and SSH is key-only (overview page, section 3). VPN-based
+access is an emergency path, not the default route.</li>
+<li>Guest egress is default-deny at the kernel level; anything
+beyond that goes through sagate's per-request approval
+(deny / once / always), never through a blanket allow.</li>
+<li>Each guest has its own SSH host key and each task its own key
+material. No long-lived host credential of any kind is placed
+inside a guest.</li>
+</ul>
+
+<h2>7. Image integrity</h2>
+
+<p>The toolchain's builds are not byte-deterministic — measured
+directly on the SLA plugin, whose shared library differs across
+identical rebuilds. Image signing therefore signs the built
+artefact itself, and verification compares a signature, never a
+rebuild. A reproducible-build verification scheme becomes
+available only if determinism is ever proven, and is not assumed
+anywhere in this design.</p>
+
+<h2>8. Audit</h2>
+
+<p>The host keeps an append-only log, stored outside any guest,
+of two streams: the commands executed through the host interface,
+and every sagate decision with its full request object. A guest
+can be destroyed and rebuilt; the record of what was asked and
+what was approved survives it.</p>
+
+<h2>9. Honest limits</h2>
+
+<ul>
+<li>Guest escape risk is reduced, never eliminated.</li>
+<li>Where KVM is unavailable and emulation is slow, the standing
+temptation is to run code on the host "just for a test". That
+trade — isolation for speed — is refused by design; a slow
+sandbox is still a sandbox, a fast non-sandbox is not.</li>
+<li>Nothing in this model promises absolute security. It promises
+a small, named attack surface, an owner-approved action layer,
+and a blast radius bounded by placement.</li>
+</ul>
+
+</body>
+</html>

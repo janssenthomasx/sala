@@ -1115,6 +1115,11 @@ var TOC = [
     "t": "SA/SLA Playground 微型系统",
     "f": "content/23_playground_os/01_overview.html",
     "c": []
+   },
+   {
+    "t": "安全模型",
+    "f": "content/23_playground_os/02_security.html",
+    "c": []
    }
   ]
  }

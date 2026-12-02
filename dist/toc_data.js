@@ -1115,6 +1115,11 @@ var TOC = [
     "t": "A Micro OS for the SA/SLA Playground",
     "f": "content/23_playground_os/01_overview.html",
     "c": []
+   },
+   {
+    "t": "Security Model",
+    "f": "content/23_playground_os/02_security.html",
+    "c": []
    }
   ]
  }
