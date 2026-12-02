@@ -105,6 +105,12 @@ beyond that goes through sagate's per-request approval
 <li>Each guest has its own SSH host key and each task its own key
 material. No long-lived host credential of any kind is placed
 inside a guest.</li>
+<li>The agent's privilege inside the guest is the owner's choice
+(overview page, section 4.5): no root by default on VM hosts,
+root on by default in a browser Wasm host. With root on, the
+in-guest gates are advisory against the agent itself, and T2
+rests on the audit trail and the owner's informed choice — the
+design records the degradation instead of hiding it.</li>
 </ul>
 
 <h2>7. Image integrity</h2>

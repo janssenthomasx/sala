@@ -136,6 +136,45 @@ inside existing directories are <em>not</em> gated — otherwise the
 compiler would need approval for every object file it writes</td></tr>
 </table>
 
+<p><strong>Program identity.</strong> NFQUEUE delivers packets,
+not processes, so the network gate resolves the sender itself:
+at the moment a flow's first packet is held, sagate looks the
+socket up in the kernel's socket tables and walks
+<code>/proc</code> to the owning process, recording the triple
+(pid, process start time, executable path). The start time
+defeats PID reuse; the executable path is captured at hold time,
+before the process can exit or exec away. A standing rule keys
+on the executable path, never on the pid. If a socket's owner
+cannot be established, the request is presented with the program
+shown as <em>unknown</em> — an unidentified sender is information
+on the card, never a reason to widen trust, and no
+<em>always</em> rule is written for an unidentified program (a
+grant may still be given once, or for the session).</p>
+
+<p><strong>The directory gate's exact boundary.</strong> The
+line is testable, operation by operation:</p>
+
+<table>
+<tr><th>Class</th><th>Operations</th></tr>
+<tr><td>Approval required</td><td>mkdir, rmdir, rename or move
+within <code>/work</code>, symlink creation, hardlink creation,
+file deletion (unlink)</td></tr>
+<tr><td>Not gated</td><td>Creating a regular file; writing,
+truncating or appending file content; all reads</td></tr>
+<tr><td>Denied outright (no prompt)</td><td>Any structural
+operation whose resolved target lies outside
+<code>/work</code> — including operations routed through a
+symlink; a rename that crosses the <code>/work</code> boundary
+in either direction; a hardlink whose target is outside
+<code>/work</code></td></tr>
+</table>
+
+<p>Every structural operation is judged by its resolved path,
+not its literal path, which is what closes the symlink route.
+Content writes stay ungated because the toolchain writes
+constantly; what is destructive or structural — the shape of
+the tree, and deletion — is what the owner approves.</p>
+
 <h3>4.2 The three decisions and the rule keys</h3>
 
 <p>Every held action produces exactly three choices for the
@@ -144,12 +183,18 @@ owner:</p>
 <table>
 <tr><th>Decision</th><th>Effect</th></tr>
 <tr><td>Deny</td><td>The action fails (packet dropped / EPERM).
-Nothing is remembered.</td></tr>
-<tr><td>Once</td><td>This single action proceeds. Nothing is
-remembered.</td></tr>
+No standing rule is written; the same request will ask again
+next time.</td></tr>
+<tr><td>Once</td><td>This single action proceeds. No standing
+rule is written.</td></tr>
 <tr><td>Always</td><td>The action proceeds and a standing rule is
 written to disk, so the same key is never asked again.</td></tr>
 </table>
+
+<p>"No standing rule" is a statement about rules only. Every
+verdict — deny, once, always — is written to the audit log with
+its full request object (see 4.3). A denial leaves no grant
+behind, but it never leaves no trace.</p>
 
 <p>Rules are keyed the same way the agent runtime keys its own
 grants: for network, the triple <strong>(program, destination host,
@@ -217,13 +262,18 @@ and <code>sagate log</code> the decision history, mirroring the
 runtime's own permission listing and history.</p>
 
 <p><strong>Integrity.</strong> The agent must not be able to approve
-its own requests. In the default mode this rests on the same
-arrangement as the agent runtime: the approval card is rendered by
-the owner's client, outside the box, and the agent only ever
-transcribes the result. A strict mode is part of the design:
-<code>sagate decide</code> then requires a second SSH key held
-only by the owner, so a decision cannot be forged from inside the
-box even in principle.</p>
+its own requests, and this is structural, not a policy flag.
+The two channels use different credentials: the agent's SSH key
+can run <code>sagate watch</code> and <code>sagate pending</code>
+— read-only — and nothing else; <code>sagate decide</code> is
+accepted only on a connection authenticated with the owner's
+separate decide key, which never enters the agent's environment
+inside the box. The agent renders the approval card in the
+owner's own client and transcribes the tap, but the deciding
+command itself executes under the owner's credential, so a
+decision cannot be forged from inside the box even in
+principle. There is no weaker default mode. Every audit-log
+entry records which key decided.</p>
 
 <h3>4.4 Dogfooding note</h3>
 
@@ -233,18 +283,73 @@ program to be rewritten in SA/SLA once the playground exists. The
 first version may be C or Zig; the interface in 4.3 does not change
 when the implementation does.</p>
 
-<h2>5. Open items</h2>
+<h3>4.5 The agent's privilege inside the guest</h3>
+
+<p>The gate is only as strong as the agent's inability to switch
+it off, so the agent's privilege inside the guest is an explicit,
+owner-chosen setting — the same shape as the agent runtime's own
+permission modes:</p>
+
+<ul>
+<li><strong>Default (VM hosts): no root.</strong> The agent works
+as an unprivileged user; sagate, the firewall rules and the FUSE
+mount are owned by root and outside its reach.</li>
+<li><strong>Owner option: root on.</strong> The owner may enable
+root for the agent (a launch flag or config setting). That is
+the owner's risk decision, recorded in the audit log. With root
+on, the in-guest gates become advisory against the agent itself
+— it can stop sagate or unmount the overlay — and the
+protection that remains is the VM boundary plus the audit
+trail. The design states this degradation plainly rather than
+pretending otherwise.</li>
+<li><strong>Web/Wasm carrier: root on by default.</strong> When
+the playground runs inside a browser Wasm host, the browser
+sandbox is the outer wall and the guest is effectively
+single-user, so root defaults to on (the owner may still turn
+it off). Friction costs more than the marginal risk there.</li>
+</ul>
+
+<h2>5. Linkage with the host</h2>
+
+<p>The sandbox couples to the host — the machine where the agent
+itself lives — in one direction only: the host is the home, the
+sandbox is a sacrificial workshop.</p>
+
+<ul>
+<li><strong>Code:</strong> the master copy lives on the host.
+The sandbox holds a working copy, synced in incrementally
+(changed files only, over SSH) so its per-task compile caches
+stay warm. There is no shared mount; synchronisation is
+initiated by the host side in both directions, so the sandbox
+can never write back into the host's tree on its own.</li>
+<li><strong>Compile and run:</strong> entirely inside the
+sandbox, under its quotas. The agent drives it over SSH exec
+channels and receives stdout, stderr and exit status as they
+happen.</li>
+<li><strong>Results:</strong> built artefacts (ELF / Wasm), test
+name-sets, logs and timings are pulled back to the host.
+Publishing — for example pushing to a git remote — happens from
+the host, after the artefacts return.</li>
+<li><strong>Credentials:</strong> none of the host's credentials
+enter the sandbox: no git tokens, no relay keys. A task that
+needs to publish hands its artefacts back; the host
+publishes.</li>
+<li><strong>Lifecycle:</strong> a task's sandbox may be
+destroyed when the task ends; anything worth keeping has
+already been pulled back. Losing a sandbox loses caches, never
+code.</li>
+</ul>
+
+<h2>6. Open items</h2>
 
 <ul>
 <li>Measure a no-LLVM build of the sa host (section 2's one
 unverified number).</li>
 <li>Pin the Wasm host carrier: which Wasm-hosted Linux the image
 will be a payload for, and its disk/initramfs expectations.</li>
-<li>Decide whether file deletion joins the directory gate in
-version 1 or later (the gate mechanism is identical; it is a scope
-question, not a design question).</li>
-<li>sagate v1 implementation language, and the strict-mode key
-ceremony.</li>
+<li>sagate v1 implementation language, and the decide-key
+ceremony (how the owner's key is generated, stored and
+rotated).</li>
 </ul>
 
 <p>Status as of 2026-12-02: design discussion complete, recorded
