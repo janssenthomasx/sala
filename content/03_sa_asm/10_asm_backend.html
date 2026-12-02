@@ -96,20 +96,34 @@ main_L_ENTRY:
     leave
     ret</code></pre>
 <p>Accepting the compiler's full SA output - vtable constants, release markers, the works -
-is part of the T2/T3 coverage work described below. On the exam bench this program exits
-with code 32 on both the asm and LLVM paths, byte-identical.</p>
+was the T2/T3 coverage work described below; it is complete. On the exam bench this program
+exits with code 32 on both the asm and LLVM paths, byte-identical.</p>
 
 <h2>Measured State</h2>
-<p>Measured state (2026-12-01, single-run timings on the development box): on the T1 exam corpus
-(q1-q3 plus p1-p5), all 8 programs match the LLVM path byte-for-byte on stdout and exit code, and the
-asm path compiles each program in 7-21 ms, against 96-2840 ms for the LLVM path.</p>
+<p>Measured state (2026-12-02, after the merge into sci main, commit 21a73e57; timings on the
+development box, first run / warm median of three): a full sweep of the demo corpus (3,743 files)
+shows zero emitter gaps - 2,927 programs compile, assemble, link and run end-to-end, 814 stop at
+the link step because they need host-runtime symbols not yet in the static std archive (see below),
+and 2 are expected rejections.</p>
+<p>Compile speed, same 8 exam programs (q1-q3 plus p1-p5), source file in, executable out:
+the asm path takes 8-11 ms per program. For comparison, Go (go build, warm cache) takes 64-83 ms,
+Rust (rustc -O) 280-336 ms, and Bun (bun build --compile) 302-466 ms. All four toolchains produce
+identical stdout and exit codes on all 8 programs.</p>
+<p>The full chain from SLA source (SLA -&gt; SA -&gt; asm -&gt; object file) takes about 40-60 ms
+per program: the SLA -&gt; SA frontend accounts for 30-54 ms of that (including host-process and
+plugin start-up; in normal use, unchanged modules replay from the incremental cache instead of
+recompiling), SA -&gt; asm emission 1-4 ms, and assembling 3-8 ms.</p>
+<p>Runtime speed remains the accepted trade: on a 100-million-iteration loop sum, the asm-path
+binary takes 487 ms against Go's 65 ms. The backend's value is compile speed, not runtime speed.</p>
 
 <h2>Status and Roadmap</h2>
-<p>Status: experimental. Coverage is expanding in tiers - T2 (recursion, nested loops, multi-function
-calls, stack arrays, the full integer operation set, i32/i64/unsigned), then T3 (f64 arithmetic and
-printing, string/byte output, rosetta integer programs), then the remaining constructs toward full
-feature coverage. A standing rule governs this work: expanding coverage must not sacrifice compile
-speed - a marked compile-time regression counts as a defect, on the same level as a wrong result.</p>
+<p>Status: experimental, but coverage of the SA construct surface is complete - tiers T2 and T3
+and the final remaining-construct sweep are all cleared, and the backend is merged into sci main.
+The remaining boundary is the link model: the 814 corpus programs mentioned above emit and
+assemble cleanly but call host-runtime services (formatting, file I/O, task spawn/join) whose
+symbols are not yet in the static std archive; that surface is being closed family by family.
+A standing rule governs this work: expanding coverage must not sacrifice compile speed - a marked
+compile-time regression counts as a defect, on the same level as a wrong result.</p>
 
 <p>Previous page: <a href="09_ownership_transfer.html">transfer: Visible Ownership Transfer</a>.</p>
 </body>
