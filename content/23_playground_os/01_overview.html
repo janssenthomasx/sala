@@ -88,6 +88,26 @@ Linux. A small persistent disk is mounted at <code>/work</code>;
 without it, nothing survives a reboot, which a playground cannot
 accept.</p>
 
+<p><strong>Reference carrier (Wasm form).</strong> A concrete
+existence proof for the Wasm-hosted form appeared in November
+2026: <em>unkernel</em> (github.com/pithings/unkernel) — a real
+Linux 7.x kernel compiled to a single WebAssembly module with a
+true MMU, booting an unmodified Alpine userland to a shell in
+under a second, in about 48 MiB of guest memory and roughly
+10 MB of download. Only user programs are emulated (aarch64
+binaries, with a JIT); the kernel itself is compiled, not
+interpreted. Three of its properties matter to this design:
+(1) its base userland is Alpine/musl — the same base this
+chapter chooses — so the playground's rootfs shape transfers
+directly; (2) guest networking is mediated on the host side
+(host sockets or a Wisp proxy), which puts the network gate
+<em>outside</em> the guest on this carrier by construction (see
+the security page); (3) the guest CPU is aarch64, so on this
+carrier the toolchain is built for aarch64-musl and SA programs
+run via the direct-to-Wasm emit path rather than the x86 asm
+path. Its kernel reaches /init in about 70 ms, consistent with
+this chapter's 1–2 s boot-to-SSH estimate.</p>
+
 <p><strong>Access.</strong> The base login layer stays, small and
 conventional: a getty login on the console and Dropbear for SSH,
 with root plus one owner account. SSH is key-only — the agent's
@@ -345,8 +365,10 @@ code.</li>
 <ul>
 <li>Measure a no-LLVM build of the sa host (section 2's one
 unverified number).</li>
-<li>Pin the Wasm host carrier: which Wasm-hosted Linux the image
-will be a payload for, and its disk/initramfs expectations.</li>
+<li>Wasm carrier: unkernel is the reference implementation
+(section 3). Remaining: whether the playground rootfs ships as
+its guest system as-is, and the measured cost of running the
+toolchain under its aarch64 emulation.</li>
 <li>sagate v1 implementation language, and the decide-key
 ceremony (how the owner's key is generated, stored and
 rotated).</li>

@@ -75,6 +75,21 @@ initramfs，整个系统就是一个文件。首选 QEMU 直启内核；同一�
 块小持久盘在 <code>/work</code>——不挂盘则重启全丢，playground
 不能接受。</p>
 
+<p><strong>参考载体（Wasm 形态）。</strong>2026 年 11 月出现
+了一个 Wasm 宿主形态的具体实证：<em>unkernel</em>
+（github.com/pithings/unkernel）——真正的 Linux 7.x 内核编译
+成单个 WebAssembly 模块、带真 MMU，未改动的 Alpine 用户态不
+到一秒起到 shell，Guest 内存约 48 MiB、下载约 10 MB。只有用
+户程序是模拟的（aarch64 二进制、带 JIT），内核本身是编译产
+物、不是解释执行。它有三点对本设计要紧：(1) 它的基础用户态
+是 Alpine/musl，与本章选的底子相同，playground 的 rootfs 形
+态可直接迁移；(2) Guest 网络由宿主侧中介（宿主 socket 或
+Wisp 代理），所以这个载体上网络闸门天然在 Guest 之外（见安
+全页）；(3) Guest CPU 是 aarch64，所以此载体上工具链按
+aarch64-musl 构建，SA 程序走直出 Wasm 路、而不是 x86 汇编
+路。它内核起到 /init 约 70 ms，与本章开机到 SSH 1–2 秒的估
+计相符。</p>
+
 <p><strong>接入。</strong>基础登录层保留，小而常规：控制台
 getty 登录 + Dropbear SSH，root 加一个所有者账号。SSH 只认
 密钥——agent 的公钥在打镜像时写进
@@ -276,8 +291,9 @@ git 令牌、没有中继密钥。任务要发布，就把产物交回来，母�
 
 <ul>
 <li>量一版无 LLVM 的 sa 宿主（第 2 节唯一未验的数字）。</li>
-<li>定死 wasm 宿主载体：镜像将作为哪款 wasm Linux 的载荷，
-及其对磁盘 / initramfs 的预期。</li>
+<li>Wasm 载体：unkernel 为参考实现（第 3 节）。剩余：playground
+的 rootfs 能否原样作它的 Guest 系统，以及工具链在它的
+aarch64 模拟下跑的实测代价。</li>
 <li>sagate v1 的实现语言，与裁决密钥的仪式（所有者密钥如何
 生成、存放、轮换）。</li>
 </ul>

@@ -102,6 +102,13 @@ access is an emergency path, not the default route.</li>
 <li>Guest egress is default-deny at the kernel level; anything
 beyond that goes through sagate's per-request approval
 (deny / once / always), never through a blanket allow.</li>
+<li>On the Wasm carrier (unkernel, overview section 3) the
+mediation point sits on the host side by construction: guest
+TCP reaches the network only through host sockets or a proxy,
+so the network gate enforces from outside the guest and a
+guest-side root cannot switch it off. The directory gate on
+that carrier still lives behind the guest's own filesystem
+semantics and keeps the section 4.5 caveat.</li>
 <li>Each guest has its own SSH host key and each task its own key
 material. No long-lived host credential of any kind is placed
 inside a guest.</li>
