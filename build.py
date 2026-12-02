@@ -47,6 +47,7 @@ SECTIONS = [
     {"dir": "16_policy", "title": {"en": "Runtime Permissions and Auditing", "cn": "运行时权限与审计"}},
     {"dir": "21_escapes_overflows", "title": {"en": "Escapes and Memory Overflows", "cn": "逃逸与内存溢出"}},
     {"dir": "22_frontends", "title": {"en": "The Four Frontends and Unified Extensions", "cn": "四个新前端与统一扩展名"}},
+    {"dir": "23_playground_os", "title": {"en": "SA/SLA Playground OS (Long-Term Plan)", "cn": "Playground 微型系统（长远规划）"}},
 ]
 
 # 双语构建配置：英文为主版本（content/ → dist/），中文版在 cn/ 下（cn/content/ → dist/cn/）。

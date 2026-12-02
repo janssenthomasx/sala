@@ -1106,5 +1106,16 @@ var TOC = [
     "c": []
    }
   ]
+ },
+ {
+  "t": "SA/SLA Playground OS (Long-Term Plan)",
+  "f": null,
+  "c": [
+   {
+    "t": "A Micro OS for the SA/SLA Playground",
+    "f": "content/23_playground_os/01_overview.html",
+    "c": []
+   }
+  ]
  }
 ];

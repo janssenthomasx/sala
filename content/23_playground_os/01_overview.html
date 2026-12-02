@@ -1,0 +1,243 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>A Micro OS for the SA/SLA Playground</title>
+<link rel="stylesheet" href="../../assets/help.css">
+</head>
+<body class="topic">
+<div class="topic-header">SA/SLA Playground OS (Long-Term Plan) &gt; A Micro OS for the SA/SLA Playground</div>
+<h1>A Micro OS for the SA/SLA Playground</h1>
+
+<p>This chapter is a <strong>long-term plan</strong>, recorded on
+2026-12-02. It is not scheduled and no code exists yet. It describes a
+micro Linux system whose only job is to be a playground for SA and
+SLA: the sa/sla toolchain is installed, SA and SLA compile straight
+to native assembly or to WebAssembly, basic I/O and networking are
+present, and almost nothing else is. The defining feature is not the
+size but the <strong>authorisation layer</strong> in section 4: every
+outbound network request, and every directory create / rename /
+delete, must be approved by the owner through the same
+deny / once / always decision the SA agent runtime itself uses.</p>
+
+<h2>1. Scope: what is in, what is out</h2>
+
+<table>
+<tr><th>In</th><th>Out</th></tr>
+<tr><td>sa host + SLA plugin, <strong>without the LLVM backend</strong>;
+SA/SLA emit asm (GNU as + ld) or wasm directly</td>
+<td>LLVM in any form (the single largest component of the stock
+toolchain)</td></tr>
+<tr><td>sa_std / sla_std sources and the asm-path std archive</td>
+<td>Package managers, shells beyond busybox, editors beyond
+busybox vi, any desktop or service stack</td></tr>
+<tr><td>Kernel networking (TCP/IP), busybox userland, Dropbear SSH
+(key-only)</td><td>OpenSSH, TLS stacks, containers, a general-purpose
+init system</td></tr>
+<tr><td>The sagate authorisation daemon (section 4)</td>
+<td>Multi-user collaboration and account administration beyond the
+base login layer in section 3</td></tr>
+</table>
+
+<h2>2. Size budget (measured 2026-12-02)</h2>
+
+<p>The operating system is not the problem; the toolchain is. Every
+figure below was measured on the project's own build host except the
+two marked as estimates.</p>
+
+<table>
+<tr><th>Component</th><th>Size</th><th>Basis</th></tr>
+<tr><td>Alpine minirootfs (musl + busybox base)</td><td>3.5 MiB</td><td>official release tarball</td></tr>
+<tr><td>Minimal kernel (tinyconfig + net + virtio, est.)</td><td>~3-5 MB</td><td>estimate</td></tr>
+<tr><td>SLA plugin libsla.so, stripped</td><td>6.75 MB</td><td>measured (38 MB unstripped)</td></tr>
+<tr><td>asm emitter binary (emitter + CLI, unstripped)</td><td>4.75 MB</td><td>measured</td></tr>
+<tr><td>sa_std sources</td><td>7.3 MB</td><td>measured</td></tr>
+<tr><td>libsa_std_asm.a (asm-path std archive)</td><td>0.6 MB</td><td>measured</td></tr>
+<tr><td>sla_std sources</td><td>0.6 MB</td><td>measured</td></tr>
+<tr><td>GNU as + ld</td><td>~5 MB</td><td>estimate</td></tr>
+<tr><td>wasm3 (runs emitted wasm)</td><td>~0.2 MB</td><td>upstream figure</td></tr>
+<tr><td>Dropbear SSH</td><td>&lt;0.5 MB</td><td>upstream figure</td></tr>
+<tr><td>sagate daemon</td><td>&lt;1 MB</td><td>design budget</td></tr>
+<tr><td><strong>Total image (xz-compressed)</strong></td><td><strong>~15-25 MB</strong></td><td>sum of the above</td></tr>
+</table>
+
+<p>One number is deliberately unverified: the size of a no-LLVM
+build of the sa host itself. The emitter and the plugin are proven
+small; the host adds plugin loading, the build-wasm path (emit_wasm
+is hand-written and needs no LLVM) and CLI plumbing. Until that
+build is measured, the total stays a range. For contrast, the stock
+toolchain with LLVM measures ~250 MB raw (sa 108 MB + libLLVM
+105 MB + plugin 38 MB), which compresses to roughly 60-90 MB — the
+LLVM backend alone costs a factor of about four in image size.</p>
+
+<h2>3. Base, boot, and access</h2>
+
+<p><strong>Base.</strong> Alpine's minirootfs, because it is already
+musl + busybox and nothing else, and because the Zig-built toolchain
+targets musl natively. Buildroot is the alternative when the image
+must be regenerated reproducibly from a defconfig. The kernel is
+self-built (tinyconfig plus networking, virtio, FUSE and NFQUEUE);
+a stock modular kernel is explicitly not used — its module and
+firmware set is larger than the rest of the system combined.</p>
+
+<p><strong>Boot.</strong> The root filesystem is an initramfs
+embedded into the kernel image, so the whole system is one file.
+Primary boot is QEMU direct kernel boot; the same file boots via
+EFI on real hardware, or is fed as the payload to a Wasm-hosted
+Linux. A small persistent disk is mounted at <code>/work</code>;
+without it, nothing survives a reboot, which a playground cannot
+accept.</p>
+
+<p><strong>Access.</strong> The base login layer stays, small and
+conventional: a getty login on the console and Dropbear for SSH,
+with root plus one owner account. SSH is key-only — the agent's
+public key is baked into <code>/root/.ssh/authorized_keys</code> at
+image build time, and the host key lives on the persistent disk so
+the agent's known_hosts stays stable; password login exists only on
+the local console. Reachability: QEMU user networking with a host
+forward when local; an outbound relay registration (the frp pattern
+the project fleet already uses) when remote — a browser-hosted Wasm
+Linux cannot accept inbound connections at all, so the outbound
+relay is the only route in that case. Boot to SSH-ready takes about
+1-2 seconds.</p>
+
+<p><strong>Installing on a VPS.</strong> Many budget VPS providers
+do not accept custom ISO uploads at all (HostVDS is one measured
+example, checked 2026-12-02), so the primary install route needs no
+provider support: order any stock Linux VPS, copy the single-file
+image into its <code>/boot</code>, add one bootloader entry for it,
+and reboot into it. The stock system stays on disk as a fallback,
+and the VPS disk itself serves as the persistent
+<code>/work</code>. On providers that do accept custom images, the
+same file is simply uploaded and booted. Because the default
+footprint is only the table in section 2, the smallest VPS tier is
+already oversized for this system.</p>
+
+<h2>4. The authorisation layer and the agent interface</h2>
+
+<p>The model is copied from the SA agent runtime's own permission
+system: actions that leave the machine, and structural changes to
+the filesystem, are not the agent's to grant itself. A small daemon,
+<strong>sagate</strong>, owns every decision. The agent connected
+over SSH is the courier, never the approver.</p>
+
+<h3>4.1 Two gates</h3>
+
+<table>
+<tr><th>Gate</th><th>Mechanism</th><th>What is held</th></tr>
+<tr><td>Network egress</td><td>Kernel default-deny on OUTPUT;
+first packet of a new flow is queued via NFQUEUE to sagate</td>
+<td>Any outbound connection with no matching standing rule</td></tr>
+<tr><td>Directory mutation</td><td><code>/work</code> is overlaid
+through FUSE; structural operations are forwarded to sagate before
+they reach the real filesystem</td>
+<td>Directory create, rename, and delete. Ordinary file writes
+inside existing directories are <em>not</em> gated — otherwise the
+compiler would need approval for every object file it writes</td></tr>
+</table>
+
+<h3>4.2 The three decisions and the rule keys</h3>
+
+<p>Every held action produces exactly three choices for the
+owner:</p>
+
+<table>
+<tr><th>Decision</th><th>Effect</th></tr>
+<tr><td>Deny</td><td>The action fails (packet dropped / EPERM).
+Nothing is remembered.</td></tr>
+<tr><td>Once</td><td>This single action proceeds. Nothing is
+remembered.</td></tr>
+<tr><td>Always</td><td>The action proceeds and a standing rule is
+written to disk, so the same key is never asked again.</td></tr>
+</table>
+
+<p>Rules are keyed the same way the agent runtime keys its own
+grants: for network, the triple <strong>(program, destination host,
+destination port)</strong>; for directories, the pair
+<strong>(program, path prefix)</strong>. A request that matches a
+standing allow rule proceeds without a prompt; a request with no
+decision within the timeout (default 120 s) is denied by default,
+the requesting program sees an ordinary connection failure or
+EPERM, and the agent may simply run it again to re-ask. Requests
+queue rather than stack: the owner's standing preference — no new
+authorisation prompts after 21:00, batch them until the owner is
+present — is inherited unchanged.</p>
+
+<h3>4.3 How the agent receives requests and returns decisions</h3>
+
+<p>This is the interface contract between sagate and an agent that
+has connected over SSH:</p>
+
+<p><strong>Receiving.</strong> The agent opens a second SSH exec
+channel running <code>sagate watch</code>, which streams pending
+requests as JSON lines, one object per held action:</p>
+
+<pre>{
+  "id": "req-000123",
+  "kind": "net",
+  "program": "/usr/bin/curl",
+  "pid": 812,
+  "cwd": "/work/demo",
+  "dest_host": "example.com",
+  "dest_ip": "93.184.216.34",
+  "dest_port": 443
+}</pre>
+
+<p>Directory requests carry <code>"kind": "dir"</code>,
+<code>"op"</code> (mkdir / rename / rmdir) and <code>"path"</code>
+instead of the destination fields. <code>sagate pending</code>
+lists the same queue on demand.</p>
+
+<p><strong>Deciding.</strong> The agent renders the request to the
+owner in the owner's own client as an approval card — the same
+surface the owner already uses to approve the agent's actions
+everywhere else — and on the owner's tap submits exactly one
+command:</p>
+
+<pre>sagate decide req-000123 deny
+sagate decide req-000123 once
+sagate decide req-000123 always</pre>
+
+<p>sagate then releases or drops the held packet / filesystem
+operation, and appends the decision, with its full request object,
+to the audit log. <code>sagate rules</code> lists standing grants
+and <code>sagate log</code> the decision history, mirroring the
+runtime's own permission listing and history.</p>
+
+<p><strong>Integrity.</strong> The agent must not be able to approve
+its own requests. In the default mode this rests on the same
+arrangement as the agent runtime: the approval card is rendered by
+the owner's client, outside the box, and the agent only ever
+transcribes the result. A strict mode is part of the design:
+<code>sagate decide</code> then requires a second SSH key held
+only by the owner, so a decision cannot be forged from inside the
+box even in principle.</p>
+
+<h3>4.4 Dogfooding note</h3>
+
+<p>sagate is deliberately small — netlink/NFQUEUE handling, a rules
+table, a JSON line protocol — and is the designated first resident
+program to be rewritten in SA/SLA once the playground exists. The
+first version may be C or Zig; the interface in 4.3 does not change
+when the implementation does.</p>
+
+<h2>5. Open items</h2>
+
+<ul>
+<li>Measure a no-LLVM build of the sa host (section 2's one
+unverified number).</li>
+<li>Pin the Wasm host carrier: which Wasm-hosted Linux the image
+will be a payload for, and its disk/initramfs expectations.</li>
+<li>Decide whether file deletion joins the directory gate in
+version 1 or later (the gate mechanism is identical; it is a scope
+question, not a design question).</li>
+<li>sagate v1 implementation language, and the strict-mode key
+ceremony.</li>
+</ul>
+
+<p>Status as of 2026-12-02: design discussion complete, recorded
+here as the long-term plan. Not scheduled; the project's current
+priorities are unchanged.</p>
+
+</body>
+</html>

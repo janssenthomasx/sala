@@ -1,0 +1,202 @@
+<!DOCTYPE html>
+<html lang="zh">
+<head>
+<meta charset="utf-8">
+<title>SA/SLA Playground 微型系统</title>
+<link rel="stylesheet" href="../../assets/help.css">
+</head>
+<body class="topic">
+<div class="topic-header">Playground 微型系统（长远规划） &gt; SA/SLA Playground 微型系统</div>
+<h1>SA/SLA Playground 微型系统</h1>
+
+<p>本章是<strong>长远规划</strong>，记录于 2026-12-02，尚未排期、
+也还没有代码。它描述一个微型 Linux 系统：唯一的职责是做 SA 与
+SLA 的 playground——装好 sa/sla 工具链，SA 与 SLA 直出原生汇编或
+WebAssembly，带基础 I/O 与网络，其余尽量不要。它的定义性特征不是
+体积，而是第 4 节的<strong>授权层</strong>：一切出站网络请求、以及
+目录的新建 / 改名 / 删除，都必须经所有者批准，用的正是 SA agent
+运行时自身那套拒绝 / 仅一次 / 全盘接受裁决。</p>
+
+<h2>1. 范围：要什么、不要什么</h2>
+
+<table>
+<tr><th>要</th><th>不要</th></tr>
+<tr><td>sa 宿主 + SLA 插件，<strong>不带 LLVM 后端</strong>；
+SA/SLA 直出 asm（GNU as + ld）或 wasm</td>
+<td>任何形态的 LLVM（存量工具链里最大的单一组件）</td></tr>
+<tr><td>sa_std / sla_std 源码与 asm 路 std 归档</td>
+<td>包管理器、busybox 之外的 shell、busybox vi 之外的编辑器、
+任何桌面或服务栈</td></tr>
+<tr><td>内核网络（TCP/IP）、busybox 用户态、Dropbear SSH
+（只认密钥）</td><td>OpenSSH、TLS 栈、容器、通用 init 系统</td></tr>
+<tr><td>sagate 授权守护进程（第 4 节）</td>
+<td>第 3 节基础登录层之外的多用户协作与账号管理</td></tr>
+</table>
+
+<h2>2. 体积账（2026-12-02 实测）</h2>
+
+<p>操作系统不是问题，工具链才是。下表数字除标注为估算的两项外，
+均为项目自有构建机上的实测。</p>
+
+<table>
+<tr><th>组件</th><th>体积</th><th>依据</th></tr>
+<tr><td>Alpine minirootfs（musl + busybox 底子）</td><td>3.5 MiB</td><td>官方发布包</td></tr>
+<tr><td>精简内核（tinyconfig + 网络 + virtio，估）</td><td>~3-5 MB</td><td>估算</td></tr>
+<tr><td>SLA 插件 libsla.so（strip 后）</td><td>6.75 MB</td><td>实测（未 strip 为 38 MB）</td></tr>
+<tr><td>asm 发射器二进制（发射器 + CLI，未 strip）</td><td>4.75 MB</td><td>实测</td></tr>
+<tr><td>sa_std 源码</td><td>7.3 MB</td><td>实测</td></tr>
+<tr><td>libsa_std_asm.a（asm 路 std 归档）</td><td>0.6 MB</td><td>实测</td></tr>
+<tr><td>sla_std 源码</td><td>0.6 MB</td><td>实测</td></tr>
+<tr><td>GNU as + ld</td><td>~5 MB</td><td>估算</td></tr>
+<tr><td>wasm3（运行发射出的 wasm）</td><td>~0.2 MB</td><td>上游数字</td></tr>
+<tr><td>Dropbear SSH</td><td>&lt;0.5 MB</td><td>上游数字</td></tr>
+<tr><td>sagate 守护进程</td><td>&lt;1 MB</td><td>设计预算</td></tr>
+<tr><td><strong>整镜像（xz 压缩）</strong></td><td><strong>约 15-25 MB</strong></td><td>上列合计</td></tr>
+</table>
+
+<p>有一个数字刻意未验：无 LLVM 版 sa 宿主本体有多大。发射器与
+插件都已证明是小件；宿主多出的是插件加载、build-wasm 路
+（emit_wasm 是手写的、不要 LLVM）与命令行 plumbing。这个构建
+没量之前，总数只能给区间。对照：带 LLVM 的存量工具链原料约
+250 MB（sa 108 MB + libLLVM 105 MB + 插件 38 MB），压缩后约
+60-90 MB——光 LLVM 后端一项就让镜像贵了约四倍。</p>
+
+<h2>3. 底子、启动与接入</h2>
+
+<p><strong>底子。</strong>用 Alpine 的 minirootfs：它本身就是
+musl + busybox、别无他物，且 Zig 构建的工具链原生以 musl 为
+目标。要按 defconfig 可复现生成镜像时，备选是 Buildroot。内核
+自编（tinyconfig 加网络、virtio、FUSE 与 NFQUEUE）；明确不用
+发行版的模块化内核——它的模块与固件集比系统其余部分加起来还大。</p>
+
+<p><strong>启动。</strong>根文件系统是内嵌进内核镜像的
+initramfs，整个系统就是一个文件。首选 QEMU 直启内核；同一个
+文件在真机上走 EFI，或作为载荷喂给 wasm 宿主的 Linux。再挂一
+块小持久盘在 <code>/work</code>——不挂盘则重启全丢，playground
+不能接受。</p>
+
+<p><strong>接入。</strong>基础登录层保留，小而常规：控制台
+getty 登录 + Dropbear SSH，root 加一个所有者账号。SSH 只认
+密钥——agent 的公钥在打镜像时写进
+<code>/root/.ssh/authorized_keys</code>，主机密钥落在持久盘上，
+agent 侧 known_hosts 不随重启失效；密码登录只存在于本地控制
+台。到达路径：本机 QEMU 走 user 网络 hostfwd；远程走外连中继
+注册（项目车队现用的 frp 形态）——浏览器里的 wasm Linux 根本
+不能接受入站连接，那个场景下外连中继是唯一的路。开机到 SSH
+可登录约 1-2 秒。</p>
+
+<p><strong>装到 VPS。</strong>不少低价 VPS 商家根本不支持自传
+ISO（HostVDS 即 2026-12-02 实查的一例），所以首选装机路线不依
+赖商家支持：开任意一台标准 Linux VPS，把单文件镜像放进它的
+<code>/boot</code>、给引导器加一条指向它的启动项、重启即切入
+我们的系统。原系统留在盘上作回退，VPS 磁盘本身兼作持久
+<code>/work</code>。在支持自传镜像的商家处，同一文件直接上传
+开机即可。默认占用只有第 2 节那张表，最小档的 VPS 对这个系统
+都已绰绰有余。</p>
+
+<h2>4. 授权层与 agent 接口</h2>
+
+<p>模型照搬 SA agent 运行时自身的权限系统：离开本机的动作、与
+文件系统的结构性变更，不是 agent 能自己批给自己的。一个小守
+护进程 <strong>sagate</strong> 掌管一切裁决；经 SSH 连上来的
+agent 只是信使，永远不是批准人。</p>
+
+<h3>4.1 两个闸门</h3>
+
+<table>
+<tr><th>闸门</th><th>机制</th><th>拦什么</th></tr>
+<tr><td>网络出站</td><td>内核 OUTPUT 默认拒绝；新连接的首包经
+NFQUEUE 排队交给 sagate</td>
+<td>没有常驻规则命中的一切出站连接</td></tr>
+<tr><td>目录变更</td><td><code>/work</code> 经 FUSE 覆盖挂载；
+结构性操作先过 sagate 再落到真实文件系统</td>
+<td>目录的新建、改名、删除。已存在目录内的普通文件写入
+<em>不拦</em>——否则编译器每写一个目标文件都要批一次</td></tr>
+</table>
+
+<h3>4.2 三种裁决与规则键</h3>
+
+<p>每个被拦下的动作给所有者恰好三个选项：</p>
+
+<table>
+<tr><th>裁决</th><th>效果</th></tr>
+<tr><td>拒绝</td><td>动作失败（丢包 / EPERM），不留任何记录
+规则。</td></tr>
+<tr><td>仅一次</td><td>只放行这一个动作，不留规则。</td></tr>
+<tr><td>全盘接受</td><td>动作放行，并把常驻规则落盘，同键永不再问。</td></tr>
+</table>
+
+<p>规则键与 agent 运行时自己的放行表同构：网络是
+<strong>（程序，目标主机，目标端口）</strong>三元组；目录是
+<strong>（程序，路径前缀）</strong>二元组。命中常驻放行规则的
+请求直接通过、不弹窗；超时（默认 120 秒）未裁决即默认拒绝，
+请求方看到的是普通连接失败或 EPERM，agent 重跑一次即可再问。
+请求排队不堆叠；所有者的现行偏好——21:00 后不弹新授权、攒批
+到所有者在场时再批——原样继承。</p>
+
+<h3>4.3 agent 如何收到请求、如何回传裁决</h3>
+
+<p>这是 sagate 与经 SSH 连入的 agent 之间的接口契约：</p>
+
+<p><strong>接收。</strong>agent 另开一条 SSH exec 通道跑
+<code>sagate watch</code>，待批请求以 JSON 行流式输出，一个被
+拦动作一行：</p>
+
+<pre>{
+  "id": "req-000123",
+  "kind": "net",
+  "program": "/usr/bin/curl",
+  "pid": 812,
+  "cwd": "/work/demo",
+  "dest_host": "example.com",
+  "dest_ip": "93.184.216.34",
+  "dest_port": 443
+}</pre>
+
+<p>目录请求带 <code>"kind": "dir"</code>、<code>"op"</code>
+（mkdir / rename / rmdir）与 <code>"path"</code>，替代目标地址
+字段。<code>sagate pending</code> 可随时列出同一队列。</p>
+
+<p><strong>裁决。</strong>agent 把请求在所有者自己的客户端里
+呈为授权卡——与所有者平时批准 agent 动作的，是同一个界面——
+所有者点选后，agent 只提交一条命令：</p>
+
+<pre>sagate decide req-000123 deny
+sagate decide req-000123 once
+sagate decide req-000123 always</pre>
+
+<p>sagate 随即放行或掐断被挂起的包 / 文件系统操作，并把裁决
+连同完整请求对象追加进审计日志。<code>sagate rules</code> 列
+常驻放行、<code>sagate log</code> 看裁决历史，与运行时自身的
+权限列表与历史一一对应。</p>
+
+<p><strong>完整性。</strong>agent 不能批自己的请求。默认模式
+靠与 agent 运行时相同的安排：授权卡由所有者的客户端在盒外
+渲染，agent 只转录结果。设计内含严格模式：此时
+<code>sagate decide</code> 要求第二把只在所有者手里的 SSH
+密钥，盒内在原理上也伪造不了裁决。</p>
+
+<h3>4.4 吃自己的狗粮</h3>
+
+<p>sagate 刻意做小——netlink/NFQUEUE 处理、一张规则表、一个
+JSON 行协议——它被定为 playground 建成后第一个用 SA/SLA 重写
+的常驻程序。第一版可用 C 或 Zig；换实现时 4.3 的接口不变。</p>
+
+<h2>5. 未决事项</h2>
+
+<ul>
+<li>量一版无 LLVM 的 sa 宿主（第 2 节唯一未验的数字）。</li>
+<li>定死 wasm 宿主载体：镜像将作为哪款 wasm Linux 的载荷，
+及其对磁盘 / initramfs 的预期。</li>
+<li>文件删除是否进 v1 的目录闸门（机制完全相同，只是范围
+问题、不是设计问题）。</li>
+<li>sagate v1 的实现语言，与严格模式的密钥仪式。</li>
+</ul>
+
+<p>截至 2026-12-02 的状态：设计讨论完成，作为长远规划记于
+此。未排期；项目当前优先级不变。</p>
+
+<div class="lang-switch" style="margin:16px 0 8px;font-size:13px;"><a href="../../../content/23_playground_os/01_overview.html">English version</a></div>
+<footer class="copyright">© 2026 layola13 · SA / SLA 帮助文档 · 转载请注明出处<br>SA 编译器（<a href="https://github.com/layola13/sci">sci</a>）为 Apache License 2.0 授权发布，版权归 NOTICE 所列作者所有；本文档提及的各插件与上游组件遵循各自原始许可证。</footer>
+</body>
+</html>
