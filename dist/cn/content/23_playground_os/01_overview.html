@@ -150,12 +150,21 @@ NFQUEUE 排队交给 sagate</td>
   "cwd": "/work/demo",
   "dest_host": "example.com",
   "dest_ip": "93.184.216.34",
-  "dest_port": 443
+  "dest_port": 443,
+  "reason": "拉取 SLA 标准库源码索引"
 }</pre>
 
 <p>目录请求带 <code>"kind": "dir"</code>、<code>"op"</code>
 （mkdir / rename / rmdir）与 <code>"path"</code>，替代目标地址
 字段。<code>sagate pending</code> 可随时列出同一队列。</p>
+
+<p>每个请求——网络或目录——都带 <code>reason</code> 字段：由
+申请方自述的一句简短理由，说明这个连接或操作是拿来干什么
+的。它显示在所有者的授权卡上，让拒绝 / 仅一次 / 全盘接受的
+裁决有据可依，而不是对着一个裸的主机加端口去猜。守护进程
+对理由原样呈现、不做核实——它是申请方的自述，卡片上会标注
+为自述。没有提供理由的程序，请求里该字段为空，空本身在卡
+片上也可见。</p>
 
 <p><strong>裁决。</strong>agent 把请求在所有者自己的客户端里
 呈为授权卡——与所有者平时批准 agent 动作的，是同一个界面——

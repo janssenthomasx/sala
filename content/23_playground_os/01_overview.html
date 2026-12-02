@@ -180,13 +180,25 @@ requests as JSON lines, one object per held action:</p>
   "cwd": "/work/demo",
   "dest_host": "example.com",
   "dest_ip": "93.184.216.34",
-  "dest_port": 443
+  "dest_port": 443,
+  "reason": "fetch the SLA std source index"
 }</pre>
 
 <p>Directory requests carry <code>"kind": "dir"</code>,
 <code>"op"</code> (mkdir / rename / rmdir) and <code>"path"</code>
 instead of the destination fields. <code>sagate pending</code>
 lists the same queue on demand.</p>
+
+<p>Every request, network or directory, carries a
+<code>reason</code>: a short explanation, stated by the
+requesting side, of what the connection or operation is for. It
+is shown on the owner's approval card, so a deny / once / always
+verdict is an informed decision rather than a guess at what a
+bare host and port might mean. The daemon displays the reason
+verbatim and does not verify it — it is the requester's own
+claim, and the card marks it as self-declared. Requests from
+programs that supply no reason carry an empty one; the absence
+is itself visible on the card.</p>
 
 <p><strong>Deciding.</strong> The agent renders the request to the
 owner in the owner's own client as an approval card — the same
