@@ -556,6 +556,122 @@ confirm the expansion is byte-identical to the original, then
 replace the block's lines with sugar segment by segment. The
 planned <code>sa2_std</code> migration follows exactly this
 route.</p>
+<h2>12. Fixed-length buffers and subscript access</h2>
+
+<p>A fixed-length buffer is a stack record with a declared element
+type and length. The declaration emits a <code>stack_alloc</code>
+plus one zero store per slot, unless <code>raw</code> is given
+(allocation only, the caller writes every slot by hand):</p>
+
+<pre>
+buf data i64 5        // stack_alloc 40 + 5 zero stores
+buf data i64 5 raw    // stack_alloc 40 only
+</pre>
+
+<p>Subscript read and write lower to the address chain the
+hand-written form uses: the index is scaled by the element width,
+added to the base, and the slot is loaded or stored:</p>
+
+<pre>
+v = data[i]         // off = i * 8; addr = ptr_add data, off; v = load addr+0 as i64
+data[i] = v         // ...; store addr+0, v as i64
+</pre>
+
+<p>Element width comes from the declared type; a width-1 buffer
+folds the address to <code>addr = ptr_add data, i</code> with no
+<code>off</code> line. There is no bounds check, matching SA:
+an out-of-range index is the program's own fault, not a
+lowering error. The c03 and c09 rewrites expand byte-identically
+to their hand-written oracles (<code>sa check</code> ok,
+<code>sa run</code> exit codes 15 and 10); the two new-shape
+examples (zero initialisation, variable index) run with exit
+codes 4 and 3.</p>
+
+<p>The rejections are loud, with a named error and the
+<code>.sa2</code> source line: undeclared receiver
+(<code>BufUndeclaredReceiver</code>), subscript on a plain
+register binding (<code>BufNotBufferBinding</code>), missing
+type or length (<code>BufMissingType</code> /
+<code>BufMissingLen</code>), subscript inside a larger
+expression (<code>BufIndexBadContext</code>), a compound
+index (<code>BufIndexMalformed</code>), redeclaration
+(<code>BufRedefinition</code>), an unsupported element type
+(<code>BufElemTypeUnsupported</code>), and a variable index
+colliding with a live <code>off</code> temporary
+(<code>BufIndexTempCollision</code>).</p>
+
+<p>The buffer form and the loop-header form of section 13 are
+different shapes of the same two programs and are mutually
+exclusive: this section's c03/c09 keep the hand-written
+<code>more</code> register, the next section's drop it.</p>
+
+<h2>13. Inline conditions in while/for headers</h2>
+
+<p>The loop header may carry the condition expression inline,
+in exactly the expression class the <code>if</code> header
+accepts. The expander emits the expression at the condition
+label and jumps back to the same label from the body tail, so
+the condition is re-evaluated on every iteration:</p>
+
+<pre>
+for i &lt; 5 {
+    ...
+}
+</pre>
+
+<p>This is pure structural lowering, not new semantics: the
+hand-written form spells the same expression twice (once at
+entry, once at the body tail, through a <code>more</code>
+register), and the inline form evaluates it at the same two
+points &mdash; the expression instructions are byte-identical,
+the redundant register move is gone. The old single-identifier
+form keeps working and expands byte-identically. What the
+<code>if</code> header rejects, the loop headers reject the
+same way (<code>BadCondition</code> with the source line):
+an out-of-grammar form such as <code>sle i, 5</code>, or a
+compound <code>and</code> condition.</p>
+
+<p>Five paired programs expand byte-identically to new
+hand-written oracles (<code>sa check</code> ok,
+<code>sa run</code> exit codes 15, 6, 10, 5 and 15): the
+c03, c04 and c09 rewrites and the two loop examples
+<code>while_count</code> and <code>for_sum</code> (examples
+page, section 17). Each saves two author lines &mdash; the entry
+and the body-tail <code>more</code> assignments.</p>
+
+<h2>14. Ownership rules</h2>
+
+<p>The rules below are the checker's measured behaviour
+(<code>sa</code> 0.1.11), not expander policy. The expander
+tracks none of this beyond the scope-exit releases of
+section 2; the checker is the judge:</p>
+
+<ul>
+<li><strong>A <code>stack_alloc</code> result belongs to its
+frame.</strong> Releasing it explicitly is
+<code>StackEscape</code> (trap 1025); leaving it alone is
+correct &mdash; the frame reclaims it at exit.</li>
+<li><strong>A <code>ptr</code> parameter belongs to the
+callee.</strong> The callee must release it explicitly before
+return; a callee that returns with its parameter still live
+is <code>MemoryLeak</code> (trap 1012).</li>
+<li><strong>A plain call does not move the caller's
+binding.</strong> After <code>call @f(p)</code> the caller's
+<code>p</code> is still Active: omitting the caller's own
+release is <code>MemoryLeak</code> (trap 1012) at the
+caller's return. Only <code>return</code>,
+<code>transfer</code> and <code>^</code> move ownership
+(section 2).</li>
+<li><strong>The legal shape releases each binding once, on
+its own side.</strong> The callee releases its parameter
+before return; the caller releases only what it still owns
+after the call. For a literal-bound argument the caller owns
+nothing, so the call site stays bare (examples page,
+section 14); for an <code>alloc</code>'d argument the
+caller releases its own binding after the call. Releasing on
+both sides passes the check; releasing on neither side is a
+leak on both sides.</li>
+</ul>
 
 <div class="lang-switch" style="margin:16px 0 8px;font-size:13px;"><a href="../../cn/content/24_sa2/02_syntax.html">中文版</a></div>
 <footer class="copyright">© 2026 layola13 · SA / SLA Help Documentation · Please credit the source when reposting<br>The SA compiler (<a href="https://github.com/layola13/sci">sci</a>) is released under the Apache License 2.0, with copyright held by the authors listed in NOTICE; the plugins and upstream components mentioned in this documentation remain under their respective original licenses.</footer>

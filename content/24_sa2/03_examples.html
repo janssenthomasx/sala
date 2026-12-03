@@ -528,6 +528,117 @@ byte-identical to the same function as a pure hand-written
 <code>.sa</code> file. An empty block is
 <code>EmptySaBlock</code>; <code>@sa:</code> in expression
 position is <code>SaBlockNotStatement</code>.</p>
+<h2>16. Fixed-length buffers</h2>
+
+<p>The c03 for-sum rewritten with a buffer declaration (exit code
+15). The expansion is byte-identical to the hand-written oracle
+of the same program built with <code>stack_alloc</code> and
+explicit stores:</p>
+
+<pre>
+// SA2
+@main() -&gt; i32:
+L_ENTRY:
+    buf data i64 5 raw
+    data[0] = 1
+    data[1] = 2
+    data[2] = 3
+    data[3] = 4
+    data[4] = 5
+    sum = 0
+    i = 0
+    more = i &lt; 5
+    for more {
+        v = data[i]
+        sum = sum + v
+        i = i + 1
+        more = i &lt; 5
+    }
+    return sum
+</pre>
+
+<p>The c09 rewrite measures the same way (exit code 10). The two
+new-shape examples run with exit codes 4 (zero initialisation:
+<code>buf data i64 3</code>, one slot written, the untouched
+slots read back as zero) and 3 (variable index). The buffer
+form and the loop-header form of the next example are different
+shapes of the same two programs and are mutually exclusive:
+this one keeps the hand-written <code>more</code> register, the
+next one drops it.</p>
+
+<h2>17. Loop-header inline conditions</h2>
+
+<p>The same c03 for-sum (exit code 15), this time with the
+condition written once in the <code>for</code> header. The
+expansion is byte-identical to the new hand-written oracle,
+which spells the condition at the entry and at the body tail
+through the <code>more</code> register:</p>
+
+<pre>
+// SA2
+@main() -&gt; i32:
+L_ENTRY:
+    data = stack_alloc 40
+    store data+0, 1 as i64
+    store data+8, 2 as i64
+    store data+16, 3 as i64
+    store data+24, 4 as i64
+    store data+32, 5 as i64
+    sum = 0
+    i = 0
+    for i &lt; 5 {
+        off = i * 8
+        addr = ptr_add data, off
+        v = load addr+0 as i64
+        sum = sum + v
+        i = i + 1
+    }
+    return sum
+</pre>
+
+<p>The other four pairs measure the same way: c04
+(<code>while_gcd</code>, exit code 6), c09
+(<code>memaddr</code>, exit code 10),
+<code>while_count</code> (exit code 5) and
+<code>for_sum</code> (exit code 15) &mdash; each expansion
+byte-identical to its hand-written oracle, each saving the
+two <code>more</code> assignments. A form the
+<code>if</code> header rejects is rejected here too:
+<code>while sle i, 5 {</code> is <code>BadCondition</code>.</p>
+
+<h2>18. Ownership: who releases what</h2>
+
+<p>The rules of section 14 of the syntax page, measured with
+<code>sa check</code>. The legal shape releases each binding
+once, on its own side &mdash; the callee releases its parameter,
+the caller releases its own allocation after the call
+(<code>sa check</code> ok):</p>
+
+<pre>
+// SA
+@callee(p: ptr) -&gt; i64:
+L_ENTRY:
+    v = load p+0 as i64
+    !p
+    return v
+
+@main() -&gt; i32:
+L_ENTRY:
+    p = alloc 8
+    store p+0, 5 as i64
+    r = call @callee(p)
+    !p
+    return r
+</pre>
+
+<p>The three ways to get it wrong, each measured: the caller
+omits its own release after the call (<code>MemoryLeak</code>,
+trap 1012, at the caller's return); the callee omits its
+parameter's release (<code>MemoryLeak</code>, trap 1012, at
+the callee's return); an explicit <code>!</code> on a
+<code>stack_alloc</code> result (<code>StackEscape</code>,
+trap 1025). Leaving a <code>stack_alloc</code> result alone
+passes: the frame reclaims it.</p>
 
 </body>
 </html>

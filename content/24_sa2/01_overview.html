@@ -20,7 +20,9 @@ field access on declared struct and provably-string receivers,
 Vec method sugar on declared receivers, entry labels the
 expander supplies when the source omits them, call syntax
 that drops the <code>call @</code> plumbing (definitions may
-drop their <code>@</code> too), and an <code>@sa:</code>
+drop their <code>@</code> too), fixed-length buffer declarations
+with subscript read/write, inline conditions in loop headers,
+and an <code>@sa:</code>
 escape hatch that embeds raw SA verbatim. An <em>expander</em> rewrites
 <code>.sa2</code> text into plain <code>.sa</code> text, which then
 goes through the existing <code>sa check</code> / <code>sa run</code> /
@@ -93,6 +95,14 @@ decides the boundary:</p>
 <td></td></tr>
 <tr><td>Call syntax: <code>r = f(args)</code> and bare <code>f(args)</code> for functions declared in the same source; definitions may drop the leading <code>@</code></td>
 <td></td></tr>
+<tr><td>Fixed-length buffer declarations and subscript read/write
+(<code>buf NAME TYPE LEN [raw]</code>; <code>a[i]</code>
+lowers to the address chain)</td>
+<td></td></tr>
+<tr><td>Inline conditions in <code>while</code> /
+<code>for</code> headers (the same expression class as
+<code>if</code>; re-evaluated every iteration)</td>
+<td></td></tr>
 <tr><td><code>@sa:</code> embedded SA blocks: raw SA passes through verbatim, unparsed (identity lowering; the SA checker still validates it)</td>
 <td></td></tr>
 </table>
@@ -141,7 +151,7 @@ import time, cached per module, while <code>sa_std</code>'s
 <h2>4. Status (2026-12-03)</h2>
 
 <p>The expander lives in the <code>sci</code> tree (branch
-<code>sa2</code>) with 190 unit tests and per-phase acceptance
+<code>sa2</code>) with 210 unit tests and per-phase acceptance
 suites, all green. Measured against the construct inventory of
 SLA-emitted SA (41,998 author-owned lines after splitting out
 inlined imports), the pressure ladder stands at
@@ -154,7 +164,7 @@ receivers (syntax page, section 8), struct field dot access
 <code>string</code>-annotated parameters (section 6),
 default entry labels (section 9), call syntax with
 <code>@</code>-less definitions (section 10), and
-<code>@sa:</code> embedded SA blocks (section 11). A paired re-measurement over 12 same-semantics programs
+<code>@sa:</code> embedded SA blocks (section 11), fixed-length buffer declarations and subscript read/write (section 12), inline conditions in <code>while</code> / <code>for</code> headers (section 13), and the measured ownership rules (section 14). Segment 35 &mdash; extending scope-exit auto-<code>!</code> to parameters &mdash; was checked and found unformed: no work exists anywhere in the tree, so there is nothing to land. A paired re-measurement over 12 same-semantics programs
 written in both SLA and SA2 (every pair compile- and run-verified
 with matching exit codes) puts SA2 at 190 author lines against
 SLA's 115 &mdash; <strong>1.65&times;</strong>, narrowed from

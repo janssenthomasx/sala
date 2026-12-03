@@ -490,6 +490,103 @@ L_ENTRY:
 <code>.sa</code> 文件逐字节相同。空块报
 <code>EmptySaBlock</code>；表达式位置的 <code>@sa:</code> 报
 <code>SaBlockNotStatement</code>。</p>
+<h2>16. 定长缓冲</h2>
+
+<p>c03 求和改写为缓冲声明版（退出码 15）。展开与同一程序用
+<code>stack_alloc</code> 加显式 store 手写的 oracle 逐字节相同：</p>
+
+<pre>
+// SA2
+@main() -&gt; i32:
+L_ENTRY:
+    buf data i64 5 raw
+    data[0] = 1
+    data[1] = 2
+    data[2] = 3
+    data[3] = 4
+    data[4] = 5
+    sum = 0
+    i = 0
+    more = i &lt; 5
+    for more {
+        v = data[i]
+        sum = sum + v
+        i = i + 1
+        more = i &lt; 5
+    }
+    return sum
+</pre>
+
+<p>c09 的改写版同样（退出码 10）。两个新形态实例退出码为 4
+（零初始化：<code>buf data i64 3</code>，只写一槽，未动的槽
+读回为零）与 3（变量下标）。缓冲形态与下一例的头行条件形态
+是同一两个程序的不同写法、互斥：本例保留手写
+<code>more</code> 寄存器，下一例省掉它。</p>
+
+<h2>17. 头行内条件</h2>
+
+<p>还是 c03 求和（退出码 15），这次条件只写一次在
+<code>for</code> 头里。展开与新写的手写 oracle 逐字节相同——
+手写版在入口与体尾各写一次条件（经 <code>more</code> 寄存器）：</p>
+
+<pre>
+// SA2
+@main() -&gt; i32:
+L_ENTRY:
+    data = stack_alloc 40
+    store data+0, 1 as i64
+    store data+8, 2 as i64
+    store data+16, 3 as i64
+    store data+24, 4 as i64
+    store data+32, 5 as i64
+    sum = 0
+    i = 0
+    for i &lt; 5 {
+        off = i * 8
+        addr = ptr_add data, off
+        v = load addr+0 as i64
+        sum = sum + v
+        i = i + 1
+    }
+    return sum
+</pre>
+
+<p>其余四组同样：c04（<code>while_gcd</code>，退出码 6）、c09
+（<code>memaddr</code>，退出码 10）、<code>while_count</code>
+（退出码 5）与 <code>for_sum</code>（退出码 15）——展开各与
+手写 oracle 逐字节相同，各省两条 <code>more</code> 赋值。
+<code>if</code> 头拒绝的形态这里同样拒绝：
+<code>while sle i, 5 {</code> 报 <code>BadCondition</code>。</p>
+
+<h2>18. 所有权：谁释放</h2>
+
+<p>语法页第 14 节的规则，用 <code>sa check</code> 实测。合法
+形态是两边各释自己的绑定一次——被调方释放自己的参数，
+调用方在调用后释放自己的分配（<code>sa check</code> 通过）：</p>
+
+<pre>
+// SA
+@callee(p: ptr) -&gt; i64:
+L_ENTRY:
+    v = load p+0 as i64
+    !p
+    return v
+
+@main() -&gt; i32:
+L_ENTRY:
+    p = alloc 8
+    store p+0, 5 as i64
+    r = call @callee(p)
+    !p
+    return r
+</pre>
+
+<p>三种写错法，各已实测：调用方省掉调用后的释放
+（<code>MemoryLeak</code>，trap 1012，在调用方返回处）；
+被调方省掉参数的释放（<code>MemoryLeak</code>，trap 1012，
+在被调方返回处）；对 <code>stack_alloc</code> 结果显式写
+<code>!</code>（<code>StackEscape</code>，trap 1025）。不管
+<code>stack_alloc</code> 的结果则通过：栈帧退出时回收。</p>
 
 <div class="lang-switch" style="margin:16px 0 8px;font-size:13px;"><a href="../../../content/24_sa2/03_examples.html">English version</a></div>
 <footer class="copyright">© 2026 layola13 · SA / SLA 帮助文档 · 转载请注明出处<br>SA 编译器（<a href="https://github.com/layola13/sci">sci</a>）为 Apache License 2.0 授权发布，版权归 NOTICE 所列作者所有；本文档提及的各插件与上游组件遵循各自原始许可证。</footer>

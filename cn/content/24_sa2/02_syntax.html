@@ -439,6 +439,101 @@ r = take(sl)        // 展开为：r = call @take(sl)
 <p>这个块是手写 SA 的迁移桥：把整个函数体原样搬进
 <code>@sa:</code> 块、先确认展开与原件逐字节相同，再逐段把块内行
 换成糖。规划中的 <code>sa2_std</code> 迁移正走这条路。</p>
+<h2>12. 定长缓冲声明与下标读写</h2>
+
+<p>定长缓冲是带声明元素类型与长度的栈记录。声明发出
+<code>stack_alloc</code> 加逐槽零 store；给了
+<code>raw</code> 则只发分配，逐槽手写初始化：</p>
+
+<pre>
+buf data i64 5        // stack_alloc 40 + 5 条零 store
+buf data i64 5 raw    // 只有 stack_alloc 40
+</pre>
+
+<p>下标读写下降为手写版用的地址链：下标按元素宽度缩放、与基址
+相加、再 load / store 对应槽：</p>
+
+<pre>
+v = data[i]         // off = i * 8；addr = ptr_add data, off；v = load addr+0 as i64
+data[i] = v         // ……；store addr+0, v as i64
+</pre>
+
+<p>元素宽度由声明类型算；宽度为 1 的缓冲折成
+<code>addr = ptr_add data, i</code>，无 <code>off</code> 行。
+不做越界检查，与 SA 一致：下标越界是程序自己的错，不是
+下降的错。c03 与 c09 的改写版与手写 oracle 展开逐字节相同
+（<code>sa check</code> 通过，<code>sa run</code> 退出码
+15 与 10）；两个新形态实例（零初始化、变量下标）退出码为
+4 与 3。</p>
+
+<p>拒绝均为响亮错误，带具名错误与 <code>.sa2</code> 源行号：
+未声明接收者（<code>BufUndeclaredReceiver</code>）、对普通
+寄存器绑定下标（<code>BufNotBufferBinding</code>）、缺类型或
+缺长度（<code>BufMissingType</code> /
+<code>BufMissingLen</code>）、下标写进更大表达式
+（<code>BufIndexBadContext</code>）、复合下标
+（<code>BufIndexMalformed</code>）、重复声明
+（<code>BufRedefinition</code>）、不支持的元素类型
+（<code>BufElemTypeUnsupported</code>）、变量下标撞上已有的
+<code>off</code> 临时量
+（<code>BufIndexTempCollision</code>）。</p>
+
+<p>缓冲形态与第 13 节的头行条件形态是同一两个程序的不同
+写法、互斥：本节的 c03/c09 保留手写 <code>more</code> 寄存
+器，下一节的省掉它。</p>
+
+<h2>13. while/for 头行内条件</h2>
+
+<p>循环头可以直接写条件表达式，与 <code>if</code> 头接受的
+表达式类完全相同。展开器在条件标号处发射该表达式，体尾跳
+回同一标号，所以每次迭代都重算一次：</p>
+
+<pre>
+for i &lt; 5 {
+    ...
+}
+</pre>
+
+<p>这是纯结构下降、不是新语义：手写版把同一表达式写两遍
+（入口一遍、体尾一遍，经 <code>more</code> 寄存器），内联版
+在相同的两个求值点求值——表达式指令逐字节相同，省掉的是
+冗余的寄存器搬运。旧的单标识符写法继续可用、展开逐字节
+不变。<code>if</code> 头拒绝的形态，循环头同样拒绝
+（<code>BadCondition</code> 带源行号）：文法之外的形态如
+<code>sle i, 5</code>，或复合 <code>and</code> 条件。</p>
+
+<p>五组配对程序与新写的手写 oracle 展开逐字节相同
+（<code>sa check</code> 通过，<code>sa run</code> 退出码
+15、6、10、5、15）：c03、c04、c09 三组改写与
+<code>while_count</code>、<code>for_sum</code> 两组循环实例
+（实例页第 17 节）。每组省 2 行作者行——入口与体尾两次手写
+<code>more</code> 赋值。</p>
+
+<h2>14. 所有权规则</h2>
+
+<p>以下规则是检查器的实测行为（<code>sa</code> 0.1.11），不是
+展开器的策略。展开器除了第 2 节的作用域出口释放之外不跟踪
+这些，裁判是检查器：</p>
+
+<ul>
+<li><strong><code>stack_alloc</code> 的结果归栈帧所有。</strong>
+显式释放报 <code>StackEscape</code>（trap 1025）；不管它才是
+对的——栈帧退出时回收。</li>
+<li><strong><code>ptr</code> 参数归被调方所有。</strong>被调方
+必须在返回前显式释放；参数仍活着就返回，报
+<code>MemoryLeak</code>（trap 1012）。</li>
+<li><strong>普通调用不转移调用方的绑定。</strong>
+<code>call @f(p)</code> 之后，调用方的 <code>p</code> 仍是
+Active；调用方省掉自己的释放，在调用方返回时报
+<code>MemoryLeak</code>（trap 1012）。只有
+<code>return</code>、<code>transfer</code> 与 <code>^</code>
+转移所有权（第 2 节）。</li>
+<li><strong>合法形态是两边各释自己的绑定一次。</strong>被调方
+在返回前释放自己的参数；调用方只释放调用后自己仍拥有的
+东西。字面量绑定的实参调用方无物可释，调用点保持原样
+（实例页第 14 节）；<code>alloc</code> 的实参调用方在调用
+后释放自己的绑定。两边都释则检查通过；两边都不释则两边都漏。</li>
+</ul>
 
 </body>
 </html>

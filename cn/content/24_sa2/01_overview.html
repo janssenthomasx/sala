@@ -17,7 +17,8 @@
 struct 字面量初始化、字符串字面量、已声明 struct 与可证 string
 接收者上的点字段访问、已声明接收者上的 Vec 方法糖、源码省略时由展开器补入的入口标签、
 调用语法（调用去掉 <code>call @</code> 管道、函数定义可省头部
-<code>@</code>），以及逐字嵌入原生 SA 的 <code>@sa:</code>
+<code>@</code>）、定长缓冲声明与下标读写、循环头行内条件，
+以及逐字嵌入原生 SA 的 <code>@sa:</code>
 逃生舱。一个<em>展开器</em>把 <code>.sa2</code> 文本
 改写成普通 <code>.sa</code> 文本，再走现有 <code>sa check</code> /
 <code>sa run</code> / <code>sa build</code> 管线，全程零改动。SA2 的
@@ -78,6 +79,12 @@ struct 字面量初始化、字符串字面量、已声明 struct 与可证 stri
 <td></td></tr>
 <tr><td>调用语法：对同源码内声明的函数写 <code>r = f(args)</code> 与裸 <code>f(args)</code>；函数定义可省头部 <code>@</code></td>
 <td></td></tr>
+<tr><td>定长缓冲声明与下标读写（<code>buf NAME TYPE LEN [raw]</code>；
+<code>a[i]</code> 下降为地址链）</td>
+<td></td></tr>
+<tr><td><code>while</code> / <code>for</code> 头行内条件（与
+<code>if</code> 完全相同的表达式类；每次迭代重算）</td>
+<td></td></tr>
 <tr><td><code>@sa:</code> 内嵌 SA 块：原生 SA 逐字透传、展开器不解析（恒等下降；SA 检查器照常验证）</td>
 <td></td></tr>
 </table>
@@ -112,7 +119,7 @@ asm 发射器）保持为唯一的极速关键件。SA2 完善之后，各子集
 
 <h2>4. 状态（2026-12-03）</h2>
 
-<p>展开器在 <code>sci</code> 树（分支 <code>sa2</code>），190 个单测
+<p>展开器在 <code>sci</code> 树（分支 <code>sa2</code>），210 个单测
 与逐期验收套件全绿。以 SLA 发射 SA 的构造清单为总集（拆出内联导入
 后自有行 41,998 行），加压梯子当前覆盖率 <strong>31.92%</strong>
 （13,406 / 41,998）。本章初版之后已落地：<code>memory_addr</code>、
@@ -120,7 +127,7 @@ asm 发射器）保持为唯一的极速关键件。SA2 完善之后，各子集
 字面量、已声明接收者上的 Vec 方法糖（语法页第 8 节）、struct 字段
 点访问（第 5 节）、含 <code>string</code> 标注参数的可证接收者字符串
 字段访问（第 6 节）、入口标签默认补入（第 9 节）、调用语法与无 <code>@</code>
-定义（第 10 节）、<code>@sa:</code> 内嵌 SA 块（第 11 节）。12 对同语义语料（SLA 与 SA2 各写一份、
+定义（第 10 节）、<code>@sa:</code> 内嵌 SA 块（第 11 节）、定长缓冲声明与下标读写（第 12 节）、while/for 头行内条件（第 13 节）、实测所有权规则（第 14 节）。第 35 段（把作用域出口自动补 <code>!</code> 推广到参数）经查未成形：全树无任何相关工作、无产物可入。12 对同语义语料（SLA 与 SA2 各写一份、
 全对编译 + 运行且退出码一致）复测：SA2 作者行 190 对 SLA 115 =
 <strong>1.65&times;</strong>，较 struct / string 两段之前的
 1.69&times; 收窄。最差三格是 Vec 格 3.00&times;（其糖改写版现测得
