@@ -182,8 +182,8 @@ L_MERGE:
 
 <h2>8. struct 字面量</h2>
 
-<p>c05 验收对（退出码 7）。糖版一行声明记录并初始化；字段读与写回
-仍按偏移 load / store，如语法页第 5 节所定：</p>
+<p>c05 验收对（退出码 7）。糖版一行声明记录并初始化；本对把字段读
+与写回写成偏移 load / store——点形（实例 11）下降到的正是这些行：</p>
 
 <pre>
 // SA2
@@ -261,6 +261,140 @@ L_ENTRY:
     r = call @take(sl)
     return r
 </pre>
+
+<h2>10. Vec 方法糖</h2>
+
+<p>c06 验收对（退出码 9）：建 Vec、push 2、3、4、按下标读回求和。
+声明 <code>vec V i64</code> 不发代码；每个方法的接收者都是显式
+<code>V.new()</code> 绑定的那个值：</p>
+
+<pre>
+// SA2
+@import "sa_std/vec.sa"
+@main() -&gt; i32:
+L_ENTRY:
+    vec V i64
+    v = V.new()
+    a = 2
+    v = v.push(a)
+    b = 3
+    v = v.push(b)
+    c = 4
+    v = v.push(c)
+    base = v.ptr()
+    x0 = v.get(base, 0)
+    x1 = v.get(base, 1)
+    x2 = v.get(base, 2)
+    !base
+    t = x0 + x1 + x2
+    s = t
+    return s
+</pre>
+
+<p>展开与同一程序写成裸 <code>sa_vec_*</code> 协议调用的版本逐
+字节相同：</p>
+
+<pre>
+// 展开后的 SA（main 函数体）
+    v = call @sa_vec_new()
+    a = 2
+    v = call @sa_vec_push(^v, a, 4)
+    b = 3
+    v = call @sa_vec_push(^v, b, 4)
+    c = 4
+    v = call @sa_vec_push(^v, c, 4)
+    base = load v+Vec_ptr as ptr
+    p0 = ptr_add base, 0
+    x0 = load p0+0 as i32
+    !p0
+    p1 = ptr_add base, 4
+    x1 = load p1+0 as i32
+    !p1
+    p2 = ptr_add base, 8
+    x2 = load p2+0 as i32
+    !p2
+    !base
+    __sa2_e_0 = add x0, x1
+    __sa2_e_1 = add __sa2_e_0, x2
+    t = __sa2_e_1
+    s = t
+    !v
+    return s
+</pre>
+
+<p>验收语料里这一对的作者行：手写 24 行、糖版 19 行、SLA 版 8 行。
+剩余差距在显式临时量与末尾拷贝，如实登记为缺口，不靠加糖凑数。</p>
+
+<h2>11. struct 字段点访问</h2>
+
+<p>再看实例 8 的 c05 程序（退出码 7），四处偏移访问改写成点访问：</p>
+
+<pre>
+// SA2
+struct P { x: i64, y: i64 }
+@main() -&gt; i32:
+L_ENTRY:
+    let p = P { x: 3, y: 4 }
+    x = p.x
+    y = p.y
+    x2 = x + y
+    p.x = x2
+    r = p.x
+    return r
+</pre>
+
+<p>它的展开与实例 8 的展开逐字节相同：每个点读就是那条偏移 load、
+点写就是那条偏移 store。两种形态作者行同为 10 行——这一段买的是
+可写性，不是行数。</p>
+
+<h2>12. string 接收者：参数与复制</h2>
+
+<p>实例 9 的 c07 被调函数，改用 <code>string</code> 标注参数写
+（本对退出码 5）。标注在展开时擦除为 <code>ptr</code>，两处读
+变成与手写 <code>(sl: ptr)</code> 版相同的两条 load——两份展开
+逐字节相同：</p>
+
+<pre>
+// SA2
+@import "sa_std/core/slice/slice.sa"
+
+@take(sl: string) -&gt; i64:
+L_ENTRY:
+    n = sl.len
+    p = sl.ptr
+    r0 = n as i64
+    r = r0 + 1
+    !sl
+    return r
+</pre>
+
+<p>调用块就是实例 9 的 <code>main</code>、原样不动：字面量绑定的
+<code>sl</code> 在调用点可证，它的 <code>.len</code> /
+<code>.ptr</code> 读与传给 <code>@take</code> 都照旧成立。本对
+手写版与改写版作者行同为 9 行。未标注的 <code>ptr</code> 参数、
+由 call 直接绑定的值都不可证（<code>StringNotLiteralBound</code>）；
+未知成员报 <code>StringFieldUnknown</code>。</p>
+
+<h2>13. 省略入口标签</h2>
+
+<p>本章任何程序都可以删掉 <code>L_ENTRY:</code> 一行；展开器会把它
+补回来。实例 11 去掉标签的样子：</p>
+
+<pre>
+// SA2
+struct P { x: i64, y: i64 }
+@main() -&gt; i32:
+    let p = P { x: 3, y: 4 }
+    x = p.x
+    y = p.y
+    x2 = x + y
+    p.x = x2
+    r = p.x
+    return r
+</pre>
+
+<p>它与带标签版展开逐字节相同、运行退出码 7。显式写出的其它名字
+标签原样保留、永不双补。</p>
 
 </body>
 </html>

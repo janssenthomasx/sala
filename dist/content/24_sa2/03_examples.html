@@ -190,9 +190,9 @@ L_MERGE:
 <h2>8. Struct literal</h2>
 
 <p>The c05 acceptance pair (exit code 7). The sugar form declares
-the record and initialises it in one line; field reads and the
-write-back stay offset loads and stores, as section 5 of the
-syntax page specifies:</p>
+the record and initialises it in one line; this pair writes field
+reads and the write-back as offset loads and stores &mdash; the
+dot form (example 11) lowers to exactly these lines:</p>
 
 <pre>
 // SA2
@@ -275,6 +275,152 @@ reads become plain loads:</p>
     r = call @take(sl)
     return r
 </pre>
+
+<h2>10. Vec method sugar</h2>
+
+<p>The c06 acceptance pair (exit code 9): build a Vec, push
+2, 3, 4, read the elements back and sum them. The declaration
+<code>vec V i64</code> emits no code; every method receiver is
+the value the explicit <code>V.new()</code> bound:</p>
+
+<pre>
+// SA2
+@import "sa_std/vec.sa"
+@main() -&gt; i32:
+L_ENTRY:
+    vec V i64
+    v = V.new()
+    a = 2
+    v = v.push(a)
+    b = 3
+    v = v.push(b)
+    c = 4
+    v = v.push(c)
+    base = v.ptr()
+    x0 = v.get(base, 0)
+    x1 = v.get(base, 1)
+    x2 = v.get(base, 2)
+    !base
+    t = x0 + x1 + x2
+    s = t
+    return s
+</pre>
+
+<p>The expansion is byte-identical to the same program written
+as raw <code>sa_vec_*</code> protocol calls:</p>
+
+<pre>
+// expanded SA (main body)
+    v = call @sa_vec_new()
+    a = 2
+    v = call @sa_vec_push(^v, a, 4)
+    b = 3
+    v = call @sa_vec_push(^v, b, 4)
+    c = 4
+    v = call @sa_vec_push(^v, c, 4)
+    base = load v+Vec_ptr as ptr
+    p0 = ptr_add base, 0
+    x0 = load p0+0 as i32
+    !p0
+    p1 = ptr_add base, 4
+    x1 = load p1+0 as i32
+    !p1
+    p2 = ptr_add base, 8
+    x2 = load p2+0 as i32
+    !p2
+    !base
+    __sa2_e_0 = add x0, x1
+    __sa2_e_1 = add __sa2_e_0, x2
+    t = __sa2_e_1
+    s = t
+    !v
+    return s
+</pre>
+
+<p>In the acceptance corpus the pair measures 24 author lines
+hand-written against 19 with the sugar; the SLA version needs
+8. The remaining gap is the explicit temporaries and the final
+copy, recorded as a gap, not closed by adding more sugar.</p>
+
+<h2>11. Struct field dot access</h2>
+
+<p>The c05 program of example 8 again (exit code 7), with the
+four offset accesses written as dot accesses:</p>
+
+<pre>
+// SA2
+struct P { x: i64, y: i64 }
+@main() -&gt; i32:
+L_ENTRY:
+    let p = P { x: 3, y: 4 }
+    x = p.x
+    y = p.y
+    x2 = x + y
+    p.x = x2
+    r = p.x
+    return r
+</pre>
+
+<p>Its expansion is byte-identical to example 8's expansion:
+each dot read is the offset load, the dot write the offset
+store. Both forms measure 10 author lines &mdash; this step
+buys writability, not lines.</p>
+
+<h2>12. String receivers: parameters and copies</h2>
+
+<p>The c07 callee of example 9, rewritten with a
+<code>string</code>-annotated parameter (exit code 5 for the
+pair). The annotation erases to <code>ptr</code> in the
+expansion, and the reads become the same two loads as the
+hand-written <code>(sl: ptr)</code> form &mdash; the two
+expansions are byte-identical:</p>
+
+<pre>
+// SA2
+@import "sa_std/core/slice/slice.sa"
+
+@take(sl: string) -&gt; i64:
+L_ENTRY:
+    n = sl.len
+    p = sl.ptr
+    r0 = n as i64
+    r = r0 + 1
+    !sl
+    return r
+</pre>
+
+<p>The call block is example 9's <code>main</code> unchanged:
+the literal-bound <code>sl</code> is provable at the call site,
+so its <code>.len</code> / <code>.ptr</code> reads and the pass
+to <code>@take</code> work as before. The pair measures 9
+author lines in both the hand-written and the rewritten form.
+An unannotated <code>ptr</code> parameter or a value bound
+directly from a call is not provable
+(<code>StringNotLiteralBound</code>); an unknown member is
+<code>StringFieldUnknown</code>.</p>
+
+<h2>13. Entry label omitted</h2>
+
+<p>Any program in this chapter may drop the
+<code>L_ENTRY:</code> line; the expander puts it back. Example
+11 without its label:</p>
+
+<pre>
+// SA2
+struct P { x: i64, y: i64 }
+@main() -&gt; i32:
+    let p = P { x: 3, y: 4 }
+    x = p.x
+    y = p.y
+    x2 = x + y
+    p.x = x2
+    r = p.x
+    return r
+</pre>
+
+<p>This expands byte-identically to the labelled version and
+runs with exit code 7. An explicit label of another name is
+kept as-is and never doubled.</p>
 
 <div class="lang-switch" style="margin:16px 0 8px;font-size:13px;"><a href="../../cn/content/24_sa2/03_examples.html">中文版</a></div>
 <footer class="copyright">© 2026 layola13 · SA / SLA Help Documentation · Please credit the source when reposting<br>The SA compiler (<a href="https://github.com/layola13/sci">sci</a>) is released under the Apache License 2.0, with copyright held by the authors listed in NOTICE; the plugins and upstream components mentioned in this documentation remain under their respective original licenses.</footer>

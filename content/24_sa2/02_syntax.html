@@ -253,9 +253,34 @@ the wrong kind for the declared field
 an assignment right-hand side
 (<code>StructLiteralBadContext</code>) is a loud error carrying
 the source line number.</li>
-<li>There is no field-access sugar in this step: reads and writes
-stay <code>load p+8 as i64</code> / <code>store p+0, &hellip; as
-i64</code> by offset, exactly as in hand-written SA.</li>
+<li>Field reads and writes by dot are covered in the next
+subsection.</li>
+</ul>
+
+<h3>Field access by dot</h3>
+
+<p>On a receiver bound by a struct literal earlier in the same
+or an enclosing block, field reads and writes may use the dot
+form. The offset and the 8-byte slot type come only from the
+declaration above:</p>
+
+<pre>
+x = p.x             // expands to: x = load p+0 as i64
+p.x = x2            // expands to: store p+0, x2 as i64
+</pre>
+
+<ul>
+<li>The expansion is byte-identical to the hand-written offset
+load / store, so the dot form is a writability step and narrows
+no lines by itself: the c05 acceptance pair measures 10 author
+lines in both forms.</li>
+<li>An unknown field is <code>StructFieldUnknown</code>; a
+receiver not bound by a struct literal is
+<code>StructFieldReceiverNotDeclared</code>; a dot chain
+(<code>p.x.y</code>) is <code>StructFieldChainUnsupported</code>,
+and a field of struct type has no dot access in this step
+(<code>StructFieldTypeNotReleased</code>) &mdash; its reads and
+writes stay offset loads and stores.</li>
 </ul>
 
 <h2>6. String literals</h2>
@@ -271,13 +296,23 @@ let s = "abcd"
 s = "abcd"          // bare assignment, same form
 </pre>
 
-<p>Field reads are whole right-hand sides too, and the receiver
-must be a name bound by a literal earlier in the same or an
-enclosing block &mdash; that binding is what makes the receiver's
-type known without any inference. A receiver bound any other way
-(a function parameter, say) is a loud error
+<p>Field reads are whole right-hand sides too. The receiver
+must be <em>provably</em> a string inside the current function
+&mdash; that provability is what makes the receiver's type known
+without any inference. Three bindings prove it: a literal
+binding earlier in the same or an enclosing block; a whole-value
+assignment copy of a provable binding (<code>b = a</code>, with
+or without <code>let</code>); and a parameter annotated
+<code>string</code> in the function signature. The annotation is
+erased during expansion &mdash; the emitted SA signature reads
+<code>: ptr</code> &mdash; and the parameter is provable inside
+that function only. A receiver that is none of these (an
+unannotated <code>ptr</code> parameter, a value bound directly
+from a call) is a loud error
 (<code>StringNotLiteralBound</code>), and its reads stay
-hand-written loads:</p>
+hand-written loads. Any member other than <code>.len</code> /
+<code>.ptr</code> on a provable receiver is
+<code>StringFieldUnknown</code>:</p>
 
 <pre>
 n = s.len           // expands to: n = load s+Slice_len as u64
@@ -333,20 +368,85 @@ ternary result assigned over a live release-eligible register.
 every expansion.</p>
 
 
-<h2>8. Vec method sugar &mdash; admitted, not yet landed</h2>
+<h2>8. Vec method sugar</h2>
 
 <p>Vec method sugar was admitted on 2026-12-03 (vote R2220,
 unanimous) in a narrowed form that follows the struct precedent
-of section 5: a minimal in-source Vec declaration binds a name
-to a Vec type, method sugar lowers only on explicitly declared
-receivers to the existing <code>sa_vec_*</code> protocol calls,
-and a method call on an undeclared receiver is a loud rejection
-rather than an inference. The general form &mdash; method calls
-on undeclared temporaries, with receiver inference &mdash; stays
-refused: in the measured corpus 36&ndash;44% of Vec operation
-sites have no receiver declaration in the same function.
-Implementation is in progress; until it lands, Vec code in SA2
-is written as the raw protocol calls, exactly as in SA.</p>
+of section 5, and has landed. A one-line declaration binds a
+name to an element type and emits no code:</p>
+
+<pre>
+vec V i64
+vec V P             // P: a struct declared earlier in the same file
+</pre>
+
+<p>The element type is <code>i64</code> or an earlier-declared
+struct name &mdash; the same token set as section 5 (anything
+else is <code>VecElemTypeUnsupported</code> /
+<code>VecElemTypeUndeclared</code>; a second declaration of the
+same name in one scope is <code>VecRedefinition</code>). The
+value is built and used through method forms, each the whole
+right-hand side of an assignment, except <code>set</code>,
+which is a bare statement:</p>
+
+<table>
+<tr><th>Sugar</th><th>Expansion</th></tr>
+<tr><td><code>v = V.new()</code></td><td><code>v = call @sa_vec_new()</code></td></tr>
+<tr><td><code>v = v.push(x)</code></td><td><code>v = call @sa_vec_push(^v, x, W)</code></td></tr>
+<tr><td><code>n = v.len()</code></td><td><code>n = load v+Vec_len as u64</code></td></tr>
+<tr><td><code>p = v.ptr()</code></td><td><code>p = load v+Vec_ptr as ptr</code></td></tr>
+<tr><td><code>x = v.get(base, i)</code></td><td><code>pN = ptr_add base, i*W</code>; <code>x = load pN+0 as T</code>; <code>!pN</code></td></tr>
+<tr><td><code>v.set(base, i, x)</code></td><td><code>pN = ptr_add base, i*W</code>; <code>store pN+0, x as T</code>; <code>!pN</code></td></tr>
+</table>
+
+<ul>
+<li>The receiver of every method must be a value bound by an
+explicit <code>NAME.new()</code> construction earlier in the
+same source; anything else is <code>VecUndeclaredReceiver</code>
+with the source line number.</li>
+<li>Width <code>W</code> and access type <code>T</code> are
+fixed by the declared element type, never inferred: for
+<code>i64</code>, the 4-byte <code>i32</code> slot the
+hand-written protocol uses (<code>W=4</code>, <code>T=i32</code>);
+for a struct element, the 8-byte pointer slot
+(<code>W=8</code>, <code>T=ptr</code>). The index <code>i</code>
+is a non-negative decimal literal, <code>base</code> an
+identifier, and the generated element pointers are
+deterministic (<code>p0</code>, <code>p1</code>, &hellip;).</li>
+<li>A method form anywhere but a whole assignment right-hand
+side is <code>VecMethodBadContext</code>; an unknown method is
+<code>VecMethodUnsupported</code>. Vec literals, iterators and
+the <code>FORMAT_*</code> chain are not part of the sugar.</li>
+<li>The general form &mdash; method calls on undeclared
+temporaries, with receiver inference &mdash; stays refused:
+in the measured corpus 36&ndash;44% of Vec operation sites have
+no receiver declaration in the same function.</li>
+</ul>
+
+<h2>9. Entry labels</h2>
+
+<p>A function body may omit its entry label. If the first body
+line (skipping blank lines and comments) after a top-level
+<code>@name(...) -&gt; type:</code> header is not an
+<code>L_&lt;ident&gt;:</code> label, the expander inserts a
+bare <code>L_ENTRY:</code> before it. The insertion is the only
+change: a label-less body expands byte-identically to the same
+body with <code>L_ENTRY:</code> written by hand, and an explicit
+label of any name (<code>L_START:</code>, say) is kept as-is
+and never doubled. An empty body gets the label too; whether
+SA accepts the result is <code>sa check</code>'s call, not the
+expander's.</p>
+
+<p>The rule rests on the SA side's own lexical fact, verified
+against the flattener: a label is <code>L_</code> plus
+identifier characters plus a colon, the first label of a body
+is the entry, and <code>L_ENTRY</code> carries no privilege
+&mdash; it is simply the conventional name the toolchain's own
+wrappers emit. A first line that is not an <code>L_</code>-form
+label at all (<code>MY_START:</code>, <code>LOOP:</code>) is
+not treated as an entry label: the expander still inserts
+<code>L_ENTRY:</code> and passes the line through for
+<code>sa check</code> to reject.</p>
 
 </body>
 </html>

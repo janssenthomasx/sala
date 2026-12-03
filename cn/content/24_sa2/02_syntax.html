@@ -210,8 +210,27 @@ store p+8, 4 as i64
 （<code>StructUndeclaredType</code>）、字段值类型不符
 （<code>StructFieldTypeMismatch</code>）、字面量出现在赋值右值以外
 （<code>StructLiteralBadContext</code>），一律带源行号响亮报错。</li>
-<li>本段没有字段访问糖：读写仍按偏移写 <code>load p+8 as i64</code> /
-<code>store p+0, &hellip; as i64</code>，与手写 SA 完全一致。</li>
+<li>字段的点读点写见下一小节。</li>
+</ul>
+
+<h3>点字段访问</h3>
+
+<p>接收者由此前在同块或外层块由 struct 字面量绑定时，字段读写可
+用点形。偏移与 8 字节槽类型只取上面的声明：</p>
+
+<pre>
+x = p.x             // 展开为：x = load p+0 as i64
+p.x = x2            // 展开为：store p+0, x2 as i64
+</pre>
+
+<ul>
+<li>展开与手写偏移 load / store 逐字节相同，所以点形是可写性一步、
+本身不收窄行数：c05 验收对两种形态作者行同为 10 行。</li>
+<li>未知字段报 <code>StructFieldUnknown</code>；接收者不是 struct
+字面量绑定报 <code>StructFieldReceiverNotDeclared</code>；点链
+（<code>p.x.y</code>）报 <code>StructFieldChainUnsupported</code>；
+struct 类型字段本段没有点访问（<code>StructFieldTypeNotReleased</code>）
+——其读写保持偏移 load / store。</li>
 </ul>
 
 <h2>6. 字符串字面量</h2>
@@ -226,10 +245,16 @@ let s = "abcd"
 s = "abcd"          // 裸赋值同形
 </pre>
 
-<p>取字段也只许整条右值，且接收者必须是此前在本块或外层块由字面量
-绑定过的名字——正是这个绑定让接收者类型无需推导即可知。以其它方式
-绑定的接收者（如函数参数）响亮报错（<code>StringNotLiteralBound</code>），
-其读法保持手写 load：</p>
+<p>取字段也只许整条右值，且接收者必须在当前函数内<em>可证</em>为
+string——正是这个可证性让接收者类型无需推导即可知。三种绑定可证：
+此前在本块或外层块由字面量绑定；对可证绑定做整值赋值复制
+（<code>b = a</code>，带不带 <code>let</code> 同形）；函数签名里
+标注 <code>string</code> 的参数。标注在展开时擦除——发出的 SA
+签名是 <code>: ptr</code>——且该参数只在本函数内可证。三者都不是
+的接收者（未标注的 <code>ptr</code> 参数、由 call 直接绑定的值）
+响亮报错（<code>StringNotLiteralBound</code>），其读法保持手写
+load。可证接收者上 <code>.len</code> / <code>.ptr</code> 以外的
+成员报 <code>StringFieldUnknown</code>：</p>
 
 <pre>
 n = s.len           // 展开为：n = load s+Slice_len as u64
@@ -276,15 +301,67 @@ store s+Slice_len, 4 as u64
 寄存器。每份展开产物最终都由 <code>sa check</code> 裁判。</p>
 
 
-<h2>8. Vec 方法糖——已放行、未落地</h2>
+<h2>8. Vec 方法糖</h2>
 
 <p>Vec 方法糖于 2026-12-03 全票放行（R2220 投票 10&ndash;0），形态
-照第 5 节 struct 的先例收窄：源码内最小 Vec 声明把名字绑到 Vec
-类型；方法糖只对显式声明的接收者下降到既有 <code>sa_vec_*</code>
-协议调用；对未声明接收者的方法调用是响亮拒绝、不是推断。通用形态
-——对未声明临时量做方法调用、带接收者推断——维持拒绝：实测语料里
-36&ndash;44% 的 Vec 操作点在同函数内没有接收者声明。实现进行中；
-落地之前，SA2 里的 Vec 代码照旧写裸协议调用，与 SA 完全一致。</p>
+照第 5 节 struct 的先例收窄，并已落地。一行声明把名字绑到元素
+类型、不发任何代码：</p>
+
+<pre>
+vec V i64
+vec V P             // P：本文件内先前已声明的 struct
+</pre>
+
+<p>元素类型只许 <code>i64</code> 或先前已声明的 struct 名——与第 5
+节同一 token 集合（其它报 <code>VecElemTypeUnsupported</code> /
+<code>VecElemTypeUndeclared</code>；同作用域同名重复声明报
+<code>VecRedefinition</code>）。值经方法形构造与使用，每种方法形
+都是整条赋值右值，只有 <code>set</code> 是裸语句：</p>
+
+<table>
+<tr><th>糖</th><th>展开</th></tr>
+<tr><td><code>v = V.new()</code></td><td><code>v = call @sa_vec_new()</code></td></tr>
+<tr><td><code>v = v.push(x)</code></td><td><code>v = call @sa_vec_push(^v, x, W)</code></td></tr>
+<tr><td><code>n = v.len()</code></td><td><code>n = load v+Vec_len as u64</code></td></tr>
+<tr><td><code>p = v.ptr()</code></td><td><code>p = load v+Vec_ptr as ptr</code></td></tr>
+<tr><td><code>x = v.get(base, i)</code></td><td><code>pN = ptr_add base, i*W</code>；<code>x = load pN+0 as T</code>；<code>!pN</code></td></tr>
+<tr><td><code>v.set(base, i, x)</code></td><td><code>pN = ptr_add base, i*W</code>；<code>store pN+0, x as T</code>；<code>!pN</code></td></tr>
+</table>
+
+<ul>
+<li>每个方法的接收者都必须是此前在同一源码里由显式
+<code>NAME.new()</code> 构造绑定的值；其它一律
+<code>VecUndeclaredReceiver</code>、带源行号。</li>
+<li>宽度 <code>W</code> 与存取类型 <code>T</code> 由已声明元素类型
+固定、永不推断：<code>i64</code> 用手写协议的 4 字节
+<code>i32</code> 槽（<code>W=4</code>、<code>T=i32</code>）；struct
+元素用 8 字节指针槽（<code>W=8</code>、<code>T=ptr</code>）。下标
+<code>i</code> 只许非负十进制字面量，<code>base</code> 只许标识符，
+生成的元素指针是确定性的（<code>p0</code>、<code>p1</code>、…）。</li>
+<li>方法形出现在整条赋值右值以外报 <code>VecMethodBadContext</code>；
+未知方法报 <code>VecMethodUnsupported</code>。Vec 字面量、迭代器与
+<code>FORMAT_*</code> 全链不在糖内。</li>
+<li>通用形态——对未声明临时量做方法调用、带接收者推断——维持拒绝：
+实测语料里 36&ndash;44% 的 Vec 操作点在同函数内没有接收者声明。</li>
+</ul>
+
+<h2>9. 入口标签</h2>
+
+<p>函数体可以省略入口标签。顶层 <code>@name(...) -&gt; type:</code>
+函数头之后，若函数体首行（跳过空行与注释）不是
+<code>L_&lt;ident&gt;:</code> 标签，展开器在它之前插入一行裸
+<code>L_ENTRY:</code>。插入是唯一改动：无标签函数体的展开与作者
+手写 <code>L_ENTRY:</code> 的版本逐字节相同；显式写出的任何名字的
+标签（如 <code>L_START:</code>）原样保留、永不双补。空函数体也补；
+补完 SA 是否接受由 <code>sa check</code> 裁判，不归展开器。</p>
+
+<p>这条规则的依据是 SA 侧自身的词法事实（已对 flattener 核证）：
+标签 = <code>L_</code> + 标识符字符 + 冒号，函数体首个标签即入口，
+<code>L_ENTRY</code> 无特权——它只是工具链自家包装器发出的规范名。
+首行根本不是 <code>L_</code> 形标签（如 <code>MY_START:</code>、
+<code>LOOP:</code>）不算入口标签：展开器照样补入
+<code>L_ENTRY:</code> 并把该行原样透传，留给 <code>sa check</code>
+拒绝。</p>
 
 </body>
 </html>

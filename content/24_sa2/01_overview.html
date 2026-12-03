@@ -15,8 +15,10 @@ syntactic sugar over SA text: structured control flow
 <code>while</code>, <code>break</code> / <code>continue</code>),
 scope-exit automatic release (<code>!</code>), an integer expression
 layer, the ternary operator, <code>let</code> / <code>const</code>
-bindings, struct literal initialisation, and string literals.
-An <em>expander</em> rewrites
+bindings, struct literal initialisation, string literals, dot
+field access on declared struct and provably-string receivers,
+Vec method sugar on declared receivers, and entry labels the
+expander supplies when the source omits them. An <em>expander</em> rewrites
 <code>.sa2</code> text into plain <code>.sa</code> text, which then
 goes through the existing <code>sa check</code> / <code>sa run</code> /
 <code>sa build</code> pipeline unchanged. Every SA2 construct lowers
@@ -36,6 +38,14 @@ corpus. The existing hand-written corpus doubles as SA2's built-in
 validation set: rewrite to <code>.sa2</code>, expand, and compare
 against the original under semantic equivalence (<code>sa check</code>
 plus behaviour probes).</p>
+
+<p>The positioning was fixed on 2026-12-03: <strong>SA2 does not
+aim for Lua-like completeness</strong>. Its goal is to eliminate
+the assembly flavour of hand-written SA and to be a
+human-readable small learning language &mdash; while the
+admission test of the next section stays exactly as it is. What
+needs new semantics belongs to SLA or a frontend, never to the
+sugar layer.</p>
 
 <h2>2. The admission test</h2>
 
@@ -66,7 +76,13 @@ decides the boundary:</p>
 <td></td></tr>
 <tr><td>String literals: construction, <code>.len</code> / <code>.ptr</code>, passing to a call (the <code>FORMAT_*</code> chain stays a library protocol, not sugar)</td>
 <td></td></tr>
-<tr><td>Vec method sugar on explicitly declared receivers only (admitted 2026-12-03; implementation in progress)</td>
+<tr><td>Struct field access <code>p.x</code> / <code>p.x = v</code> on literal-bound receivers (lowers to the offset load / store)</td>
+<td></td></tr>
+<tr><td>String <code>.len</code> / <code>.ptr</code> on provable receivers, including <code>string</code>-annotated parameters (the annotation erases to <code>ptr</code>)</td>
+<td></td></tr>
+<tr><td>Vec method sugar on explicitly declared receivers only (admitted 2026-12-03, vote R2220; landed)</td>
+<td></td></tr>
+<tr><td>Entry labels: the expander inserts <code>L_ENTRY:</code> when a function body omits it (pure insertion)</td>
 <td></td></tr>
 </table>
 
@@ -83,9 +99,11 @@ forever.</p>
 types. <em>String literals</em> were admitted on 2026-12-03
 (vote R2219, 9&ndash;0): a literal folds to a <code>utf8</code>
 constant plus <code>Slice_ptr</code> / <code>Slice_len</code>
-stores, and <code>.len</code> / <code>.ptr</code> resolve only on a
-receiver the same source bound with a literal &mdash; no type
-tracking anywhere. <em>Vec method sugar</em> was refused twice in
+stores, and <code>.len</code> / <code>.ptr</code> resolve on
+receivers provably bound to a string in the same function &mdash;
+a literal binding, a whole-value copy of one, or a parameter
+annotated <code>string</code> &mdash; with no type tracking
+anywhere. <em>Vec method sugar</em> was refused twice in
 its general form: in the measured corpus, 36&ndash;44% of Vec
 operation sites have no receiver declaration in the same function,
 so the general form would need receiver inference. The narrowed
@@ -93,7 +111,7 @@ form &mdash; method sugar only on Vec bindings explicitly declared
 in the source, undeclared receivers rejected loudly &mdash; was
 admitted unanimously on 2026-12-03 (vote R2220, 10&ndash;0), on
 the precedent of the struct declaration form (syntax page,
-section 5), and is being implemented.</p>
+section 5), and has since landed (syntax page, section 8).</p>
 
 <h2>3. Where SA2 is going</h2>
 
@@ -112,24 +130,30 @@ import time, cached per module, while <code>sa_std</code>'s
 <h2>4. Status (2026-12-03)</h2>
 
 <p>The expander lives in the <code>sci</code> tree (branch
-<code>sa2</code>) with 108 unit tests and per-phase acceptance
+<code>sa2</code>) with 160 unit tests and per-phase acceptance
 suites, all green. Measured against the construct inventory of
 SLA-emitted SA (41,998 author-owned lines after splitting out
 inlined imports), the pressure ladder stands at
 <strong>31.92% coverage</strong> (13,406 of 41,998 lines). Landed
 since this chapter first appeared: <code>memory_addr</code>,
 <code>let</code>, <code>const</code>, struct literal
-initialisation and string literals (syntax page, sections 5
-and 6). A paired re-measurement over 12 same-semantics programs
+initialisation, string literals, Vec method sugar on declared
+receivers (syntax page, section 8), struct field dot access
+(section 5), string field access on provable receivers including
+<code>string</code>-annotated parameters (section 6), and
+default entry labels (section 9). A paired re-measurement over 12 same-semantics programs
 written in both SLA and SA2 (every pair compile- and run-verified
 with matching exit codes) puts SA2 at 190 author lines against
 SLA's 115 &mdash; <strong>1.65&times;</strong>, narrowed from
 1.69&times; before the struct and string steps. The widest
-remaining gaps are the Vec case (3.00&times;, still hand-written
-protocol calls &mdash; the target of the narrowed Vec sugar),
+remaining gaps are the Vec case (3.00&times; &mdash; its sugar
+rewrite now measures 24 &rarr; 19 author lines against the
+hand-written protocol form, still short of SLA's 8 because the
+temporaries and the final copy stay explicit),
 a <code>for</code>-sum case (2.50&times;) and the
 <code>memory_addr</code> case (2.25&times;). The ladder percentage
-itself did not move with the struct and string steps: in the probe
+itself did not move with the struct, string, Vec, dot-access and
+entry-label steps: in the probe
 corpus those constructs occupy zero author-owned lines, so their
 gain is writability, not ladder coverage &mdash; the ceiling is
 set by the corpus itself, since roughly half its lines are macro

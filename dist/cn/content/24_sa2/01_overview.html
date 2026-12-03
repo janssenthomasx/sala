@@ -14,7 +14,9 @@
 <code>for</code> / <code>while</code>、<code>break</code> /
 <code>continue</code>）、作用域出口自动补 <code>!</code>、整数
 表达式层、三元运算符、<code>let</code> / <code>const</code> 绑定、
-struct 字面量初始化与字符串字面量。一个<em>展开器</em>把 <code>.sa2</code> 文本
+struct 字面量初始化、字符串字面量、已声明 struct 与可证 string
+接收者上的点字段访问、已声明接收者上的 Vec 方法糖，以及源码省略
+时由展开器补入的入口标签。一个<em>展开器</em>把 <code>.sa2</code> 文本
 改写成普通 <code>.sa</code> 文本，再走现有 <code>sa check</code> /
 <code>sa run</code> / <code>sa build</code> 管线，全程零改动。SA2 的
 每个构造都下降为已存在的 SA 指令；展开器不发明任何东西。</p>
@@ -28,6 +30,11 @@ struct 字面量初始化与字符串字面量。一个<em>展开器</em>把 <co
 <code>sa_std</code> 里手写的 <code>.sa</code> 与编译器语料。现存
 手写语料同时就是 SA2 的内置验收集：改写为 <code>.sa2</code>、展开、
 在语义等价口径下（<code>sa check</code> + 行为探针）与原文件对拍。</p>
+
+<p>定位已于 2026-12-03 定下：<strong>SA2 不追求 Lua 式的全面</strong>。
+它的目标是消灭手写 SA 的汇编味道、做一门人类可读的小学习语言
+——而下一节的准入检验原样不变。需要新语义的东西归 SLA 或某个
+前端，永不归糖层。</p>
 
 <h2>2. 准入检验</h2>
 
@@ -55,7 +62,13 @@ struct 字面量初始化与字符串字面量。一个<em>展开器</em>把 <co
 <td></td></tr>
 <tr><td>字符串字面量：构造、<code>.len</code> / <code>.ptr</code>、传函数（<code>FORMAT_*</code> 全链是库协议、不进糖层）</td>
 <td></td></tr>
-<tr><td>Vec 方法糖：只对显式声明的接收者（2026-12-03 放行、实现中）</td>
+<tr><td>struct 字段点访问 <code>p.x</code> / <code>p.x = v</code>：只对字面量绑定的接收者（下降为偏移 load / store）</td>
+<td></td></tr>
+<tr><td>字符串 <code>.len</code> / <code>.ptr</code> 推广到可证接收者，含 <code>string</code> 标注参数（标注擦除为 <code>ptr</code>）</td>
+<td></td></tr>
+<tr><td>Vec 方法糖：只对显式声明的接收者（2026-12-03 放行、R2220 投票；已落地）</td>
+<td></td></tr>
+<tr><td>入口标签：函数体省略时展开器补入 <code>L_ENTRY:</code>（纯插入）</td>
 <td></td></tr>
 </table>
 
@@ -68,13 +81,14 @@ struct 字面量初始化与字符串字面量。一个<em>展开器</em>把 <co
 <p>后来两条裁决对集合类型用了同一条检验。<em>字符串字面量</em>于
 2026-12-03 放行（R2219 投票 9&ndash;0）：字面量下降为 <code>utf8</code>
 常量 + <code>Slice_ptr</code> / <code>Slice_len</code> 两条 store，
-<code>.len</code> / <code>.ptr</code> 只对同一源码里由字面量绑定过的
-接收者解析——全程无类型追踪。<em>Vec 方法糖</em>的通用形态两度被拒：
+<code>.len</code> / <code>.ptr</code> 对同函数内可证绑定为 string 的
+接收者解析——字面量绑定、整值赋值复制、或标注 <code>string</code>
+的参数——全程无类型追踪。<em>Vec 方法糖</em>的通用形态两度被拒：
 实测语料里 36&ndash;44% 的 Vec 操作点在同函数内没有接收者声明，通用
 形态必须做接收者推断。收窄形态——只对源码内显式声明的 Vec 绑定做
 方法糖、未声明接收者响亮拒绝——于 2026-12-03 全票放行（R2220 投票
-10&ndash;0），依据是 struct 声明形态的先例（语法页第 5 节），实现
-进行中。</p>
+10&ndash;0），依据是 struct 声明形态的先例（语法页第 5 节），并已
+落地（语法页第 8 节）。</p>
 
 <h2>3. SA2 的去向</h2>
 
@@ -88,18 +102,22 @@ asm 发射器）保持为唯一的极速关键件。SA2 完善之后，各子集
 
 <h2>4. 状态（2026-12-03）</h2>
 
-<p>展开器在 <code>sci</code> 树（分支 <code>sa2</code>），108 个单测
+<p>展开器在 <code>sci</code> 树（分支 <code>sa2</code>），160 个单测
 与逐期验收套件全绿。以 SLA 发射 SA 的构造清单为总集（拆出内联导入
 后自有行 41,998 行），加压梯子当前覆盖率 <strong>31.92%</strong>
 （13,406 / 41,998）。本章初版之后已落地：<code>memory_addr</code>、
-<code>let</code>、<code>const</code>、struct 字面量初始化与字符串
-字面量（语法页第 5、6 节）。12 对同语义语料（SLA 与 SA2 各写一份、
+<code>let</code>、<code>const</code>、struct 字面量初始化、字符串
+字面量、已声明接收者上的 Vec 方法糖（语法页第 8 节）、struct 字段
+点访问（第 5 节）、含 <code>string</code> 标注参数的可证接收者字符串
+字段访问（第 6 节）与入口标签默认补入（第 9 节）。12 对同语义语料（SLA 与 SA2 各写一份、
 全对编译 + 运行且退出码一致）复测：SA2 作者行 190 对 SLA 115 =
 <strong>1.65&times;</strong>，较 struct / string 两段之前的
-1.69&times; 收窄。最差三格是 Vec 格 3.00&times;（仍是手写协议调用
-——正是收窄形态 Vec 糖的目标）、<code>for</code> 求和格
+1.69&times; 收窄。最差三格是 Vec 格 3.00&times;（其糖改写版现测得
+作者行 24 &rarr; 19，对手写协议版；仍不及 SLA 的 8 行，因为临时量
+与末尾拷贝保持显式）、<code>for</code> 求和格
 2.50&times;、<code>memory_addr</code> 格 2.25&times;。梯子百分比本身
-没有随 struct / string 两段动：探底语料里这两类构造占自有行 0 行，
+没有随 struct / string / Vec / 点访问 / 入口标签各段动：探底语料里
+这些构造占自有行 0 行，
 它们的收益是可写性而非梯子覆盖——天花板由语料自身钉死：约半数行
 是宏体，按设计直通。产品化（展开器进工具链 + <code>.sa2</code> 导入
 接线）进行中；落地之前展开器是独立工具，本章描述的是语言本身，
