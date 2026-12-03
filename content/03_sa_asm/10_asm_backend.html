@@ -116,6 +116,29 @@ recompiling), SA -&gt; asm emission 1-4 ms, and assembling 3-8 ms.</p>
 <p>Runtime speed remains the accepted trade: on a 100-million-iteration loop sum, the asm-path
 binary takes 487 ms against Go's 65 ms. The backend's value is compile speed, not runtime speed.</p>
 
+<p>Large-program state (2026-12-03): a compile-speed
+re-benchmark against the V language (2026-12-02, cold, both
+caches cleared, on the development box) reversed the historical
+result at 10k lines &mdash; the SA asm route took 1.22&ndash;1.32
+s (about 8,200 lines/s) against V's 2.68 s (about 3,800 lines/s),
+roughly 2.1&times; faster &mdash; but at 100k lines V still won
+(7.85 s, finished) while SA did not finish: the SLA frontend took
+about 25 s (its rate falling from about 16,000 lines/s at 10k
+lines to about 4,100 at 100k), and the asm emitter then refused
+the resulting 44 MB <code>.sa</code> file (StreamTooLong against
+its 16 MB input cap). Small programs were comparable (SA cold
+107 ms; V 374 ms first run, about 75 ms hot; V now has a module
+cache). Both follow-ups have since landed: the frontend's
+superlinear blowup is fixed (25.35 s &rarr; 4.68 s on the
+100k-line corpus), the emitter's input cap is raised from 16 MB
+to 1 GB, and the emitter fixes for that corpus have landed (Vec
+field offsets, pointer-returning calls, copy propagation, VEC
+builtins). The full chain on the 44,021,826-byte
+<code>main.sa</code> now verifies end to end: build-asm rc=0
+(2.66 s, 78 MB of assembly text), <code>as</code> and
+<code>ld</code> rc=0, and the resulting binary exits 238,
+identical to the LLVM path.</p>
+
 <h2>Status and Roadmap</h2>
 <p>Status: experimental, but coverage of the SA construct surface is complete - tiers T2 and T3
 and the final remaining-construct sweep are all cleared, and the backend is merged into sci main.

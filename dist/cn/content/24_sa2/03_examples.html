@@ -179,6 +179,89 @@ L_MERGE:
     return x
 </pre>
 
+
+<h2>8. struct 字面量</h2>
+
+<p>c05 验收对（退出码 7）。糖版一行声明记录并初始化；字段读与写回
+仍按偏移 load / store，如语法页第 5 节所定：</p>
+
+<pre>
+// SA2
+struct P { x: i64, y: i64 }
+@main() -&gt; i32:
+L_ENTRY:
+    let p = P { x: 3, y: 4 }
+    x = load p+0 as i64
+    y = load p+8 as i64
+    x2 = x + y
+    store p+0, x2 as i64
+    r = load p+0 as i64
+    return r
+</pre>
+
+<p>它的展开与「手工搭记录」版本的展开逐字节相同：</p>
+
+<pre>
+// 展开后的 SA
+@main() -&gt; i32:
+L_ENTRY:
+    p = stack_alloc 16
+    store p+0, 3 as i64
+    store p+8, 4 as i64
+    x = load p+0 as i64
+    y = load p+8 as i64
+    __sa2_e_0 = add x, y
+    x2 = __sa2_e_0
+    store p+0, x2 as i64
+    r = load p+0 as i64
+    return r
+</pre>
+
+<h2>9. 字符串字面量</h2>
+
+<p>c07 验收对（退出码 5）：构造、<code>.len</code> /
+<code>.ptr</code> 取用、把字符串传给函数。验收语料里这一对的作者
+行：手写 19 行、糖版 16 行、SLA 版 11 行。剩余差距在手写的被调
+函数体里，如实登记为缺口，不靠加糖凑数：</p>
+
+<pre>
+// SA2
+@import "sa_std/core/slice/slice.sa"
+
+@take(sl: ptr) -&gt; i64:
+L_ENTRY:
+    n = load sl+Slice_len as u64
+    p = load sl+Slice_ptr as ptr
+    r0 = n as i64
+    r = r0 + 1
+    !sl
+    return r
+
+@main() -&gt; i32:
+L_ENTRY:
+    sl = "abcd"
+    n = sl.len
+    ptr = sl.ptr
+    r = call @take(sl)
+    return r
+</pre>
+
+<p>展开后，<code>main</code> 里的构造成语法页第 6 节的五行 Slice
+构造；取用成普通 load：</p>
+
+<pre>
+// 展开后的 SA（main 函数体）
+    @const __sa2_str_0 = utf8:"abcd"
+    sl = stack_alloc Slice_SIZE
+    __sa2_str_0_p = &amp;__sa2_str_0
+    store sl+Slice_ptr, __sa2_str_0_p as ptr
+    store sl+Slice_len, 4 as u64
+    n = load sl+Slice_len as u64
+    ptr = load sl+Slice_ptr as ptr
+    r = call @take(sl)
+    return r
+</pre>
+
 <div class="lang-switch" style="margin:16px 0 8px;font-size:13px;"><a href="../../../content/24_sa2/03_examples.html">English version</a></div>
 <footer class="copyright">© 2026 layola13 · SA / SLA 帮助文档 · 转载请注明出处<br>SA 编译器（<a href="https://github.com/layola13/sci">sci</a>）为 Apache License 2.0 授权发布，版权归 NOTICE 所列作者所有；本文档提及的各插件与上游组件遵循各自原始许可证。</footer>
 </body>

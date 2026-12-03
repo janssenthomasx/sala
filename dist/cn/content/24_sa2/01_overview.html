@@ -13,7 +13,8 @@
 薄语法糖：结构化控制流（<code>if</code> / <code>else</code>、
 <code>for</code> / <code>while</code>、<code>break</code> /
 <code>continue</code>）、作用域出口自动补 <code>!</code>、整数
-表达式层与三元运算符。一个<em>展开器</em>把 <code>.sa2</code> 文本
+表达式层、三元运算符、<code>let</code> / <code>const</code> 绑定、
+struct 字面量初始化与字符串字面量。一个<em>展开器</em>把 <code>.sa2</code> 文本
 改写成普通 <code>.sa</code> 文本，再走现有 <code>sa check</code> /
 <code>sa run</code> / <code>sa build</code> 管线，全程零改动。SA2 的
 每个构造都下降为已存在的 SA 指令；展开器不发明任何东西。</p>
@@ -41,13 +42,21 @@
 <tr><td>作用域出口自动补 <code>!</code>（不做 last-use 分析）</td>
 <td>闭包</td></tr>
 <tr><td>整数表达式：算术、比较、复合赋值</td>
-<td>字符串糖</td></tr>
+<td>接收者推断（对源码从未声明过的接收者做方法糖）</td></tr>
 <tr><td>位运算 / 移位（<code>&amp; | ^ &lt;&lt; &gt;&gt;</code>）</td>
 <td>浮点（响亮报错 <code>FloatOutOfScope</code>）</td></tr>
 <tr><td><code>u</code> 前缀无符号运算符（<code>u&lt;</code>、<code>u/</code>、<code>u%</code> 等）</td>
 <td>短路布尔（<code>&amp;&amp;</code> / <code>||</code>）</td></tr>
 <tr><td>三元 <code>cond ? a : b</code>（栈槽汇合）</td>
 <td>宏展开（<code>EXPAND</code>）——宏体永远直通</td></tr>
+<tr><td><code>let</code> / <code>const</code> 绑定（擦除 / 字面量替换）</td>
+<td></td></tr>
+<tr><td>struct 声明与字面量初始化（栈记录 + 字段偏移 store）</td>
+<td></td></tr>
+<tr><td>字符串字面量：构造、<code>.len</code> / <code>.ptr</code>、传函数（<code>FORMAT_*</code> 全链是库协议、不进糖层）</td>
+<td></td></tr>
+<tr><td>Vec 方法糖：只对显式声明的接收者（2026-12-03 放行、实现中）</td>
+<td></td></tr>
 </table>
 
 <p>两条边界裁决展示了这条检验怎么用。<em>地址算术</em>（编译器发射
@@ -55,6 +64,17 @@
 它与表达式层同族、展开回单条既有指令。<em>宏展开</em>在同一轮被
 拒绝：把宏结构化会把宏语义拉进糖层，所以宏定义与 <code>EXPAND</code>
 行永远直通。</p>
+
+<p>后来两条裁决对集合类型用了同一条检验。<em>字符串字面量</em>于
+2026-12-03 放行（R2219 投票 9&ndash;0）：字面量下降为 <code>utf8</code>
+常量 + <code>Slice_ptr</code> / <code>Slice_len</code> 两条 store，
+<code>.len</code> / <code>.ptr</code> 只对同一源码里由字面量绑定过的
+接收者解析——全程无类型追踪。<em>Vec 方法糖</em>的通用形态两度被拒：
+实测语料里 36&ndash;44% 的 Vec 操作点在同函数内没有接收者声明，通用
+形态必须做接收者推断。收窄形态——只对源码内显式声明的 Vec 绑定做
+方法糖、未声明接收者响亮拒绝——于 2026-12-03 全票放行（R2220 投票
+10&ndash;0），依据是 struct 声明形态的先例（语法页第 5 节），实现
+进行中。</p>
 
 <h2>3. SA2 的去向</h2>
 
@@ -68,14 +88,22 @@ asm 发射器）保持为唯一的极速关键件。SA2 完善之后，各子集
 
 <h2>4. 状态（2026-12-03）</h2>
 
-<p>展开器在 <code>sci</code> 树（分支 <code>sa2</code>），68 个单测
+<p>展开器在 <code>sci</code> 树（分支 <code>sa2</code>），108 个单测
 与逐期验收套件全绿。以 SLA 发射 SA 的构造清单为总集（拆出内联导入
-后自有行 41,998 行），加压梯子当前覆盖率 <strong>20.53%</strong>、
-逐段上升；下一段是 <code>memory_addr</code>。在语义等价口径下改写
-三个最大的带函数体 <code>sa_std</code> 文件，省行约 4.2%——天花板
-由语料自身钉死：约半数行是宏体，按设计直通。产品化（展开器进工具
-链 + <code>.sa2</code> 导入接线）进行中；落地之前展开器是独立工具，
-本章描述的是语言本身，不是已发布的命令。</p>
+后自有行 41,998 行），加压梯子当前覆盖率 <strong>31.92%</strong>
+（13,406 / 41,998）。本章初版之后已落地：<code>memory_addr</code>、
+<code>let</code>、<code>const</code>、struct 字面量初始化与字符串
+字面量（语法页第 5、6 节）。12 对同语义语料（SLA 与 SA2 各写一份、
+全对编译 + 运行且退出码一致）复测：SA2 作者行 190 对 SLA 115 =
+<strong>1.65&times;</strong>，较 struct / string 两段之前的
+1.69&times; 收窄。最差三格是 Vec 格 3.00&times;（仍是手写协议调用
+——正是收窄形态 Vec 糖的目标）、<code>for</code> 求和格
+2.50&times;、<code>memory_addr</code> 格 2.25&times;。梯子百分比本身
+没有随 struct / string 两段动：探底语料里这两类构造占自有行 0 行，
+它们的收益是可写性而非梯子覆盖——天花板由语料自身钉死：约半数行
+是宏体，按设计直通。产品化（展开器进工具链 + <code>.sa2</code> 导入
+接线）进行中；落地之前展开器是独立工具，本章描述的是语言本身，
+不是已发布的命令。</p>
 
 <div class="lang-switch" style="margin:16px 0 8px;font-size:13px;"><a href="../../../content/24_sa2/01_overview.html">English version</a></div>
 <footer class="copyright">© 2026 layola13 · SA / SLA 帮助文档 · 转载请注明出处<br>SA 编译器（<a href="https://github.com/layola13/sci">sci</a>）为 Apache License 2.0 授权发布，版权归 NOTICE 所列作者所有；本文档提及的各插件与上游组件遵循各自原始许可证。</footer>

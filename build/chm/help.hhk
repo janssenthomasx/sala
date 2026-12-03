@@ -306,6 +306,7 @@
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="education"><param name="Local" value="../dist/content/01_overview/20_biochem_education_language.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="effect annotations"><param name="Local" value="../dist/content/01_overview/16_erlang_verse.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="else"><param name="Local" value="../dist/content/01_overview/22_silent_surface.html"></OBJECT>
+<LI> <OBJECT type="text/sitemap"><param name="Name" value="emitter cap"><param name="Local" value="../dist/content/03_sa_asm/10_asm_backend.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="engine"><param name="Local" value="../dist/content/05_plugins/08_3dengines.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="EntityId"><param name="Local" value="../dist/content/11_ecs/04_sa3d_ecs.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="enum"><param name="Local" value="../dist/content/17_rust_beginners/04_enums_traits_generics.html"></OBJECT>
@@ -511,6 +512,7 @@
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="language frontend"><param name="Local" value="../dist/content/05_plugins/20_system_redesign.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="large array initialization"><param name="Local" value="../dist/content/08_faq/04_performance.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="large models"><param name="Local" value="../dist/content/05_plugins/20_system_redesign.html"></OBJECT>
+<LI> <OBJECT type="text/sitemap"><param name="Name" value="large program"><param name="Local" value="../dist/content/03_sa_asm/10_asm_backend.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="late binding"><param name="Local" value="../dist/content/18_py_to_sla/08_ownership_safety.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="layers"><param name="Local" value="../dist/content/19_psa_intro/03_layers.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="layout"><param name="Local" value="../dist/content/06_stdlib/18_api_layout.html"></OBJECT>
@@ -939,8 +941,10 @@
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="strict sweep"><param name="Local" value="../dist/content/03_sa_asm/07_sab_parity.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="string"><param name="Local" value="../dist/content/06_stdlib/04_string.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="String field move"><param name="Local" value="../dist/content/17_rust_beginners/03_copy_clone_derive.html"></OBJECT>
+<LI> <OBJECT type="text/sitemap"><param name="Name" value="string literal"><param name="Local" value="../dist/content/24_sa2/03_examples.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="strings"><param name="Local" value="../dist/content/18_py_to_sla/02_strings.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="struct"><param name="Local" value="../dist/content/18_py_to_sla/06_classes_errors_none.html"></OBJECT>
+<LI> <OBJECT type="text/sitemap"><param name="Name" value="struct literal"><param name="Local" value="../dist/content/24_sa2/03_examples.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="struct update"><param name="Local" value="../dist/content/02_sla_lang/04_patterns.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="structs"><param name="Local" value="../dist/content/17_rust_beginners/01_basics.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="structured control flow"><param name="Local" value="../dist/content/24_sa2/01_overview.html"></OBJECT>
@@ -961,6 +965,7 @@
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="System.Net"><param name="Local" value="../dist/content/06_stdlib/26_dotnet_net_census.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="system_param_table_erased"><param name="Local" value="../dist/content/11_ecs/02_architecture.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="SystemTime"><param name="Local" value="../dist/content/06_stdlib/08_time.html"></OBJECT>
+<LI> <OBJECT type="text/sitemap"><param name="Name" value="t100k"><param name="Local" value="../dist/content/03_sa_asm/10_asm_backend.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="TableErased"><param name="Local" value="../dist/content/11_ecs/02_architecture.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="target"><param name="Local" value="../dist/content/13_build/01_matrix.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="tcp"><param name="Local" value="../dist/content/06_stdlib/10_net.html"></OBJECT>
@@ -1041,12 +1046,14 @@
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="UTF-8"><param name="Local" value="../dist/content/08_faq/03_runtime_env.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="utf8"><param name="Local" value="../dist/content/06_stdlib/04_string.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="utsname"><param name="Local" value="../dist/content/13_build/04_freebsd.html"></OBJECT>
+<LI> <OBJECT type="text/sitemap"><param name="Name" value="V language"><param name="Local" value="../dist/content/03_sa_asm/10_asm_backend.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="v1"><param name="Local" value="../dist/content/19_psa_intro/06_status_and_limits.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="v2 status codes"><param name="Local" value="../dist/content/05_plugins/14_http_client.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="v4"><param name="Local" value="../dist/content/03_sa_asm/03_sab_format.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="value semantics"><param name="Local" value="../dist/content/06_stdlib/27_bytes.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="variables"><param name="Local" value="../dist/content/18_py_to_sla/01_basics.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="Vec"><param name="Local" value="../dist/content/06_stdlib/05_collections.html"></OBJECT>
+<LI> <OBJECT type="text/sitemap"><param name="Name" value="vec"><param name="Local" value="../dist/content/24_sa2/02_syntax.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="Vec 8-byte slots"><param name="Local" value="../dist/content/17_rust_beginners/08_engineering.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="Vec&lt;u8&gt;"><param name="Local" value="../dist/content/06_stdlib/27_bytes.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="verification"><param name="Local" value="../dist/content/15_sa2c/05_verify.html"></OBJECT>

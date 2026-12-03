@@ -154,7 +154,11 @@
         "compile speed",
         "millisecond",
         "vibe-coding",
-        "backend"
+        "backend",
+        "t100k",
+        "large program",
+        "V language",
+        "emitter cap"
       ],
       "parent": null
     }

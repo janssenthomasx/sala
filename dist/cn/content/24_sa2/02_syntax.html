@@ -156,7 +156,117 @@ ternary        cond ? expr : ternary      （右结合）
 结果、<code>^ptr</code> 返回）不能跨汇合；<code>sa check</code> 会
 响亮拒绝，这是设计。</p>
 
-<h2>5. 响亮边界</h2>
+<h2>5. struct 字面量</h2>
+
+<p>struct 值是一条定长栈记录。声明（文件作用域或块作用域，可单行、
+可每字段一行）把字段名绑到偏移；声明本身不产生任何代码：</p>
+
+<pre>
+struct P { x: i64, y: i64 }
+
+struct O {
+    h: P,
+    n: i64,
+}
+</pre>
+
+<ul>
+<li>字段类型只许 <code>i64</code> 或本文件内先前已声明的 struct 名。
+其它一律响亮报错（<code>StructFieldTypeUnsupported</code> /
+<code>StructFieldTypeUndeclared</code>）：没有类型推导，就没有依据
+给字段选别的槽宽，所以每个字段固定占一个 8 字节槽、偏移为声明序
+的 <code>8*i</code>。</li>
+<li>字段重复、或同作用域内同名重复声明，响亮报错
+（<code>StructDuplicateField</code>、<code>StructRedefinition</code>）。</li>
+</ul>
+
+<p>字面量只许以整条赋值右值的形态出现、且必须单行。字段值可以是
+整字面量、标识符、第 3 节的任意表达式（含 call 与三元），或 struct
+类型字段上的嵌套字面量：</p>
+
+<pre>
+let p = P { x: 3, y: 4 }
+o = O { n: 1, h: P { x: 5, y: 6 } }
+</pre>
+
+<p>展开就是手写的栈记录形态——以上面第一行为例：</p>
+
+<pre>
+p = stack_alloc 16
+store p+0, 3 as i64
+store p+8, 4 as i64
+</pre>
+
+<ul>
+<li>字段按<strong>声明顺序</strong>求值与存储，不是字面量的书写
+顺序：第二个例子里嵌套的 <code>P</code> 记录先分配并存到
+<code>o+0</code>，然后才把 <code>n</code> 存到 <code>o+8</code>，
+因为 <code>h</code> 在声明里排第一。</li>
+<li>缺字段不是「靠栈上碰巧是零」：展开器为它显式发一条零 store
+（<code>store p+8, 0 as i64</code>；struct 类型字段用
+<code>0 as ptr</code>），缺省行为因此是可逐字节检查的确定性文本。</li>
+<li>未知字段（<code>StructUnknownField</code>）、重复字段
+（<code>StructLiteralDuplicateField</code>）、未声明类型的字面量
+（<code>StructUndeclaredType</code>）、字段值类型不符
+（<code>StructFieldTypeMismatch</code>）、字面量出现在赋值右值以外
+（<code>StructLiteralBadContext</code>），一律带源行号响亮报错。</li>
+<li>本段没有字段访问糖：读写仍按偏移写 <code>load p+8 as i64</code> /
+<code>store p+0, &hellip; as i64</code>，与手写 SA 完全一致。</li>
+</ul>
+
+<h2>6. 字符串字面量</h2>
+
+<p>字符串字面量只许以整条赋值右值的形态出现（带不带 <code>let</code>
+同形）。它的值是一条 Slice 记录，所以文件里要有 slice 布局在作用
+域内（<code>@import "sa_std/core/slice/slice.sa"</code>，如实例页
+所示）：</p>
+
+<pre>
+let s = "abcd"
+s = "abcd"          // 裸赋值同形
+</pre>
+
+<p>取字段也只许整条右值，且接收者必须是此前在本块或外层块由字面量
+绑定过的名字——正是这个绑定让接收者类型无需推导即可知。以其它方式
+绑定的接收者（如函数参数）响亮报错（<code>StringNotLiteralBound</code>），
+其读法保持手写 load：</p>
+
+<pre>
+n = s.len           // 展开为：n = load s+Slice_len as u64
+p = s.ptr           // 展开为：p = load s+Slice_ptr as ptr
+</pre>
+
+<p>传函数不需要新语法：绑定本身就是 Slice 记录指针，
+<code>call @f(s)</code> 原样透传即完成传参。构造本身展开为五行
+既有 SA：</p>
+
+<pre>
+@const __sa2_str_0 = utf8:"abcd"
+s = stack_alloc Slice_SIZE
+__sa2_str_0_p = &amp;__sa2_str_0
+store s+Slice_ptr, __sa2_str_0_p as ptr
+store s+Slice_len, 4 as u64
+</pre>
+
+<ul>
+<li>存入的长度是 <code>utf8:</code> 常量<em>解码后的字节数</em>，
+不是源码字符数。转义集合与 <code>utf8:</code> 常量完全一致
+（<code>\\</code>、<code>\"</code>、<code>\n</code>、<code>\r</code>、
+<code>\t</code>、<code>\0</code>、<code>\xHH</code> 七种）；集合外
+转义报 <code>StringEscapeUnsupported</code>，解码后非合法 UTF-8 报
+<code>StringLiteralInvalidUtf8</code>。空串合法、长度存 0。</li>
+<li>偏移与宽度只取 slice 现行布局（<code>Slice_SIZE</code> = 16、
+<code>Slice_ptr</code> 在 +0、<code>Slice_len</code> 在 +8），糖层
+不另立布局。</li>
+<li>不放行：字面量进表达式、call 实参、条件、<code>return</code>
+（<code>StringLiteralBadContext</code>），字符串拼接，
+<code>.len</code> / <code>.ptr</code> 嵌进更大的表达式。
+<code>FORMAT_*</code> 格式化协议是库面不是语言语义：字面量可以
+喂给它，但那一行原样透传，展开器永不生成任何 <code>FORMAT_*</code>
+指令。</li>
+</ul>
+
+<h2>7. 响亮边界</h2>
 
 <p>规则说不清的形态一律硬错误、非零退出、不产半成品，绝不静默降级：
 浮点字面量或浮点指令；<code>&amp;&amp;</code> / <code>||</code> /
@@ -164,6 +274,17 @@ ternary        cond ? expr : ternary      （右结合）
 循环外用 <code>break</code> / <code>continue</code>；花括号不配对；
 源中出现保留前缀；三元臂里出现语句形；三元结果赋给活跃的可释放
 寄存器。每份展开产物最终都由 <code>sa check</code> 裁判。</p>
+
+
+<h2>8. Vec 方法糖——已放行、未落地</h2>
+
+<p>Vec 方法糖于 2026-12-03 全票放行（R2220 投票 10&ndash;0），形态
+照第 5 节 struct 的先例收窄：源码内最小 Vec 声明把名字绑到 Vec
+类型；方法糖只对显式声明的接收者下降到既有 <code>sa_vec_*</code>
+协议调用；对未声明接收者的方法调用是响亮拒绝、不是推断。通用形态
+——对未声明临时量做方法调用、带接收者推断——维持拒绝：实测语料里
+36&ndash;44% 的 Vec 操作点在同函数内没有接收者声明。实现进行中；
+落地之前，SA2 里的 Vec 代码照旧写裸协议调用，与 SA 完全一致。</p>
 
 <div class="lang-switch" style="margin:16px 0 8px;font-size:13px;"><a href="../../../content/24_sa2/02_syntax.html">English version</a></div>
 <footer class="copyright">© 2026 layola13 · SA / SLA 帮助文档 · 转载请注明出处<br>SA 编译器（<a href="https://github.com/layola13/sci">sci</a>）为 Apache License 2.0 授权发布，版权归 NOTICE 所列作者所有；本文档提及的各插件与上游组件遵循各自原始许可证。</footer>

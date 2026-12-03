@@ -14,7 +14,9 @@ syntactic sugar over SA text: structured control flow
 (<code>if</code> / <code>else</code>, <code>for</code> /
 <code>while</code>, <code>break</code> / <code>continue</code>),
 scope-exit automatic release (<code>!</code>), an integer expression
-layer, and the ternary operator. An <em>expander</em> rewrites
+layer, the ternary operator, <code>let</code> / <code>const</code>
+bindings, struct literal initialisation, and string literals.
+An <em>expander</em> rewrites
 <code>.sa2</code> text into plain <code>.sa</code> text, which then
 goes through the existing <code>sa check</code> / <code>sa run</code> /
 <code>sa build</code> pipeline unchanged. Every SA2 construct lowers
@@ -50,7 +52,7 @@ decides the boundary:</p>
 <tr><td>Scope-exit auto-<code>!</code> (never last-use analysis)</td>
 <td>Closures</td></tr>
 <tr><td>Integer expressions: arithmetic, comparison, compound assignment</td>
-<td>String sugar</td></tr>
+<td>Receiver inference (method sugar on receivers the source never declared)</td></tr>
 <tr><td>Bitwise / shift operators (<code>&amp; | ^ &lt;&lt; &gt;&gt;</code>)</td>
 <td>Floating point (loud error, <code>FloatOutOfScope</code>)</td></tr>
 <tr><td>Unsigned operators via the <code>u</code> prefix
@@ -58,6 +60,14 @@ decides the boundary:</p>
 <td>Short-circuit booleans (<code>&amp;&amp;</code> / <code>||</code>)</td></tr>
 <tr><td>Ternary <code>cond ? a : b</code> (stack-slot merge)</td>
 <td>Macro expansion (<code>EXPAND</code>) &mdash; macro bodies pass through verbatim</td></tr>
+<tr><td><code>let</code> / <code>const</code> bindings (erasure / literal substitution)</td>
+<td></td></tr>
+<tr><td>Struct declarations and literal initialisation (stack record + field-offset stores)</td>
+<td></td></tr>
+<tr><td>String literals: construction, <code>.len</code> / <code>.ptr</code>, passing to a call (the <code>FORMAT_*</code> chain stays a library protocol, not sugar)</td>
+<td></td></tr>
+<tr><td>Vec method sugar on explicitly declared receivers only (admitted 2026-12-03; implementation in progress)</td>
+<td></td></tr>
 </table>
 
 <p>Two boundary rulings show the test at work. <em>Address
@@ -68,6 +78,22 @@ instruction. <em>Macro expansion</em> was refused in the same ruling:
 structuring macros would pull macro semantics into the sugar layer,
 so macro definitions and <code>EXPAND</code> lines stay pass-through
 forever.</p>
+
+<p>Two later rulings applied the same test to the collection
+types. <em>String literals</em> were admitted on 2026-12-03
+(vote R2219, 9&ndash;0): a literal folds to a <code>utf8</code>
+constant plus <code>Slice_ptr</code> / <code>Slice_len</code>
+stores, and <code>.len</code> / <code>.ptr</code> resolve only on a
+receiver the same source bound with a literal &mdash; no type
+tracking anywhere. <em>Vec method sugar</em> was refused twice in
+its general form: in the measured corpus, 36&ndash;44% of Vec
+operation sites have no receiver declaration in the same function,
+so the general form would need receiver inference. The narrowed
+form &mdash; method sugar only on Vec bindings explicitly declared
+in the source, undeclared receivers rejected loudly &mdash; was
+admitted unanimously on 2026-12-03 (vote R2220, 10&ndash;0), on
+the precedent of the struct declaration form (syntax page,
+section 5), and is being implemented.</p>
 
 <h2>3. Where SA2 is going</h2>
 
@@ -86,18 +112,32 @@ import time, cached per module, while <code>sa_std</code>'s
 <h2>4. Status (2026-12-03)</h2>
 
 <p>The expander lives in the <code>sci</code> tree (branch
-<code>sa2</code>) with 68 unit tests and per-phase acceptance suites,
-all green. Measured against the construct inventory of SLA-emitted SA
-(41,998 author-owned lines after splitting out inlined imports), the
-pressure ladder stands at <strong>20.53% coverage</strong> and rising
-in steps; the <code>memory_addr</code> step is next. Rewriting the
-three largest function-bearing <code>sa_std</code> files under
-semantic-equivalence acceptance saves about 4.2% of lines &mdash; the
-ceiling is set by the corpus itself, since roughly half its lines are
-macro bodies, which pass through by design. Productisation (moving
-the expander into the toolchain and wiring <code>.sa2</code> imports)
-is in progress; until it lands, the expander is a standalone tool and
-this chapter describes the language, not a shipped command.</p>
+<code>sa2</code>) with 108 unit tests and per-phase acceptance
+suites, all green. Measured against the construct inventory of
+SLA-emitted SA (41,998 author-owned lines after splitting out
+inlined imports), the pressure ladder stands at
+<strong>31.92% coverage</strong> (13,406 of 41,998 lines). Landed
+since this chapter first appeared: <code>memory_addr</code>,
+<code>let</code>, <code>const</code>, struct literal
+initialisation and string literals (syntax page, sections 5
+and 6). A paired re-measurement over 12 same-semantics programs
+written in both SLA and SA2 (every pair compile- and run-verified
+with matching exit codes) puts SA2 at 190 author lines against
+SLA's 115 &mdash; <strong>1.65&times;</strong>, narrowed from
+1.69&times; before the struct and string steps. The widest
+remaining gaps are the Vec case (3.00&times;, still hand-written
+protocol calls &mdash; the target of the narrowed Vec sugar),
+a <code>for</code>-sum case (2.50&times;) and the
+<code>memory_addr</code> case (2.25&times;). The ladder percentage
+itself did not move with the struct and string steps: in the probe
+corpus those constructs occupy zero author-owned lines, so their
+gain is writability, not ladder coverage &mdash; the ceiling is
+set by the corpus itself, since roughly half its lines are macro
+bodies, which pass through by design. Productisation (moving
+the expander into the toolchain and wiring <code>.sa2</code>
+imports) is in progress; until it lands, the expander is a
+standalone tool and this chapter describes the language, not a
+shipped command.</p>
 
 <div class="lang-switch" style="margin:16px 0 8px;font-size:13px;"><a href="../../cn/content/24_sa2/01_overview.html">中文版</a></div>
 <footer class="copyright">© 2026 layola13 · SA / SLA Help Documentation · Please credit the source when reposting<br>The SA compiler (<a href="https://github.com/layola13/sci">sci</a>) is released under the Apache License 2.0, with copyright held by the authors listed in NOTICE; the plugins and upstream components mentioned in this documentation remain under their respective original licenses.</footer>

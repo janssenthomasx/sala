@@ -186,7 +186,140 @@ the same stack-slot merge the corpus uses by hand. Owned values
 (<code>alloc</code> results, <code>^ptr</code> returns) cannot cross
 the merge; <code>sa check</code> rejects them loudly, by design.</p>
 
-<h2>5. Loud boundaries</h2>
+<h2>5. Struct literals</h2>
+
+<p>A struct value is a fixed stack record. A declaration &mdash;
+at file scope or inside a block, on one line or with one field per
+line &mdash; binds field names to offsets; the declaration itself
+emits no code:</p>
+
+<pre>
+struct P { x: i64, y: i64 }
+
+struct O {
+    h: P,
+    n: i64,
+}
+</pre>
+
+<ul>
+<li>Field types are only <code>i64</code> or a struct name declared
+earlier in the same file. Anything else is a loud error
+(<code>StructFieldTypeUnsupported</code> /
+<code>StructFieldTypeUndeclared</code>): with no type inference
+there is no basis for choosing another slot width, so every field
+occupies one 8-byte slot at offset <code>8*i</code> in declaration
+order.</li>
+<li>A duplicate field, or a second declaration of the same name in
+the same scope, is a loud error (<code>StructDuplicateField</code>,
+<code>StructRedefinition</code>).</li>
+</ul>
+
+<p>A literal may appear only as a whole assignment right-hand
+side, on one line. Field values may be integer literals,
+identifiers, any expression of section 3 (including calls and
+ternaries), or a nested literal for a struct-typed field:</p>
+
+<pre>
+let p = P { x: 3, y: 4 }
+o = O { n: 1, h: P { x: 5, y: 6 } }
+</pre>
+
+<p>The expansion is exactly the hand-written stack-record shape
+&mdash; for the first line above:</p>
+
+<pre>
+p = stack_alloc 16
+store p+0, 3 as i64
+store p+8, 4 as i64
+</pre>
+
+<ul>
+<li>Fields are evaluated and stored in <strong>declaration
+order</strong>, not in the order written in the literal: in the
+second example the nested <code>P</code> record is allocated and
+stored at <code>o+0</code> before <code>n</code> is stored at
+<code>o+8</code>, because <code>h</code> is declared first.</li>
+<li>An omitted field is not left to whatever the stack happens to
+hold: the expander emits an explicit zero store for it
+(<code>store p+8, 0 as i64</code>, or <code>0 as ptr</code> for a
+struct-typed field), so the default is deterministic text that can
+be checked byte for byte.</li>
+<li>An unknown field (<code>StructUnknownField</code>), a repeated
+field (<code>StructLiteralDuplicateField</code>), a literal of an
+undeclared type (<code>StructUndeclaredType</code>), a value of
+the wrong kind for the declared field
+(<code>StructFieldTypeMismatch</code>), or a literal anywhere but
+an assignment right-hand side
+(<code>StructLiteralBadContext</code>) is a loud error carrying
+the source line number.</li>
+<li>There is no field-access sugar in this step: reads and writes
+stay <code>load p+8 as i64</code> / <code>store p+0, &hellip; as
+i64</code> by offset, exactly as in hand-written SA.</li>
+</ul>
+
+<h2>6. String literals</h2>
+
+<p>A string literal may appear only as a whole assignment
+right-hand side (with or without <code>let</code>). The value is a
+Slice record, so the file needs the slice layout in scope
+(<code>@import "sa_std/core/slice/slice.sa"</code>, as in the
+worked example):</p>
+
+<pre>
+let s = "abcd"
+s = "abcd"          // bare assignment, same form
+</pre>
+
+<p>Field reads are whole right-hand sides too, and the receiver
+must be a name bound by a literal earlier in the same or an
+enclosing block &mdash; that binding is what makes the receiver's
+type known without any inference. A receiver bound any other way
+(a function parameter, say) is a loud error
+(<code>StringNotLiteralBound</code>), and its reads stay
+hand-written loads:</p>
+
+<pre>
+n = s.len           // expands to: n = load s+Slice_len as u64
+p = s.ptr           // expands to: p = load s+Slice_ptr as ptr
+</pre>
+
+<p>Passing the string to a call needs no new syntax: the binding
+<em>is</em> the Slice record pointer, so <code>call @f(s)</code>
+passes through unchanged. The construction itself expands to five
+lines of existing SA:</p>
+
+<pre>
+@const __sa2_str_0 = utf8:"abcd"
+s = stack_alloc Slice_SIZE
+__sa2_str_0_p = &amp;__sa2_str_0
+store s+Slice_ptr, __sa2_str_0_p as ptr
+store s+Slice_len, 4 as u64
+</pre>
+
+<ul>
+<li>The length stored is the <em>decoded byte count</em> of the
+<code>utf8:</code> constant, not the source character count. The
+escape set is exactly the one <code>utf8:</code> constants accept
+(<code>\\</code>, <code>\"</code>, <code>\n</code>, <code>\r</code>,
+<code>\t</code>, <code>\0</code>, <code>\xHH</code>); any other
+escape is <code>StringEscapeUnsupported</code>, and a literal that
+decodes to invalid UTF-8 is <code>StringLiteralInvalidUtf8</code>.
+The empty string is legal and stores length 0.</li>
+<li>Offsets and widths come only from the slice layout
+(<code>Slice_SIZE</code> = 16, <code>Slice_ptr</code> at +0,
+<code>Slice_len</code> at +8); the sugar invents no layout of its
+own.</li>
+<li>Not admitted: literals inside expressions, call arguments,
+conditions or <code>return</code> (<code>StringLiteralBadContext</code>),
+concatenation, and <code>.len</code> / <code>.ptr</code> inside a
+larger expression. The <code>FORMAT_*</code> formatting protocol
+is a library surface, not language semantics: a literal may be
+fed to it, but that line passes through verbatim and the expander
+never emits a <code>FORMAT_*</code> instruction.</li>
+</ul>
+
+<h2>7. Loud boundaries</h2>
 
 <p>Anything the rules cannot decide is a hard error with a non-zero
 exit and no partial output, never a silent fallback: float literals
@@ -198,6 +331,22 @@ prefixes in the source; statement forms inside ternary arms; a
 ternary result assigned over a live release-eligible register.
 <code>sa check</code> on the expanded output is the final judge of
 every expansion.</p>
+
+
+<h2>8. Vec method sugar &mdash; admitted, not yet landed</h2>
+
+<p>Vec method sugar was admitted on 2026-12-03 (vote R2220,
+unanimous) in a narrowed form that follows the struct precedent
+of section 5: a minimal in-source Vec declaration binds a name
+to a Vec type, method sugar lowers only on explicitly declared
+receivers to the existing <code>sa_vec_*</code> protocol calls,
+and a method call on an undeclared receiver is a loud rejection
+rather than an inference. The general form &mdash; method calls
+on undeclared temporaries, with receiver inference &mdash; stays
+refused: in the measured corpus 36&ndash;44% of Vec operation
+sites have no receiver declaration in the same function.
+Implementation is in progress; until it lands, Vec code in SA2
+is written as the raw protocol calls, exactly as in SA.</p>
 
 <div class="lang-switch" style="margin:16px 0 8px;font-size:13px;"><a href="../../cn/content/24_sa2/02_syntax.html">中文版</a></div>
 <footer class="copyright">© 2026 layola13 · SA / SLA Help Documentation · Please credit the source when reposting<br>The SA compiler (<a href="https://github.com/layola13/sci">sci</a>) is released under the Apache License 2.0, with copyright held by the authors listed in NOTICE; the plugins and upstream components mentioned in this documentation remain under their respective original licenses.</footer>

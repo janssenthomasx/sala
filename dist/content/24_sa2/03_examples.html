@@ -186,6 +186,96 @@ L_MERGE:
     return x
 </pre>
 
+
+<h2>8. Struct literal</h2>
+
+<p>The c05 acceptance pair (exit code 7). The sugar form declares
+the record and initialises it in one line; field reads and the
+write-back stay offset loads and stores, as section 5 of the
+syntax page specifies:</p>
+
+<pre>
+// SA2
+struct P { x: i64, y: i64 }
+@main() -&gt; i32:
+L_ENTRY:
+    let p = P { x: 3, y: 4 }
+    x = load p+0 as i64
+    y = load p+8 as i64
+    x2 = x + y
+    store p+0, x2 as i64
+    r = load p+0 as i64
+    return r
+</pre>
+
+<p>Its expansion is byte-identical to the expansion of the same
+program with the record built by hand:</p>
+
+<pre>
+// expanded SA
+@main() -&gt; i32:
+L_ENTRY:
+    p = stack_alloc 16
+    store p+0, 3 as i64
+    store p+8, 4 as i64
+    x = load p+0 as i64
+    y = load p+8 as i64
+    __sa2_e_0 = add x, y
+    x2 = __sa2_e_0
+    store p+0, x2 as i64
+    r = load p+0 as i64
+    return r
+</pre>
+
+<h2>9. String literal</h2>
+
+<p>The c07 acceptance pair (exit code 5): construction,
+<code>.len</code> / <code>.ptr</code> reads, and passing the
+string to a function. In the acceptance corpus this pair measures
+19 author lines hand-written against 16 with the sugar; the SLA
+version needs 11. The remaining gap sits in the hand-written
+callee body and is recorded as a gap, not closed by adding more
+sugar:</p>
+
+<pre>
+// SA2
+@import "sa_std/core/slice/slice.sa"
+
+@take(sl: ptr) -&gt; i64:
+L_ENTRY:
+    n = load sl+Slice_len as u64
+    p = load sl+Slice_ptr as ptr
+    r0 = n as i64
+    r = r0 + 1
+    !sl
+    return r
+
+@main() -&gt; i32:
+L_ENTRY:
+    sl = "abcd"
+    n = sl.len
+    ptr = sl.ptr
+    r = call @take(sl)
+    return r
+</pre>
+
+<p>Expanded, the construction in <code>main</code> becomes the
+five-line Slice construction of section 6 of the syntax page; the
+reads become plain loads:</p>
+
+<pre>
+// expanded SA (main body)
+    @const __sa2_str_0 = utf8:"abcd"
+    sl = stack_alloc Slice_SIZE
+    __sa2_str_0_p = &amp;__sa2_str_0
+    store sl+Slice_ptr, __sa2_str_0_p as ptr
+    store sl+Slice_len, 4 as u64
+    n = load sl+Slice_len as u64
+    ptr = load sl+Slice_ptr as ptr
+    r = call @take(sl)
+    return r
+</pre>
+
 <div class="lang-switch" style="margin:16px 0 8px;font-size:13px;"><a href="../../cn/content/24_sa2/03_examples.html">中文版</a></div>
 <footer class="copyright">© 2026 layola13 · SA / SLA Help Documentation · Please credit the source when reposting<br>The SA compiler (<a href="https://github.com/layola13/sci">sci</a>) is released under the Apache License 2.0, with copyright held by the authors listed in NOTICE; the plugins and upstream components mentioned in this documentation remain under their respective original licenses.</footer>
 </body>
