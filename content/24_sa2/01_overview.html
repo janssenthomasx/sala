@@ -50,6 +50,10 @@ admission test of the next section stays exactly as it is. What
 needs new semantics belongs to SLA or a frontend, never to the
 sugar layer.</p>
 
+<p><strong>Positioning (set 2026-12-03)</strong>: SA2 is not trying to become SLA. SA2's goal is the least code for the same semantics, with safety and performance kept: safety is backstopped by the SA checker, performance by zero-cost lowering straight to SA. SLA is the full language; SA2 is the layer that makes hand-written SA as short as possible — a division of labour, not a replacement.</p>
+
+<p><strong>Long-range design note (independent-frontend stage)</strong>: a Roc-style deep-transformation roadmap is registered in the SA2 development plan (SA2-DESIGN appendix): A local inference and B non-escaping closures are the reachable range; C (global inference + open tags) is a cliff — a separate-language decision. Surface spellings (light punctuation, last-expression returns) may be borrowed at independence, gated by one acceptance line: the whole corpus must expand byte-identically. SA2's soul — the safe-asm core, explicit ownership, pure lowering — is not negotiable.</p>
+
 <h2>2. The admission test</h2>
 
 <p>A construct is admitted into SA2 only if it passes one test:
