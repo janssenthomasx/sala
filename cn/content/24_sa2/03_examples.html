@@ -396,5 +396,100 @@ struct P { x: i64, y: i64 }
 <p>它与带标签版展开逐字节相同、运行退出码 7。显式写出的其它名字
 标签原样保留、永不双补。</p>
 
+<h2>14. 调用语法</h2>
+
+<p>再看实例 9 的 c07 程序（退出码 5）：定义的 <code>@</code> 与
+调用的 <code>call @</code> 都省掉。只有头行与调用行变；被调函数
+这里保留显式 <code>@take</code> 头，两种形态可自由混用：</p>
+
+<pre>
+// SA2
+@import "sa_std/core/slice/slice.sa"
+
+@take(sl: string) -&gt; i64:
+L_ENTRY:
+    n = sl.len
+    p = sl.ptr
+    r0 = n as i64
+    r = r0 + 1
+    !sl
+    return r
+
+main() -&gt; i32:
+L_ENTRY:
+    sl = "abcd"
+    n = sl.len
+    ptr = sl.ptr
+    r = take(sl)
+    return r
+</pre>
+
+<p>展开与同一程序手写 <code>@main() -&gt; i32:</code> 与
+<code>r = call @take(sl)</code> 的已提交 oracle 逐字节相同：展开器
+补回的正是这些字节。被调函数返回 <code>void</code> 时裸调用放行：</p>
+
+<pre>
+// SA2（退出码 7）
+@emit(x: i64) -&gt; void:
+    return
+
+main() -&gt; i32:
+    x = 7
+    emit(x)             // 展开为：call @emit(x)
+    return x
+</pre>
+
+<p>未声明的被调名报 <code>CallTargetUndeclared</code>；裸调用丢弃
+返回值报 <code>CallResultDiscarded</code>；同名同时作函数与变量报
+<code>CallNameAmbiguous</code>——均为带源行的响亮错误。</p>
+
+<h2>15. 内嵌 SA：<code>@sa:</code> 块</h2>
+
+<p>还是 c07 的被调函数（整对退出码 5），这次函数体逐字搬进
+<code>@sa:</code> 块——手写 SA 是迁移源、不是改写。
+<code>@main</code> 保持全糖，并经实例 14 的调用糖到达内嵌体：</p>
+
+<pre>
+// SA2
+@import "sa_std/core/slice/slice.sa"
+
+@take(sl: string) -&gt; i64:
+    @sa:
+        n = load sl+Slice_len as u64
+        p = load sl+Slice_ptr as ptr
+        r0 = n as i64
+        tmp = add r0, 1
+        r = tmp
+        !sl
+        return r
+
+main() -&gt; i32:
+    sl = "abcd"
+    n = sl.len
+    r = take(sl)
+    return r
+</pre>
+
+<p>块按语法页第 11 节的固定去缩进口径逐字节贡献其行；补入入口
+标签、擦除 <code>string</code> 标注之后，被调函数的展开是：</p>
+
+<pre>
+// 展开后的 SA（@take）
+@take(sl: ptr) -&gt; i64:
+L_ENTRY:
+    n = load sl+Slice_len as u64
+    p = load sl+Slice_ptr as ptr
+    r0 = n as i64
+    tmp = add r0, 1
+    r = tmp
+    !sl
+    return r
+</pre>
+
+<p>单独看，这个内嵌被调函数的展开与同一函数写成纯手写
+<code>.sa</code> 文件逐字节相同。空块报
+<code>EmptySaBlock</code>；表达式位置的 <code>@sa:</code> 报
+<code>SaBlockNotStatement</code>。</p>
+
 </body>
 </html>

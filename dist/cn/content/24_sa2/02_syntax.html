@@ -363,6 +363,83 @@ vec V P             // P：本文件内先前已声明的 struct
 <code>L_ENTRY:</code> 并把该行原样透传，留给 <code>sa check</code>
 拒绝。</p>
 
+<h2>10. 调用语法</h2>
+
+<p>对同一 <code>.sa2</code> 源码内声明的函数，调用可以省掉
+<code>call @</code> 管道。表达式位置上，调用就是整条右值：</p>
+
+<pre>
+r = take(sl)        // 展开为：r = call @take(sl)
+</pre>
+
+<p>裸语句形态只在被调函数的源码签名返回 <code>void</code> /
+<code>unit</code> 时放行——下降出的 <code>call @emit(x)</code>
+不丢弃任何值。对有返回值的函数写裸调用是响亮错误
+（<code>CallResultDiscarded</code>）：展开器绝不发明临时变量去吞
+返回值。参数文本原样拷贝、不解析不重排，与第 3 节的
+<code>call @f(&hellip;)</code> 初元同口径；下降行走与手写
+<code>call @</code> 完全相同的 phase-2 所有权跟踪。</p>
+
+<p>函数定义同样可以省头部的 <code>@</code>：
+<code>main() -&gt; i32:</code> 展开为
+<code>@main() -&gt; i32:</code>。显式 <code>@</code> 与
+<code>@export</code> 头保持完全可用，两种形态可在同一文件混用。</p>
+
+<ul>
+<li>被调函数必须在同一源码文件内声明：文件级预扫描先收集全部
+已声明签名再下降任何调用，所以调用点可以写在定义之前。无声明的
+名字报 <code>CallTargetUndeclared</code>。</li>
+<li><code>@import</code> 来的函数不登记；对它们的调用保持手写
+<code>call @</code> 形态。不查任何跨文件信息。</li>
+<li>调用名在文件内任何一处同时被绑为变量或参数，报
+<code>CallNameAmbiguous</code>——该检查刻意保守，不做作用域级
+遮蔽分析。</li>
+<li>嵌在更大表达式里的调用（如 <code>r = f(x) + 1</code>）不在本
+糖面内：调用必须是整条右值或裸语句。SA 文本里实际出现的内建括号
+形态（<code>panic(...)</code>、<code>panic_msg(...)</code>）原样
+透传；已声明的函数即使与指令同名也照常下降。</li>
+</ul>
+
+<h2>11. 内嵌 SA 块（<code>@sa:</code>）</h2>
+
+<p>独占一行的 <code>@sa:</code> 块头开启一个逃生舱：其后缩进比
+块头更深的连续行是原生 SA，<strong>逐字</strong>透传。展开器不
+解析、不替换、不做宏处理，它们也不进入 phase-2 所有权跟踪；下游
+<code>sa check</code> 按它们写在 <code>.sa</code> 文件里的同一
+口径验证。块头本身不发射任何字节：</p>
+
+<pre>
+@take(sl: string) -&gt; i64:
+    @sa:
+        n = load sl+Slice_len as u64
+        ...
+        return r
+</pre>
+
+<ul>
+<li><strong>去缩进口径：</strong>每条块内行去掉恰好块头宽度那么多
+前导空白；更深的相对缩进与行尾字节原样保留。SA 不是缩进敏感的，
+所以这个规范化不带任何语义——它只为让内嵌体能与手写
+<code>.sa</code> 原件逐字节对拍（实例页的 c07 对即逐字节相同）。</li>
+<li>块在第一条缩进不更深的行处结束；空行不算更深缩进行、同样结束
+块。块头之后一条更深行都没有，报 <code>EmptySaBlock</code>。</li>
+<li>块头必须独占一行作语句。写在表达式位置
+（<code>r = @sa:</code>）报 <code>SaBlockNotStatement</code>。
+块可以出现在任何语句位置，包括结构化块内部。</li>
+<li>函数体顶部的块照样先得到第 9 节的入口标签：标签判定排在块头
+识别之前。</li>
+<li>嵌套不需要任何规则：块内容从不被送回解析器，块内的
+<code>@sa:</code> 行只是普通 SA 文本、原样透传。</li>
+<li>保留前缀检查（<code>L_SA2_</code> / <code>__sa2_</code>）在
+解析前对全文件执行、块内不豁免；块内请用普通标识符。块内容同样按
+设计免于糖层自身的检查——块内写中缀 <code>r = x + 1</code> 会
+逐字拷贝、由 <code>sa check</code> 拒绝，不归展开器。</li>
+</ul>
+
+<p>这个块是手写 SA 的迁移桥：把整个函数体原样搬进
+<code>@sa:</code> 块、先确认展开与原件逐字节相同，再逐段把块内行
+换成糖。规划中的 <code>sa2_std</code> 迁移正走这条路。</p>
+
 <div class="lang-switch" style="margin:16px 0 8px;font-size:13px;"><a href="../../../content/24_sa2/02_syntax.html">English version</a></div>
 <footer class="copyright">© 2026 layola13 · SA / SLA 帮助文档 · 转载请注明出处<br>SA 编译器（<a href="https://github.com/layola13/sci">sci</a>）为 Apache License 2.0 授权发布，版权归 NOTICE 所列作者所有；本文档提及的各插件与上游组件遵循各自原始许可证。</footer>
 </body>

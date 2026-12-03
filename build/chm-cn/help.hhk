@@ -750,6 +750,7 @@
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="关键字"><param name="Local" value="../../dist/cn/content/02_sla_lang/01_lexical.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="内存安全保证"><param name="Local" value="../../dist/cn/content/09_rust_compare/03_ownership.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="内存模型"><param name="Local" value="../../dist/cn/content/17_rust_beginners/08_engineering.html"></OBJECT>
+<LI> <OBJECT type="text/sitemap"><param name="Name" value="内嵌SA"><param name="Local" value="../../dist/cn/content/24_sa2/03_examples.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="内置 shim"><param name="Local" value="../../dist/cn/content/12_vm/04_ffi_bridge.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="准入检验"><param name="Local" value="../../dist/cn/content/24_sa2/01_overview.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="函数"><param name="Local" value="../../dist/cn/content/06_stdlib/16_api_externs.html"></OBJECT>
@@ -1061,6 +1062,7 @@
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="读句柄"><param name="Local" value="../../dist/cn/content/10_db/03_api.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="读文件"><param name="Local" value="../../dist/cn/content/06_stdlib/14_recipes.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="调度器"><param name="Local" value="../../dist/cn/content/01_overview/13_goroutine_runtime.html"></OBJECT>
+<LI> <OBJECT type="text/sitemap"><param name="Name" value="调用语法"><param name="Local" value="../../dist/cn/content/24_sa2/03_examples.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="调试器"><param name="Local" value="../../dist/cn/content/19_psa_intro/05_source_map.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="越界"><param name="Local" value="../../dist/cn/content/18_py_to_sla/08_ownership_safety.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="跨平台"><param name="Local" value="../../dist/cn/content/01_overview/19_side_tracks_foundation_gaps.html"></OBJECT>
@@ -1082,6 +1084,7 @@
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="迭代器失效"><param name="Local" value="../../dist/cn/content/18_py_to_sla/08_ownership_safety.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="退出码"><param name="Local" value="../../dist/cn/content/12_vm/02_cli.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="退出码表"><param name="Local" value="../../dist/cn/content/12_vm/05_limits.html"></OBJECT>
+<LI> <OBJECT type="text/sitemap"><param name="Name" value="逃生舱"><param name="Local" value="../../dist/cn/content/24_sa2/03_examples.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="逃逸"><param name="Local" value="../../dist/cn/content/23_playground_os/02_security.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="选型"><param name="Local" value="../../dist/cn/content/10_db/08_mysql_sqlite_compare.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="透传参数"><param name="Local" value="../../dist/cn/content/04_cli/09_host_commands.html"></OBJECT>

@@ -422,5 +422,112 @@ struct P { x: i64, y: i64 }
 runs with exit code 7. An explicit label of another name is
 kept as-is and never doubled.</p>
 
+<h2>14. Call syntax</h2>
+
+<p>The c07 program of example 9 once more (exit code 5), with
+the definition's <code>@</code> and the call's
+<code>call @</code> both dropped. Only the header and call
+lines change; the callee keeps its explicit
+<code>@take</code> header here, and the forms may be mixed
+freely:</p>
+
+<pre>
+// SA2
+@import "sa_std/core/slice/slice.sa"
+
+@take(sl: string) -&gt; i64:
+L_ENTRY:
+    n = sl.len
+    p = sl.ptr
+    r0 = n as i64
+    r = r0 + 1
+    !sl
+    return r
+
+main() -&gt; i32:
+L_ENTRY:
+    sl = "abcd"
+    n = sl.len
+    ptr = sl.ptr
+    r = take(sl)
+    return r
+</pre>
+
+<p>The expansion is byte-identical to the committed oracle of
+the same program written with <code>@main() -&gt; i32:</code>
+and <code>r = call @take(sl)</code>: the expander restores
+exactly those bytes. A bare call is admitted when the callee
+returns <code>void</code>:</p>
+
+<pre>
+// SA2 (exit code 7)
+@emit(x: i64) -&gt; void:
+    return
+
+main() -&gt; i32:
+    x = 7
+    emit(x)             // expands to: call @emit(x)
+    return x
+</pre>
+
+<p>An undeclared callee is <code>CallTargetUndeclared</code>,
+a bare call that would discard a value is
+<code>CallResultDiscarded</code>, and a name bound both as a
+function and as a variable is <code>CallNameAmbiguous</code>
+&mdash; each a loud error with the source line.</p>
+
+<h2>15. Embedded SA: the <code>@sa:</code> block</h2>
+
+<p>The same c07 callee once more (exit code 5 for the pair),
+this time with its body moved into an <code>@sa:</code> block
+verbatim &mdash; the hand-written SA is the migration source,
+not a rewrite. <code>@main</code> stays in sugar and reaches
+the embedded body through the call syntax of example 14:</p>
+
+<pre>
+// SA2
+@import "sa_std/core/slice/slice.sa"
+
+@take(sl: string) -&gt; i64:
+    @sa:
+        n = load sl+Slice_len as u64
+        p = load sl+Slice_ptr as ptr
+        r0 = n as i64
+        tmp = add r0, 1
+        r = tmp
+        !sl
+        return r
+
+main() -&gt; i32:
+    sl = "abcd"
+    n = sl.len
+    r = take(sl)
+    return r
+</pre>
+
+<p>The block contributes its lines byte for byte (after the
+fixed dedent of section 11 of the syntax page); with the
+entry label inserted and the <code>string</code> annotation
+erased, the callee's expansion is:</p>
+
+<pre>
+// expanded SA (@take)
+@take(sl: ptr) -&gt; i64:
+L_ENTRY:
+    n = load sl+Slice_len as u64
+    p = load sl+Slice_ptr as ptr
+    r0 = n as i64
+    tmp = add r0, 1
+    r = tmp
+    !sl
+    return r
+</pre>
+
+<p>Standing alone, the embedded callee's expansion is
+byte-identical to the same function as a pure hand-written
+<code>.sa</code> file. An empty block is
+<code>EmptySaBlock</code>; <code>@sa:</code> in expression
+position is <code>SaBlockNotStatement</code>.</p>
+
 </body>
 </html>

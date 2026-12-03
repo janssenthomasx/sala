@@ -159,6 +159,7 @@
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="CA"><param name="Local" value="../dist/content/06_stdlib/19_tls_client.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="cache"><param name="Local" value="../dist/content/04_cli/14_caches.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="cache poisoning"><param name="Local" value="../dist/content/23_playground_os/02_security.html"></OBJECT>
+<LI> <OBJECT type="text/sitemap"><param name="Name" value="call syntax"><param name="Local" value="../dist/content/24_sa2/03_examples.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="call_indirect"><param name="Local" value="../dist/content/03_sa_asm/02_sa_syntax.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="canary"><param name="Local" value="../dist/content/04_cli/14_caches.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="candidate syntax"><param name="Local" value="../dist/content/01_overview/15_go_feature_candidates.html"></OBJECT>
@@ -307,6 +308,7 @@
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="education"><param name="Local" value="../dist/content/01_overview/20_biochem_education_language.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="effect annotations"><param name="Local" value="../dist/content/01_overview/16_erlang_verse.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="else"><param name="Local" value="../dist/content/01_overview/22_silent_surface.html"></OBJECT>
+<LI> <OBJECT type="text/sitemap"><param name="Name" value="embedded sa"><param name="Local" value="../dist/content/24_sa2/03_examples.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="emitter cap"><param name="Local" value="../dist/content/03_sa_asm/10_asm_backend.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="engine"><param name="Local" value="../dist/content/05_plugins/08_3dengines.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="EntityId"><param name="Local" value="../dist/content/11_ecs/04_sa3d_ecs.html"></OBJECT>
@@ -770,6 +772,7 @@
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="SA"><param name="Local" value="../dist/content/03_sa_asm/01_sa_model.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="sa"><param name="Local" value="../dist/content/06_stdlib/17_api_macros.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="SA assembly"><param name="Local" value="../dist/content/03_sa_asm/02_sa_syntax.html"></OBJECT>
+<LI> <OBJECT type="text/sitemap"><param name="Name" value="sa block"><param name="Local" value="../dist/content/24_sa2/03_examples.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="sa build-exe"><param name="Local" value="../dist/content/04_cli/09_host_commands.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="SA contracts"><param name="Local" value="../dist/content/11_ecs/04_sa3d_ecs.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="sa db"><param name="Local" value="../dist/content/10_db/02_cli.html"></OBJECT>

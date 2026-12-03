@@ -448,6 +448,115 @@ not treated as an entry label: the expander still inserts
 <code>L_ENTRY:</code> and passes the line through for
 <code>sa check</code> to reject.</p>
 
+<h2>10. Call syntax</h2>
+
+<p>A call to a function declared in the same <code>.sa2</code>
+source may drop the <code>call @</code> plumbing. In expression
+position the call is the whole right-hand side:</p>
+
+<pre>
+r = take(sl)        // expands to: r = call @take(sl)
+</pre>
+
+<p>As a bare statement the same form is admitted only when the
+callee's source signature returns <code>void</code> /
+<code>unit</code> &mdash; the lowered <code>call @emit(x)</code>
+then discards nothing. A bare call to a value-returning
+function is a loud error (<code>CallResultDiscarded</code>):
+the expander never invents a temporary to swallow the result.
+The argument text passes through unparsed and unreordered,
+exactly as with the <code>call @f(&hellip;)</code> primary of
+section 3, and the lowered line goes through the same phase-2
+ownership tracking as a hand-written <code>call @</code>.</p>
+
+<p>Function definitions may drop the leading <code>@</code>
+the same way &mdash; <code>main() -&gt; i32:</code> expands to
+<code>@main() -&gt; i32:</code>. Explicit <code>@</code> and
+<code>@export</code> headers stay fully valid, and the two
+forms may be mixed in one file.</p>
+
+<ul>
+<li>The callee must be declared in the same source file: a
+file-level prescan collects the declared signatures before any
+call is lowered, so a call may precede its callee's
+definition. A name with no declaration is
+<code>CallTargetUndeclared</code>.</li>
+<li>Functions that come from <code>@import</code> are not
+registered; calls to them keep the hand-written
+<code>call @</code> form. No cross-file information is
+consulted.</li>
+<li>A call name that is also bound as a variable or parameter
+anywhere in the file is <code>CallNameAmbiguous</code>
+&mdash; the check is deliberately conservative and does no
+scope-level shadowing analysis.</li>
+<li>Calls nested inside a larger expression
+(<code>r = f(x) + 1</code>) are not part of this surface; the
+call must be the whole right-hand side or a bare statement.
+The built-in parenthesis forms that occur in SA text
+(<code>panic(...)</code>, <code>panic_msg(...)</code>) pass
+through untouched; a declared function is lowered even when
+its name matches an instruction form.</li>
+</ul>
+
+<h2>11. Embedded SA blocks (<code>@sa:</code>)</h2>
+
+<p>An <code>@sa:</code> header on its own line opens an escape
+hatch: the following lines that are indented deeper than the
+header are raw SA, passed through <strong>verbatim</strong>.
+The expander does not parse, substitute or macro-process
+them, and they do not enter phase-2 ownership tracking; the
+downstream <code>sa check</code> validates them exactly as if
+they had been written in a <code>.sa</code> file. The header
+itself emits nothing:</p>
+
+<pre>
+@take(sl: string) -&gt; i64:
+    @sa:
+        n = load sl+Slice_len as u64
+        ...
+        return r
+</pre>
+
+<ul>
+<li><strong>Dedent rule:</strong> each block line loses
+exactly the header's own indentation width; deeper relative
+indentation and trailing bytes are preserved. SA is not
+indentation-sensitive, so this normalisation carries no
+semantics &mdash; it exists so an embedded body can be
+compared byte for byte with its hand-written <code>.sa</code>
+original (the c07 pair of the examples page is
+byte-identical).</li>
+<li>The block ends at the first line that is not indented
+deeper; a blank line is not a deeper line and ends the block.
+A header with no deeper line at all is
+<code>EmptySaBlock</code>.</li>
+<li>The header must stand alone as a statement. In expression
+position (<code>r = @sa:</code>) it is
+<code>SaBlockNotStatement</code>. A block may appear anywhere
+a statement may, including inside a structured block.</li>
+<li>A block at the top of a function body still receives the
+section 9 entry label first: the label decision runs before
+the block header is recognised.</li>
+<li>Nesting needs no rule: block text is never fed back into
+the parser, so an <code>@sa:</code> line inside a block is
+ordinary SA text and passes through.</li>
+<li>The reserved-prefix check (<code>L_SA2_</code> /
+<code>__sa2_</code>) runs over the whole file before parsing
+and is not waived inside a block; use plain identifiers
+there. Block content is likewise exempt from the sugar
+layer's own checks by design &mdash; infix
+<code>r = x + 1</code> inside a block is copied byte for byte
+and rejected by <code>sa check</code>, not by the
+expander.</li>
+</ul>
+
+<p>The block is the migration bridge for hand-written SA:
+move a whole function body into an <code>@sa:</code> block,
+confirm the expansion is byte-identical to the original, then
+replace the block's lines with sugar segment by segment. The
+planned <code>sa2_std</code> migration follows exactly this
+route.</p>
+
 <div class="lang-switch" style="margin:16px 0 8px;font-size:13px;"><a href="../../cn/content/24_sa2/02_syntax.html">中文版</a></div>
 <footer class="copyright">© 2026 layola13 · SA / SLA Help Documentation · Please credit the source when reposting<br>The SA compiler (<a href="https://github.com/layola13/sci">sci</a>) is released under the Apache License 2.0, with copyright held by the authors listed in NOTICE; the plugins and upstream components mentioned in this documentation remain under their respective original licenses.</footer>
 </body>

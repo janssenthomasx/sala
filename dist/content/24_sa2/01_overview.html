@@ -17,8 +17,11 @@ scope-exit automatic release (<code>!</code>), an integer expression
 layer, the ternary operator, <code>let</code> / <code>const</code>
 bindings, struct literal initialisation, string literals, dot
 field access on declared struct and provably-string receivers,
-Vec method sugar on declared receivers, and entry labels the
-expander supplies when the source omits them. An <em>expander</em> rewrites
+Vec method sugar on declared receivers, entry labels the
+expander supplies when the source omits them, call syntax
+that drops the <code>call @</code> plumbing (definitions may
+drop their <code>@</code> too), and an <code>@sa:</code>
+escape hatch that embeds raw SA verbatim. An <em>expander</em> rewrites
 <code>.sa2</code> text into plain <code>.sa</code> text, which then
 goes through the existing <code>sa check</code> / <code>sa run</code> /
 <code>sa build</code> pipeline unchanged. Every SA2 construct lowers
@@ -84,6 +87,10 @@ decides the boundary:</p>
 <td></td></tr>
 <tr><td>Entry labels: the expander inserts <code>L_ENTRY:</code> when a function body omits it (pure insertion)</td>
 <td></td></tr>
+<tr><td>Call syntax: <code>r = f(args)</code> and bare <code>f(args)</code> for functions declared in the same source; definitions may drop the leading <code>@</code></td>
+<td></td></tr>
+<tr><td><code>@sa:</code> embedded SA blocks: raw SA passes through verbatim, unparsed (identity lowering; the SA checker still validates it)</td>
+<td></td></tr>
 </table>
 
 <p>Two boundary rulings show the test at work. <em>Address
@@ -130,7 +137,7 @@ import time, cached per module, while <code>sa_std</code>'s
 <h2>4. Status (2026-12-03)</h2>
 
 <p>The expander lives in the <code>sci</code> tree (branch
-<code>sa2</code>) with 160 unit tests and per-phase acceptance
+<code>sa2</code>) with 190 unit tests and per-phase acceptance
 suites, all green. Measured against the construct inventory of
 SLA-emitted SA (41,998 author-owned lines after splitting out
 inlined imports), the pressure ladder stands at
@@ -140,8 +147,10 @@ since this chapter first appeared: <code>memory_addr</code>,
 initialisation, string literals, Vec method sugar on declared
 receivers (syntax page, section 8), struct field dot access
 (section 5), string field access on provable receivers including
-<code>string</code>-annotated parameters (section 6), and
-default entry labels (section 9). A paired re-measurement over 12 same-semantics programs
+<code>string</code>-annotated parameters (section 6),
+default entry labels (section 9), call syntax with
+<code>@</code>-less definitions (section 10), and
+<code>@sa:</code> embedded SA blocks (section 11). A paired re-measurement over 12 same-semantics programs
 written in both SLA and SA2 (every pair compile- and run-verified
 with matching exit codes) puts SA2 at 190 author lines against
 SLA's 115 &mdash; <strong>1.65&times;</strong>, narrowed from
@@ -152,8 +161,8 @@ hand-written protocol form, still short of SLA's 8 because the
 temporaries and the final copy stay explicit),
 a <code>for</code>-sum case (2.50&times;) and the
 <code>memory_addr</code> case (2.25&times;). The ladder percentage
-itself did not move with the struct, string, Vec, dot-access and
-entry-label steps: in the probe
+itself did not move with the struct, string, Vec, dot-access,
+entry-label, call-syntax and embedded-SA steps: in the probe
 corpus those constructs occupy zero author-owned lines, so their
 gain is writability, not ladder coverage &mdash; the ceiling is
 set by the corpus itself, since roughly half its lines are macro
