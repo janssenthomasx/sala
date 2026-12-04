@@ -1,0 +1,84 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>rust2asm at a Glance</title>
+<link rel="stylesheet" href="../../assets/help.css">
+</head>
+<body class="topic">
+<div class="topic-header">rust2asm: Rust Subset to Native Assembly &gt; rust2asm at a Glance</div>
+<h1>rust2asm at a Glance</h1>
+
+<p><strong>rust2asm compiles a ruled subset of Rust — source files with
+the <code>.rsa</code> extension — straight to native executables through
+the house pipeline, without rustc and without LLVM anywhere in the
+chain.</strong> Its own hand-written parser lowers <code>.rsa</code> to
+SLA; from there the program travels the existing SLA &rarr; SA &rarr;
+direct-assembly path, with the SA Referee checking ownership exactly as
+it does for every other frontend. Compiling an <code>.rsa</code> program
+never invokes rustc; the frontend is a standalone binary, itself built
+once with the stable Rust toolchain (the line is stable-only: no nightly
+rustc, no <code>-Z</code> flags, no nightly-only features or crates).</p>
+
+<h2>1. Why this line exists</h2>
+
+<p>The earlier Rust route ran Rust source through rustc to MIR and
+lowered MIR to SA (<code>mir2sa</code>). That route's front half —
+parsing, type checking, borrow checking, monomorphisation — was never
+ours: it was rustc, with rustc's compile times and a nightly
+<code>rustc_driver</code> dependency to extract the MIR. Keeping rustc
+in the chain would have kept the very cost this project exists to
+remove, so on 2026-12-04 the MIR route was <em>sealed</em>: frozen as
+it stands, no further development, and rust2asm is forbidden from
+depending on it. The new frontend reconstructs only the decisions the
+subset actually needs, and delegates ownership proof to the SA Referee
+instead of re-proving it in the frontend.</p>
+
+<p>Nothing from the sealed route is wasted. The SA shapes
+<code>mir2sa</code> worked out for structs, enums, <code>Result</code>
+and <code>?</code> are the new parser's target specification, and the
+Rust-std-to-sa_std projection table (<code>STD_MAP.md</code>) carries
+over unchanged; what does not carry over is rustc's invisible labour
+(trait resolution and monomorphisation), which the subset replaces
+with name-checked marker bounds and hand-written whitelists.</p>
+
+<h2>2. The shape of the line</h2>
+
+<pre>.rsa source
+  -&gt; rust2asm parser (own, subset-only, loud rejection outside it)
+  -&gt; SLA
+  -&gt; SA (Referee-verified)
+  -&gt; house asm emitter
+  -&gt; native executable</pre>
+
+<p>Two properties define the line. First, <strong>the subset boundary
+is the product</strong>: constructs outside the ruled subset are
+rejected loudly at parse time, with the construct named and its
+position reported — never silently lowered with different meaning.
+Second, <strong>there is no trait solver</strong>: Rust's
+trait-driven sugar (<code>?</code> inserting a <code>From</code>
+conversion, <code>{}</code> formatting through <code>Display</code>,
+iteration through <code>IntoIterator</code>) is admitted only in
+hand-lowered forms — for example <code>?</code> passes an error
+through only when the error type already matches, and cross-type
+conversion is a loud rejection. SLA's own trait form is the precedent:
+a named contract checked at expansion time, not a solver.</p>
+
+<h2>3. Status</h2>
+
+<p>Milestone M0 (lexer/parser skeleton plus the loud-rejection
+harness, 17 rejection samples, all loud) is complete. M1 — the first
+end-to-end slice, a minimal CLI tool compiled to a running asm
+executable — is in progress, together with a preview package and a
+compile-speed comparison against rustc. Later milestones add the type
+surface (M2), containers (M3, preceded by the borrow-surface probes),
+control flow and field borrows (M4), a same-corpus alignment pass
+against the house reference corpus (M5), and a final regression plus
+Referee false-green audit (M6). An external review round (a nine-seat
+probability vote plus three long-form reviews) settled the plan as
+sound with adjustments; the adjustments are folded into the plan,
+including the rule that M2 — not the M1 demo — is the real semantic
+gate.</p>
+
+</body>
+</html>

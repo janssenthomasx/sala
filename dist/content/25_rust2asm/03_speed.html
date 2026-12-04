@@ -1,0 +1,86 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Compile Speed: Anchors and Estimates</title>
+<link rel="stylesheet" href="../../assets/help.css">
+</head>
+<body class="topic">
+<div class="topic-header">rust2asm: Rust Subset to Native Assembly &gt; Compile Speed: Anchors and Estimates</div>
+<h1>Compile Speed: Anchors and Estimates</h1>
+
+<p>rust2asm's reason to exist is compile speed: the direct-assembly
+path exists so that small tools compile in milliseconds, and the Rust
+frontend inherits that path unchanged. This page separates what has
+been <em>measured</em> from what is still an <em>estimate</em>, and
+states the conditions both hold under.</p>
+
+<h2>1. Measured anchors (the shared back half)</h2>
+
+<p>The SLA &rarr; SA &rarr; asm half of the chain is already measured
+(2026-12-04 bench, same machine, interleaved medians, caches cold):</p>
+
+<ul>
+<li>Small programs compile end to end in about <strong>57 ms</strong>
+through the asm path, against 181&ndash;279 ms through the LLVM path —
+3.4&ndash;4.9&times; faster, with byte-identical program output.</li>
+<li>A 100,000-line file compiles in <strong>29.3 s</strong> through the
+asm path against 177.2 s through the LLVM path (6.0&times;), using
+735 MB against 1,957 MB of memory. (The asm-built executable from that
+early bench crashed on a fixed 64 KiB runtime arena; the arena was
+raised to 8 MiB and the same file now runs to its expected exit code,
+byte-identical output to the LLVM build.)</li>
+</ul>
+
+<p>The rust2asm parser adds a subset parse and a lowering pass in
+front of this measured chain; parsing is the cheapest stage of any
+frontend here, so these anchors carry over with a small additive
+cost, not a multiplier.</p>
+
+<h2>2. Estimates against rustc (to be replaced by measurement)</h2>
+
+<p>For cold, from-scratch compilation of programs with no external
+crates, at most 100,000 lines, the working estimates are:</p>
+
+<ul>
+<li><strong>Small tools</strong> (a few thousand lines):
+<strong>5&ndash;20&times; faster</strong> than rustc — tenths of a
+second against rustc's one to three seconds for a comparable small
+crate.</li>
+<li><strong>At the 100,000-line scale</strong>:
+<strong>10&ndash;30&times; faster</strong> — an estimated 5&ndash;30 s
+against a typical two to six minutes for a cold rustc debug build of
+the same size. The gap is exactly the work the chain skips: full type
+and borrow checking, trait resolution, monomorphisation at rustc's
+scale, and the LLVM backend.</li>
+</ul>
+
+<p>These are extrapolations from the measured anchors, not
+measurements. A gradient benchmark — generated corpora of 10,000,
+50,000 and 100,000 lines of many small functions, compiled cold by
+both rust2asm and stable rustc on the same machine, interleaved,
+medians reported — is queued with the M1 preview package; when it
+lands, this section will be replaced by its table.</p>
+
+<h2>3. Honest limits</h2>
+
+<ul>
+<li><strong>Incremental rebuilds are rustc's home turf.</strong>
+rust2asm recompiles whole programs; it wins because the whole
+compile is milliseconds-to-seconds, not because it caches. The asm
+path deliberately runs without a cache — cache invalidation has
+been this project's most recurring source of false results.</li>
+<li><strong>Compile speed is not run speed.</strong> The asm
+emitter's output is currently unoptimised and runs roughly
+2&ndash;5&times; slower than LLVM-optimised output. Closing that gap
+is the asm optimisation programme; it does not change the compile
+times claimed here.</li>
+<li><strong>Scope.</strong> The estimates cover the ruled subset
+only. A program outside the subset is not compiled slowly — it is
+rejected, loudly, at parse time.</li>
+</ul>
+
+<div class="lang-switch" style="margin:16px 0 8px;font-size:13px;"><a href="../../cn/content/25_rust2asm/03_speed.html">中文版</a></div>
+<footer class="copyright">© 2026 layola13 · SA / SLA Help Documentation · Please credit the source when reposting<br>The SA compiler (<a href="https://github.com/layola13/sci">sci</a>) is released under the Apache License 2.0, with copyright held by the authors listed in NOTICE; the plugins and upstream components mentioned in this documentation remain under their respective original licenses.</footer>
+</body>
+</html>
