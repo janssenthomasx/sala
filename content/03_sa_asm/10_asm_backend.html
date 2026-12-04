@@ -139,12 +139,77 @@ builtins). The full chain on the 44,021,826-byte
 <code>ld</code> rc=0, and the resulting binary exits 238,
 identical to the LLVM path.</p>
 
+<h2>Command and Parameters</h2>
+<p>The backend is invoked as its own command; it is not a flag on the LLVM build:</p>
+<pre><code>sa build-asm &lt;file&gt; [options]</code></pre>
+<table>
+<tr><th>Parameter</th><th>Meaning</th></tr>
+<tr><td><code>-o &lt;path&gt;</code></td><td>Output assembly path (default: <code>&lt;input&gt;.s</code>)</td></tr>
+<tr><td><code>--lib</code></td><td>Omit the <code>_start</code> stub; emit a module object for multi-file linking</td></tr>
+<tr><td><code>-h, --help</code></td><td>Show the command help</td></tr>
+</table>
+<p>The input is a <code>.sa</code> source file and the output is GNU as (AT&amp;T syntax)
+x86-64 assembly text. The command stops at the <code>.s</code> file: assembling and
+linking are separate steps (<code>as</code> and <code>ld -static</code> in the worked
+example above). There is deliberately no optimisation-level parameter — the emitter is a
+direct stack-slot lowering, and its speed comes precisely from not running an optimiser.
+Backends are selected by command, not by a shared flag: <code>build</code> /
+<code>build-exe</code> is the LLVM path, <code>build-c</code> the C path, and
+<code>build-asm</code> this one.</p>
+
+<h2>Caches: Defaults and Switches</h2>
+<p>The asm emission step keeps no cache of its own — <code>build-asm</code> re-reads and
+re-emits on every run, which is part of why the path is fast and deterministic. The
+caches that can affect an <code>sa</code> or <code>sa sla</code> invocation live in the
+shared frontend layers, and they are <strong>on by default</strong>:</p>
+<h3>sa (host)</h3>
+<table>
+<tr><th>Cache</th><th>Location</th><th>Off / control</th></tr>
+<tr><td>Project build cache</td><td><code>&lt;project&gt;/.sa_cache/</code></td>
+<td><code>--no-incremental</code> disables the default project build cache for one
+invocation (a compile option on build / build-exe / run); <code>--incremental</code>
+explicitly requests per-function cached objects on build-exe;
+<code>SA_CACHE_MAX_MB</code> caps the cache size (default 2048)</td></tr>
+<tr><td>Frontend artifact cache (plugin frontends such as SLA)</td>
+<td><code>~/.cache/sa/frontend</code>, or <code>$XDG_CACHE_HOME/sa/frontend</code></td>
+<td>Relocate with <code>SA_FRONTEND_CACHE_DIR</code>; pointing it at an empty directory
+is a cold start</td></tr>
+<tr><td>Standard-library flatten cache</td>
+<td><code>$XDG_CACHE_HOME/sa/std-flatten/v1</code></td>
+<td>Relocate with <code>SA_STD_FLATTEN_CACHE_DIR</code></td></tr>
+<tr><td>Source-tree digest cache</td>
+<td><code>$XDG_CACHE_HOME/sa/tree-digest/v1</code></td>
+<td>Relocate with <code>SA_TREE_DIGEST_CACHE_DIR</code></td></tr>
+</table>
+<p><code>sa cache clean [--all] [--dry-run] [--max-age-days &lt;n&gt;]</code> removes
+invalid, incomplete or expired <code>.sa_cache</code> entries (default age limit 30
+days); <code>--all</code> also removes the project-local frontend cache directory
+(<code>.sla-cache</code>). <code>--project-root &lt;dir&gt;</code> selects which
+project's <code>.sa_cache</code> a command operates on.</p>
+<h3>sla (frontend)</h3>
+<table>
+<tr><th>Cache</th><th>Location</th><th>Off / control</th></tr>
+<tr><td>Freshness cache (compiled-artifact reuse)</td><td>host frontend cache</td>
+<td><code>SLA_NO_FRESHNESS_CACHE=1</code> bypasses the freshness gate and forces a
+fresh compile; any value other than empty, <code>0</code> or <code>false</code> counts
+as set</td></tr>
+<tr><td>Import / macro working caches</td>
+<td><code>.sla-cache/</code> in the working tree (<code>imports/</code>,
+<code>macros/</code>, <code>sab/</code>)</td>
+<td>No switch: entries are content-digest keyed — delete the directory, or run
+<code>sa cache clean --all</code>, to force a cold run</td></tr>
+</table>
+<p>Repeat <code>sa sla build-exe</code> runs are additionally served by the host's
+<code>.sa_cache</code> build-exe cache, so the host switches above apply there too.
+Compiler verification uses the full cold recipe — <code>SLA_NO_FRESHNESS_CACHE=1</code>,
+<code>--no-incremental</code>, and <code>.sla-cache</code> removed — because a cache key
+that omits the compiler version can replay a stale artifact and mask new compiler
+behaviour. For ordinary use the defaults are the fast path and should be left on.</p>
+
 <h2>Status and Roadmap</h2>
 <p>Status: experimental, but coverage of the SA construct surface is complete - tiers T2 and T3
 and the final remaining-construct sweep are all cleared, and the backend is merged into sci main.
-The remaining boundary is the link model: the 814 corpus programs mentioned above emit and
-assemble cleanly but call host-runtime services (formatting, file I/O, task spawn/join) whose
-symbols are not yet in the static std archive; that surface is being closed family by family.
+That boundary has since closed within the sci runtime's own scope: the host-runtime symbol families the census charged to sci (formatting, file descriptors, pthread / task / chan / sync, SIMD helpers - 86 symbols) now carry real semantics and link end to end. The remaining unfilled symbols in the wider census are the demo programs' own host contracts (application-provided services), not sci runtime debt. The open frontier is no longer coverage but the emitted code's runtime speed (the accepted trade above) and non-x86 targets.
 A standing rule governs this work: expanding coverage must not sacrifice compile speed - a marked
 compile-time regression counts as a defect, on the same level as a wrong result.</p>
 
