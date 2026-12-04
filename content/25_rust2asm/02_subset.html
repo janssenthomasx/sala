@@ -78,7 +78,44 @@ not macro support — the macro system itself
 <code>trait impl</code>s, and floating point (v1). Every rejection
 names the construct and its position.</p>
 
-<h2>2. How constructs lower</h2>
+<h2>2. Ownership, mutability, and lifetimes: Rust's rules</h2>
+
+<p>The ownership model an <code>.rsa</code> programmer codes against is
+Rust's own, unchanged. Every value has exactly one owner; passing or
+assigning a non-<code>Copy</code> value moves it, and using it
+afterwards is an error. A value is released when its owner's scope
+exits. Shared borrows (<code>&amp;T</code>) may coexist; a mutable
+borrow (<code>&amp;mut T</code>) is exclusive for its lifetime, and
+mutating through a shared borrow is an error. These are not
+aspirations: programs that violate them are rejected loudly, with the
+position reported.</p>
+
+<p>What differs is only where the proof happens. rustc proves these
+rules in its borrow checker; rust2asm lowers to SLA/SA and the SA
+Referee proves the same properties on the lowered form —
+use-after-move, double release, and escaping borrows are refused
+there. The five-symbol contract the lowering targets
+(<code>&amp;</code> borrow, <code>^</code> move, compiler-generated
+<code>!</code> cleanup) is the mechanism, not a different model.</p>
+
+<p>Mutability follows Rust exactly: bindings are immutable by
+default, and <code>let mut</code> is required for assignment, for
+taking a <code>&amp;mut</code> borrow, and for mutating method calls;
+mutation of an immutable binding is rejected by name. (Parser coverage
+grows by milestone — assignment statements themselves land with the
+M4 control-flow surface; the mutability rule is already the spec they
+land into.)</p>
+
+<p>Lifetimes keep Rust's meaning — a borrow may not outlive the value
+it borrows from, and references never dangle — but the subset omits
+explicit lifetime annotations: in the programs this subset targets,
+borrow lifetimes are scope-shaped, an annotation is rejected loudly
+like every out-of-subset construct, and the Referee checks the
+resulting scopes. A program that would need a written lifetime to be
+accepted by rustc is outside the subset and is rejected, not silently
+reinterpreted.</p>
+
+<h2>3. How constructs lower</h2>
 
 <p>Each <code>fn</code> becomes a same-named SLA function; scalar types
 map directly, <code>String</code> lands on SLA's <code>Str</code>, and

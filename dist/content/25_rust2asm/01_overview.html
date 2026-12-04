@@ -40,7 +40,10 @@ and <code>?</code> are the new parser's target specification, and the
 Rust-std-to-sa_std projection table (<code>STD_MAP.md</code>) carries
 over unchanged; what does not carry over is rustc's invisible labour
 (trait resolution and monomorphisation), which the subset replaces
-with name-checked marker bounds and hand-written whitelists.</p>
+with name-checked marker bounds and hand-written whitelists. The
+ownership, mutability, and lifetime rules the programmer codes
+against are Rust's own; the subset page details how they hold
+without a borrow checker in the frontend.</p>
 
 <h2>2. The shape of the line</h2>
 
