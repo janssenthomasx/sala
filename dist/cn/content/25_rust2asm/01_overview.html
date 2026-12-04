@@ -1,0 +1,71 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>rust2asm 总览</title>
+<link rel="stylesheet" href="../../assets/help.css">
+</head>
+<body class="topic">
+<div class="topic-header">rust2asm：Rust 子集直达原生汇编 &gt; rust2asm 总览</div>
+<h1>rust2asm 总览</h1>
+
+<p><strong>rust2asm 把一份受规约的 Rust 子集（源文件扩展名
+<code>.rsa</code>）经自家管线直接编译为原生可执行文件，全链不经
+rustc、不经 LLVM。</strong>它自带手写解析器，把 <code>.rsa</code>
+下降到 SLA；之后程序走现成的 SLA &rarr; SA &rarr; 直出汇编路，
+所有权由 SA Referee 按与其他前端完全相同的口径核查。编译一个
+<code>.rsa</code> 程序永不调用 rustc；前端本身是一个独立二进制，
+只用 stable 版 Rust 工具链构建一次（本线只许 stable：不用 nightly
+rustc、不用 <code>-Z</code> 旗标、不用 nightly-only 特性与
+crate）。</p>
+
+<h2>1. 为什么要有这条线</h2>
+
+<p>此前的 Rust 路线是把 Rust 源码经 rustc 取 MIR、再把 MIR 下降到
+SA（<code>mir2sa</code>）。那条路的前半程——解析、类型检查、借用
+检查、单态化——从来不是我们的：那是 rustc 本人，连带 rustc 的编译
+耗时，以及为取出 MIR 而背上的 nightly <code>rustc_driver</code>
+依赖。把 rustc 留在链里，等于把这个项目要去掉的成本原样留下，所以
+2026-12-04 MIR 路线被<strong>封存</strong>：就地冻结、不再开发，
+且 rust2asm 禁止依赖它。新前端只重建子集真正需要的裁决，所有权
+证明交给 SA Referee，不在前端再证一遍。</p>
+
+<p>封存路线的成果不白费。<code>mir2sa</code> 为 struct、enum、
+<code>Result</code> 与 <code>?</code> 磨出的 SA 形态，就是新解析器
+的落点规格；Rust 标准库到 sa_std 的投影表（<code>STD_MAP.md</code>）
+原样沿用；不沿用的只有 rustc 的隐形劳动（trait 解析与单态化），
+子集以具名标记 bound 与手写白名单代之。</p>
+
+<h2>2. 这条线的形状</h2>
+
+<pre>.rsa 源码
+  -&gt; rust2asm 解析器（自研、只认子集、子集外响亮拒绝）
+  -&gt; SLA
+  -&gt; SA（Referee 已验）
+  -&gt; 自家 asm 发射器
+  -&gt; 原生可执行文件</pre>
+
+<p>两条性质定义这条线。第一，<strong>子集边界即产品</strong>：子集
+之外的构造在解析期响亮拒绝，报错写明构造名与位置，绝不静默下降成
+另一种语义。第二，<strong>没有 trait 求解器</strong>：Rust 靠 trait
+驱动的糖（<code>?</code> 插入 <code>From</code> 转换、<code>{}</code>
+经 <code>Display</code> 格式化、迭代经 <code>IntoIterator</code>）
+只许手工下降的形态——例如 <code>?</code> 只许错误类型已一致时直通，
+跨类型转换响亮拒绝。SLA 自己的 trait 形态就是先例：具名契约、展开
+期核对，不是求解器。</p>
+
+<h2>3. 状态</h2>
+
+<p>里程碑 M0（词法/语法骨架 + 响亮拒绝 harness，17 个拒收样例全部
+大声）已完成。M1——第一个端到端切片，一支最小 CLI 工具编到能跑的
+asm 可执行——进行中，连同预览包与对 rustc 的编译速度对比。其后
+M2 类型面、M3 容器面（之前先做借用面探针）、M4 控制流与字段借用、
+M5 与自家参照语料同集对齐、M6 终局回归 + Referee 假绿审计。外部
+评审一轮（九席概率票 + 三份长文复核）裁定计划成立、带调整推进；
+调整已折入计划，其中一条是：真正的语义门是 M2，不是 M1 的
+演示。</p>
+
+<div class="lang-switch" style="margin:16px 0 8px;font-size:13px;"><a href="../../../content/25_rust2asm/01_overview.html">English version</a></div>
+<footer class="copyright">© 2026 layola13 · SA / SLA 帮助文档 · 转载请注明出处<br>SA 编译器（<a href="https://github.com/layola13/sci">sci</a>）为 Apache License 2.0 授权发布，版权归 NOTICE 所列作者所有；本文档提及的各插件与上游组件遵循各自原始许可证。</footer>
+</body>
+</html>

@@ -1148,5 +1148,26 @@ var TOC = [
     "c": []
    }
   ]
+ },
+ {
+  "t": "rust2asm: Rust Subset to Native Assembly",
+  "f": null,
+  "c": [
+   {
+    "t": "rust2asm at a Glance",
+    "f": "content/25_rust2asm/01_overview.html",
+    "c": []
+   },
+   {
+    "t": "The .rsa Subset and Its Lowering",
+    "f": "content/25_rust2asm/02_subset.html",
+    "c": []
+   },
+   {
+    "t": "Compile Speed: Anchors and Estimates",
+    "f": "content/25_rust2asm/03_speed.html",
+    "c": []
+   }
+  ]
  }
 ];

@@ -1790,6 +1790,38 @@
 </OBJECT>
 </UL>
 </UL>
+<UL>
+<LI> <OBJECT type="text/site properties">
+<param name="ImageNumber" value="11">
+</OBJECT>
+<LI> <OBJECT type="text/sitemap"><param name="Name" value="rust2asm：Rust 子集直达原生汇编">
+<param name="Local" value="../../dist/cn/content/25_rust2asm/01_overview.html">
+</OBJECT>
+<UL>
+<LI> <OBJECT type="text/site properties">
+<param name="ImageNumber" value="11">
+</OBJECT>
+<LI> <OBJECT type="text/sitemap"><param name="Name" value="rust2asm 总览">
+<param name="Local" value="../../dist/cn/content/25_rust2asm/01_overview.html">
+</OBJECT>
+</UL>
+<UL>
+<LI> <OBJECT type="text/site properties">
+<param name="ImageNumber" value="11">
+</OBJECT>
+<LI> <OBJECT type="text/sitemap"><param name="Name" value=".rsa 子集与其下降">
+<param name="Local" value="../../dist/cn/content/25_rust2asm/02_subset.html">
+</OBJECT>
+</UL>
+<UL>
+<LI> <OBJECT type="text/site properties">
+<param name="ImageNumber" value="11">
+</OBJECT>
+<LI> <OBJECT type="text/sitemap"><param name="Name" value="编译速度：锚点与预估">
+<param name="Local" value="../../dist/cn/content/25_rust2asm/03_speed.html">
+</OBJECT>
+</UL>
+</UL>
 </UL>
 </BODY>
 </HTML>

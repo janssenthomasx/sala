@@ -1,0 +1,73 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>编译速度：锚点与预估</title>
+<link rel="stylesheet" href="../../assets/help.css">
+</head>
+<body class="topic">
+<div class="topic-header">rust2asm：Rust 子集直达原生汇编 &gt; 编译速度：锚点与预估</div>
+<h1>编译速度：锚点与预估</h1>
+
+<p>rust2asm 存在的理由就是编译速度：直出汇编路的存在，就是为了让
+小工具以毫秒级编译，而 Rust 前端原样继承这条路。本页把已经
+<em>实测</em>的与仍属<em>预估</em>的分开写，并写明各自成立的
+条件。</p>
+
+<h2>1. 实测锚点（共用的后半程）</h2>
+
+<p>链条的 SLA &rarr; SA &rarr; asm 后半程已经实测（2026-12-04
+基准，同机、交错取中位数、冷缓存）：</p>
+
+<ul>
+<li>小节目经 asm 路端到端编译约 <strong>57 ms</strong>，LLVM 路
+181&ndash;279 ms——快 3.4&ndash;4.9 倍，节目输出逐字节一致。</li>
+<li>一个 100,000 行文件经 asm 路编译 <strong>29.3 s</strong>，LLVM
+路 177.2 s（6.0 倍），内存 735 MB 对 1,957 MB。（该基准早期构建出的
+asm 可执行曾因运行时 arena 写死 64 KiB 而崩溃；arena 已提到
+8 MiB，同一文件现以预期退出码跑完，输出与 LLVM 构建逐字节
+一致。）</li>
+</ul>
+
+<p>rust2asm 解析器在这条已测链之前只多一个子集解析 + 一遍下降；
+解析是任何前端里最便宜的阶段，所以这些锚点是加一个小常数后沿用，
+不是乘一个倍数。</p>
+
+<h2>2. 对 rustc 的预估（待实测替换）</h2>
+
+<p>对冷编译、从零开始、无外部 crate、不超过 100,000 行的程序，
+当前工作预估是：</p>
+
+<ul>
+<li><strong>小工具</strong>（数千行量级）：比 rustc 快
+<strong>5&ndash;20 倍</strong>——零点几秒对 rustc 编一个同等小
+crate 的一到三秒。</li>
+<li><strong>100,000 行量级</strong>：比 rustc 快
+<strong>10&ndash;30 倍</strong>——预估 5&ndash;30 秒，对同等规模
+冷 rustc debug 构建常见的二到六分钟。差距正是这条链跳过的工作：
+全量类型与借用检查、trait 解析、rustc 规模的单态化，以及 LLVM
+后端。</li>
+</ul>
+
+<p>这些是从实测锚点外推的数字，不是实测。一组梯度基准——生成的
+10,000 / 50,000 / 100,000 行语料（许多小函数），由 rust2asm 与
+stable rustc 在同一台机器上冷编译、交错、报中位数——已随 M1 预览
+包排队；它落地后，本节将换成它的实测表。</p>
+
+<h2>3. 诚实的边界</h2>
+
+<ul>
+<li><strong>增量重编是 rustc 的主场。</strong>rust2asm 每次整编；
+它赢在整编本身就是毫秒到秒级，不靠缓存。asm 路刻意不设缓存——
+缓存失效一直是本项目假结果最反复的来源。</li>
+<li><strong>编译快不等于跑得快。</strong>asm 发射器当前的产物未
+经优化，运行速度约比 LLVM 优化产物慢 2&ndash;5 倍。补上这段是
+asm 优化工程的事，不影响这里声称的编译时间。</li>
+<li><strong>范围。</strong>预估只覆盖受规约的子集。子集之外的
+程序不是编得慢——是在解析期被响亮拒绝。</li>
+</ul>
+
+<div class="lang-switch" style="margin:16px 0 8px;font-size:13px;"><a href="../../../content/25_rust2asm/03_speed.html">English version</a></div>
+<footer class="copyright">© 2026 layola13 · SA / SLA 帮助文档 · 转载请注明出处<br>SA 编译器（<a href="https://github.com/layola13/sci">sci</a>）为 Apache License 2.0 授权发布，版权归 NOTICE 所列作者所有；本文档提及的各插件与上游组件遵循各自原始许可证。</footer>
+</body>
+</html>

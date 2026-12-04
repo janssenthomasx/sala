@@ -1148,5 +1148,26 @@ var TOC = [
     "c": []
    }
   ]
+ },
+ {
+  "t": "rust2asm：Rust 子集直达原生汇编",
+  "f": null,
+  "c": [
+   {
+    "t": "rust2asm 总览",
+    "f": "content/25_rust2asm/01_overview.html",
+    "c": []
+   },
+   {
+    "t": ".rsa 子集与其下降",
+    "f": "content/25_rust2asm/02_subset.html",
+    "c": []
+   },
+   {
+    "t": "编译速度：锚点与预估",
+    "f": "content/25_rust2asm/03_speed.html",
+    "c": []
+   }
+  ]
  }
 ];
