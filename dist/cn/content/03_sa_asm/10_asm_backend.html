@@ -123,11 +123,69 @@ ptr 返回调用、拷贝传播、VEC 内建）。44,021,826 字节的
 秒、78 MB 汇编文本）、<code>as</code> 与 <code>ld</code> rc=0、
 产物运行 exit 238，与 LLVM 路一致。</p>
 
+<h2>命令与参数</h2>
+<p>该后端以独立命令调用，不是 LLVM 构建上的一个标志：</p>
+<pre><code>sa build-asm &lt;file&gt; [options]</code></pre>
+<table>
+<tr><th>参数</th><th>含义</th></tr>
+<tr><td><code>-o &lt;path&gt;</code></td><td>输出汇编路径（缺省：<code>&lt;input&gt;.s</code>）</td></tr>
+<tr><td><code>--lib</code></td><td>省略 <code>_start</code> 桩；发射供多文件链接的模块对象</td></tr>
+<tr><td><code>-h, --help</code></td><td>显示命令帮助</td></tr>
+</table>
+<p>输入是 <code>.sa</code> 源文件，输出是 GNU as（AT&amp;T 语法）x86-64 汇编文本。
+该命令止步于 <code>.s</code> 文件：汇编与链接是独立步骤（上文完整示例中的
+<code>as</code> 与 <code>ld -static</code>）。这里刻意不设优化级别参数——发射器是
+直接的栈槽下降，它的速度正来自于不跑优化器。后端按命令选择、不设共享标志：
+<code>build</code> / <code>build-exe</code> 是 LLVM 路，<code>build-c</code> 是
+C 路，<code>build-asm</code> 是本路。</p>
+
+<h2>缓存：缺省状态与开关</h2>
+<p>asm 发射步自身不带缓存——<code>build-asm</code> 每次运行都重新读取、重新发射，
+这正是该路快速且确定性的原因之一。能影响 <code>sa</code> 与 <code>sa sla</code>
+调用的缓存位于共享的前端层，且<strong>缺省全开</strong>：</p>
+<h3>sa（宿主）</h3>
+<table>
+<tr><th>缓存</th><th>位置</th><th>关闭 / 控制</th></tr>
+<tr><td>项目构建缓存</td><td><code>&lt;project&gt;/.sa_cache/</code></td>
+<td><code>--no-incremental</code> 为单次调用关闭缺省项目构建缓存（build /
+build-exe / run 的编译选项）；<code>--incremental</code> 在 build-exe 上显式要求
+按函数复用缓存对象；<code>SA_CACHE_MAX_MB</code> 限制缓存大小（缺省 2048）</td></tr>
+<tr><td>前端产物缓存（SLA 等插件前端）</td>
+<td><code>~/.cache/sa/frontend</code>，或 <code>$XDG_CACHE_HOME/sa/frontend</code></td>
+<td>用 <code>SA_FRONTEND_CACHE_DIR</code> 改址；指向空目录即冷启动</td></tr>
+<tr><td>标准库展平缓存</td>
+<td><code>$XDG_CACHE_HOME/sa/std-flatten/v1</code></td>
+<td>用 <code>SA_STD_FLATTEN_CACHE_DIR</code> 改址</td></tr>
+<tr><td>源码树摘要缓存</td>
+<td><code>$XDG_CACHE_HOME/sa/tree-digest/v1</code></td>
+<td>用 <code>SA_TREE_DIGEST_CACHE_DIR</code> 改址</td></tr>
+</table>
+<p><code>sa cache clean [--all] [--dry-run] [--max-age-days &lt;n&gt;]</code> 清除
+<code>.sa_cache</code> 中无效、不完整或过期的条目（缺省年龄上限 30 天）；
+<code>--all</code> 一并清除项目本地的前端缓存目录（<code>.sla-cache</code>）。
+<code>--project-root &lt;dir&gt;</code> 选择命令作用于哪个项目的
+<code>.sa_cache</code>。</p>
+<h3>sla（前端）</h3>
+<table>
+<tr><th>缓存</th><th>位置</th><th>关闭 / 控制</th></tr>
+<tr><td>新鲜度缓存（编译产物复用）</td><td>宿主前端缓存</td>
+<td><code>SLA_NO_FRESHNESS_CACHE=1</code> 旁路新鲜度闸门、强制重新编译；取值只要
+不是空、<code>0</code> 或 <code>false</code> 即视为已设置</td></tr>
+<tr><td>导入 / 宏工作缓存</td>
+<td>工作树内的 <code>.sla-cache/</code>（<code>imports/</code>、
+<code>macros/</code>、<code>sab/</code>）</td>
+<td>无开关：条目按内容摘要键控——删除该目录，或运行
+<code>sa cache clean --all</code>，即强制冷跑</td></tr>
+</table>
+<p>重复的 <code>sa sla build-exe</code> 还会被宿主的 <code>.sa_cache</code>
+build-exe 缓存服务，故上文宿主开关在此同样适用。编译器验证使用全套冷配方——
+<code>SLA_NO_FRESHNESS_CACHE=1</code> + <code>--no-incremental</code> + 删除
+<code>.sla-cache</code>——因为不含编译器版本的缓存键会回放陈旧产物、掩盖新编译器
+行为。日常使用请保持缺省开启，那是快路。</p>
+
 <h2>状态与路线</h2>
 <p>状态：实验性，但 SA 构造面的覆盖已经全清——T2、T3 与最后的剩余构造扫全部完成，
-后端已合入 sci main。剩下的边界在链接模型：上文 814 个程序发射与组装都过，
-但调用的宿主运行时服务（格式化、文件 I/O、任务 spawn/join）符号尚未进静态 std 归档；
-这一面正按符号族逐族收。这条线有一条常设规矩：扩覆盖不许牺牲编译速度——
+后端已合入 sci main。该边界已在 sci 运行时自身范围内收口：普查记在 sci 名下的宿主运行时符号族（格式化、文件描述符、pthread / task / chan / sync、SIMD 助手，共 86 枚）现已全部带真实语义并端到端可链接。更广普查里余下未填的符号是 demo 程序自带的宿主契约（应用提供的服务），不算 sci 运行时债。未决前沿不再是覆盖，而是发射代码的运行速度（上文已接受的取舍）与非 x86 目标。这条线有一条常设规矩：扩覆盖不许牺牲编译速度——
 编译耗时明显回退与编错同级，算缺陷。</p>
 
 <p>上一页：<a href="09_ownership_transfer.html">transfer：可见的所有权转移</a>。</p>
