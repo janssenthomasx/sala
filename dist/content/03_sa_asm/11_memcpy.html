@@ -88,6 +88,32 @@ shows end to end depends on how much of the workload is bulk copying.</li>
 (713-byte captured sequence, <code>cmp</code> clean); the acceptance suites' failure
 name sets are unchanged (empty on both sides, compared name by name, not by count).</li>
 </ul>
+
+<h2>The Admission Principle for Native Operations</h2>
+<p>This landing generalises into a standing rule: <em>a memory operation that is
+high-frequency, recognisable, and has a precisely statable semantics should be a native SA
+instruction, not a standard-library loop simulation.</em> The counterweight is just as
+important: SA does not import CPU instructions wholesale. Every candidate instruction
+must pass all five admission tests:</p>
+<ol>
+<li><strong>Measured pain.</strong> A real workload shows the loop simulation costing
+dearly (memcpy: ≈4.5 ns/B at operation level; memset: the measured full-size refill cost
+of stack-array literals). No measurement, no instruction.</li>
+<li><strong>One-sentence semantics.</strong> The contract, including edge cases such as
+<code>n = 0</code>, fits in one sentence.</li>
+<li><strong>One Referee rule.</strong> The verifier checks it with a single uniform rule,
+not per-call-site special cases.</li>
+<li><strong>Natural lowerings.</strong> At least the LLVM and asm backends lower it
+directly (an intrinsic, a single instruction form); further backends may register first
+and implement as they are brought up.</li>
+<li><strong>An order-of-magnitude gap.</strong> If the library loop is merely somewhat
+slower, the loop stays; native status is reserved for gaps of roughly 10× or more.</li>
+</ol>
+<p>Current roster under this rule: <code>memcpy</code> landed; <code>memset</code> and
+<code>memmove</code> admitted and queued; atomic load/store forms are already native,
+with RMW coverage subject to a census before any extension; bit-scan/count operations and
+SIMD forms are registered candidates that wait for a measured workload, not speculative
+additions.</p>
 <div class="lang-switch" style="margin:16px 0 8px;font-size:13px;"><a href="../../cn/content/03_sa_asm/11_memcpy.html">中文版</a></div>
 <footer class="copyright">© 2026 layola13 · SA / SLA Help Documentation · Please credit the source when reposting<br>The SA compiler (<a href="https://github.com/layola13/sci">sci</a>) is released under the Apache License 2.0, with copyright held by the authors listed in NOTICE; the plugins and upstream components mentioned in this documentation remain under their respective original licenses.</footer>
 </body>
