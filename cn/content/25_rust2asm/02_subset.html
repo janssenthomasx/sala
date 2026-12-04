@@ -122,7 +122,38 @@ SLA workspace：其成员 crate 就是 workspace 的成员工程，成员间的
 path 依赖在 workspace 内解析——永不去注册表。rust2asm 不自创工程
 模型；Rust 的工程形状落在自家工具链已有的 workspace 形状上。</p>
 
-<h2>4. 构造如何下降</h2>
+<h2>4. 把 SLA 工程导入 .rsa 工程</h2>
+
+<p>SLA 侧需要的工程形状已经现成——这是对着工具链核实过的，不是
+假设。一个 SLA 工程带一份名为 <code>sa.mod</code> 的清单：单工程
+声明 <code>package "name"</code>（由 <code>sa sla init</code>
+生成，入口 <code>src/main.sla</code>），workspace 根声明
+<code>workspace { members ["路径", ...] default_member "名" }</code>，
+成员以相对路径点名，各有自己的 <code>sa.mod</code>；
+<code>sa sla build-workspace</code> 以 <code>-p</code> 选成员
+构建。SLA 侧没有的是工程间的声明式依赖：它的 <code>@import</code>
+是路径制（相对与祖先路径，外加具名的 <code>sa_std</code> /
+<code>sla_std</code> 包根）——workspace 管的是构建哪个成员，
+不是按名导入另一个工程。</p>
+
+<p>所以把 SLA 工程导入 .rsa 工程是这样（M2 落地形态）：</p>
+
+<ol>
+<li>SLA 工程作为成员加入 Cargo workspace，它的 <code>sa.mod</code>
+不动。</li>
+<li>.rsa crate 的 <code>Cargo.toml</code> 在
+<code>[dependencies]</code> 里以 path 依赖点名它。</li>
+<li>rust2asm 驱动读该依赖的 <code>sa.mod</code> 取得包名，并把
+这个名字注册为本 crate 的导入根。</li>
+<li>.rsa 代码里以 <code>use &lt;pkg&gt;::&lt;模块&gt;</code> 点名
+SLA 工程的公开项；下降时生成对该工程文件的对应 SLA
+<code>@import</code>，在 workspace 内按路径解析。</li>
+</ol>
+
+<p>唯一的新机器是第 3 步——按包名的导入根——它住在 rust2asm
+驱动里，不改 SLA 工具链。注册表依赖照旧拒绝，与子集各处一致。</p>
+
+<h2>5. 构造如何下降</h2>
 
 <p>每个 <code>fn</code> 成为同名 SLA 函数；标量类型直映，
 <code>String</code> 落 SLA 的 <code>Str</code>，<code>Vec&lt;T&gt;</code>

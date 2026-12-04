@@ -145,7 +145,46 @@ to a registry. rust2asm adds no project model of its own; the Rust
 project shapes land on the workspace shapes the house toolchain
 already has.</p>
 
-<h2>4. How constructs lower</h2>
+<h2>4. Importing an SLA project into an .rsa project</h2>
+
+<p>The SLA side already has the project shapes this needs — verified
+against the toolchain, not assumed. An SLA project carries a
+manifest named <code>sa.mod</code>: a single project declares
+<code>package "name"</code> (created by <code>sa sla init</code>,
+entry point <code>src/main.sla</code>), and a workspace root
+declares <code>workspace { members ["path", ...] default_member
+"name" }</code>, its members named by relative path, each with its
+own <code>sa.mod</code>. <code>sa sla build-workspace</code> builds
+a member selected with <code>-p</code>. What the SLA side does not
+have is a declared dependency between projects: its
+<code>@import</code> is path-based (relative and ancestor paths,
+plus the named <code>sa_std</code> / <code>sla_std</code> package
+roots) — the workspace governs which member gets built, not how one
+project imports another by name.</p>
+
+<p>So importing an SLA project into an .rsa project works like
+this (the M2 landing form):</p>
+
+<ol>
+<li>The SLA project joins the Cargo workspace as a member, its
+<code>sa.mod</code> untouched.</li>
+<li>The .rsa crate's <code>Cargo.toml</code> names it as a path
+dependency under <code>[dependencies]</code>.</li>
+<li>The rust2asm driver reads the dependency's <code>sa.mod</code>
+for its package name and registers that name as an import root for
+the crate.</li>
+<li>In .rsa code, <code>use &lt;pkg&gt;::&lt;module&gt;</code>
+names the SLA project's public items; the lowering emits the
+matching SLA <code>@import</code> of the project's files, resolved
+by path inside the workspace.</li>
+</ol>
+
+<p>The one piece of new machinery is step 3 — a package-name import
+root — and it lives in the rust2asm driver; the SLA toolchain is
+not modified. Registry dependencies remain rejected, as everywhere
+in the subset.</p>
+
+<h2>5. How constructs lower</h2>
 
 <p>Each <code>fn</code> becomes a same-named SLA function; scalar types
 map directly, <code>String</code> lands on SLA's <code>Str</code>, and
