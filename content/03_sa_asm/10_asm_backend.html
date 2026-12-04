@@ -139,6 +139,23 @@ builtins). The full chain on the 44,021,826-byte
 <code>ld</code> rc=0, and the resulting binary exits 238,
 identical to the LLVM path.</p>
 
+<h2>Compile Speed: asm versus LLVM, No Optimisation Flags</h2>
+<p>Measured 2026-12-04 on the shared development box (under load, so absolute values are upper bounds; the ratios are the signal). Both paths run the product commands on the same <code>.sa</code> inputs, end to end to a runnable executable: asm is <code>sa build-asm</code> plus GNU <code>as</code> plus <code>ld</code> with the runtime link model; LLVM is a plain <code>sa build-exe</code> with no optimisation flags passed (its own link step uses <code>-O0</code>) and <code>--no-incremental</code>. Three interleaved rounds per programme, medians reported; outputs compared byte-for-byte.</p>
+<table>
+<tr><th>Programme</th><th>asm (ms)</th><th>LLVM (ms)</th><th>Ratio</th></tr>
+<tr><td><code>p1_arith</code></td><td>57.9</td><td>194.9</td><td>3.4&times;</td></tr>
+<tr><td><code>p2_if</code></td><td>57.6</td><td>180.9</td><td>3.1&times;</td></tr>
+<tr><td><code>p3_while</code></td><td>57.8</td><td>183.9</td><td>3.2&times;</td></tr>
+<tr><td><code>p4_call</code></td><td>56.6</td><td>181.2</td><td>3.2&times;</td></tr>
+<tr><td><code>p5_print</code></td><td>56.8</td><td>212.4</td><td>3.7&times;</td></tr>
+<tr><td><code>q1_arith</code></td><td>61.6</td><td>255.5</td><td>4.1&times;</td></tr>
+<tr><td><code>q2_while_sum</code></td><td>56.8</td><td>276.0</td><td>4.9&times;</td></tr>
+<tr><td><code>q3_call_if</code></td><td>57.0</td><td>279.0</td><td>4.9&times;</td></tr>
+<tr><td><code>sy_fmt</code></td><td>61.6</td><td>206.8</td><td>3.4&times;</td></tr>
+</table>
+<p>All nine programmes produce byte-identical stdout and equal exit codes on both paths. At this size both paths are dominated by fixed costs &mdash; process start-up, and on the asm side the full runtime link &mdash; so the ~57&nbsp;ms asm figure is a floor, not emission time; emission alone measured 8&ndash;11&nbsp;ms per programme in the exam bench. Emitter test fixtures that the LLVM frontend&rsquo;s checker rejects (several <code>sy_*</code> files) are excluded: they are not valid inputs to both paths.</p>
+<p>The large-file shape separates the paths properly. The 44&nbsp;MB, ~100,000-line generated <code>main.sa</code>: asm compiles in <strong>29.3&nbsp;s</strong> total (emit 24.2&nbsp;s, <code>as</code> 5.0&nbsp;s, <code>ld</code> 0.2&nbsp;s) with a 735&nbsp;MB peak, against <strong>177.2&nbsp;s</strong> and a 1,957&nbsp;MB peak on the LLVM path &mdash; <strong>6.0&times; faster, 2.7&times; less memory</strong>. One honesty note: compile speed is not run correctness &mdash; the asm-built executable for this file currently segfaults at run time (exit 139, no output) while the LLVM-built one completes with exit code 238. The defect is registered and queued for repair; the small programmes above match exactly.</p>
+
 <h2>Command and Parameters</h2>
 <p>The backend is invoked as its own command; it is not a flag on the LLVM build:</p>
 <pre><code>sa build-asm &lt;file&gt; [options]</code></pre>

@@ -123,6 +123,23 @@ ptr 返回调用、拷贝传播、VEC 内建）。44,021,826 字节的
 秒、78 MB 汇编文本）、<code>as</code> 与 <code>ld</code> rc=0、
 产物运行 exit 238，与 LLVM 路一致。</p>
 
+<h2>编译速度：asm 对 LLVM（不带优化参数）</h2>
+<p>2026-12-04 在共用开发盒上实测（当时盒上有负载，绝对值按上限看、比值才是信号）。两路都用产品命令、同一批 <code>.sa</code> 输入、端到端编到可执行文件：asm 路为 <code>sa build-asm</code> 加 GNU <code>as</code> 加 <code>ld</code>（运行时链接模型）；LLVM 路为不带任何优化参数的 <code>sa build-exe</code>（其自身链接步用 <code>-O0</code>）加 <code>--no-incremental</code>。每程序三轮交错、取中位数；输出逐字节对拍。</p>
+<table>
+<tr><th>程序</th><th>asm（毫秒）</th><th>LLVM（毫秒）</th><th>比值</th></tr>
+<tr><td><code>p1_arith</code></td><td>57.9</td><td>194.9</td><td>3.4&times;</td></tr>
+<tr><td><code>p2_if</code></td><td>57.6</td><td>180.9</td><td>3.1&times;</td></tr>
+<tr><td><code>p3_while</code></td><td>57.8</td><td>183.9</td><td>3.2&times;</td></tr>
+<tr><td><code>p4_call</code></td><td>56.6</td><td>181.2</td><td>3.2&times;</td></tr>
+<tr><td><code>p5_print</code></td><td>56.8</td><td>212.4</td><td>3.7&times;</td></tr>
+<tr><td><code>q1_arith</code></td><td>61.6</td><td>255.5</td><td>4.1&times;</td></tr>
+<tr><td><code>q2_while_sum</code></td><td>56.8</td><td>276.0</td><td>4.9&times;</td></tr>
+<tr><td><code>q3_call_if</code></td><td>57.0</td><td>279.0</td><td>4.9&times;</td></tr>
+<tr><td><code>sy_fmt</code></td><td>61.6</td><td>206.8</td><td>3.4&times;</td></tr>
+</table>
+<p>九个程序两路 stdout 逐字节相同、退出码相等。这个尺寸上两路都被固定成本主导——进程启动、asm 侧还有完整的运行时链接——所以 asm 的约 57 毫秒是地板而非发射耗时；发射本身在考题台上量得每程序 8–11 毫秒。LLVM 前端检查器拒收的发射器测试夹具（若干 <code>sy_*</code> 文件）已排除：它们不是两路共同的合法输入。</p>
+<p>大文件形状才把两路真正拉开。44 MB、约 10 万行的生成 <code>main.sa</code>：asm 路总计 <strong>29.3 秒</strong>（发射 24.2 秒、<code>as</code> 5.0 秒、<code>ld</code> 0.2 秒）、峰值 735 MB；LLVM 路 <strong>177.2 秒</strong>、峰值 1,957 MB——<strong>快 6.0 倍、内存少 2.7 倍</strong>。一句实话：编译快不等于运行对——该文件的 asm 产物目前运行即段错误（退出 139、零输出），LLVM 产物正常跑完、退出码 238。此缺陷已登记并排队修复；上表小程式则逐字节全对。</p>
+
 <h2>命令与参数</h2>
 <p>该后端以独立命令调用，不是 LLVM 构建上的一个标志：</p>
 <pre><code>sa build-asm &lt;file&gt; [options]</code></pre>
