@@ -117,6 +117,11 @@ Referee 核查由此得到的作用域。一个需要写出生命周期才能被
 里点名自家标准面之外的 crate，按子集外构造响亮拒绝。多文件模块
 树随 M2 类型面落地；M1 预览程式都是单文件。</p>
 
+<p>映射不止于单个 crate。Cargo 的 <code>[workspace]</code> 映射回
+SLA workspace：其成员 crate 就是 workspace 的成员工程，成员间的
+path 依赖在 workspace 内解析——永不去注册表。rust2asm 不自创工程
+模型；Rust 的工程形状落在自家工具链已有的 workspace 形状上。</p>
+
 <h2>4. 构造如何下降</h2>
 
 <p>每个 <code>fn</code> 成为同名 SLA 函数；标量类型直映，

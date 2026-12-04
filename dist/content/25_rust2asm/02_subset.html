@@ -137,6 +137,14 @@ standard surface is rejected loudly, like every out-of-subset
 construct. Multi-file module trees land with the M2 type surface;
 the M1 preview programs are single-file.</p>
 
+<p>The mapping does not stop at the single crate. A Cargo
+<code>[workspace]</code> maps back onto an SLA workspace: its
+member crates are the workspace's member projects, and path
+dependencies between members resolve inside that workspace — never
+to a registry. rust2asm adds no project model of its own; the Rust
+project shapes land on the workspace shapes the house toolchain
+already has.</p>
+
 <h2>4. How constructs lower</h2>
 
 <p>Each <code>fn</code> becomes a same-named SLA function; scalar types
