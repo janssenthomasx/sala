@@ -63,7 +63,14 @@ SA（<code>mir2sa</code>）。那条路的前半程——解析、类型检查�
 
 <p>里程碑 M0（词法/语法骨架 + 响亮拒绝 harness，17 个拒收样例全部
 大声）已完成。M1——第一个端到端切片，一支最小 CLI 工具编到能跑的
-asm 可执行——进行中，连同预览包与对 rustc 的编译速度对比。其后
+asm 可执行——进行中。它的预览包已经交付（三个样例端到端跑通，
+含真实 argv），首轮 rosetta 对照已出（13_array_sum 在参照文本、
+SLA 实跑与新链三路一致；45_config_merge、118_global_mutable_state、
+167_const_generics_expansion 以子集外响亮拒绝——struct 字面量、
+<code>static mut</code>、const 泛型，都是 M2 的面），对 rustc 的
+编译速度对比也已跑完：原型链目前比 rustc 慢，速度页把它的实测表
+与完工后链的预估并列。对照里还有两例暴露 SLA 参照侧退出码与
+Rust 文本不符（stdout 一致）——记在 SLA 侧账上，不记新链。其后
 M2 类型面、M3 容器面（之前先做借用面探针）、M4 控制流与字段借用、
 M5 与自家参照语料同集对齐、M6 终局回归 + Referee 假绿审计。外部
 评审一轮（九席概率票 + 三份长文复核）裁定计划成立、带调整推进；

@@ -37,7 +37,32 @@ front of this measured chain; parsing is the cheapest stage of any
 frontend here, so these anchors carry over with a small additive
 cost, not a multiplier.</p>
 
-<h2>2. Estimates against rustc (to be replaced by measurement)</h2>
+<h2>2. Measured: the prototype chain today</h2>
+
+<p>The rust2asm chain itself has now been measured end to end (same
+machine, interleaved rounds, median of three, cold builds — a fresh
+output directory and fresh caches per run; rustc serves as the
+measured baseline object only, not as a dependency). The prototype
+is currently slower than rustc, by a wide margin on small
+programs:</p>
+
+<table>
+<tr><th>Program</th><th>rust2asm chain (s)</th><th>rustc (s)</th></tr>
+<tr><td>grad1000</td><td>12.5</td><td>2.2</td></tr>
+<tr><td>grad5000</td><td>50.4</td><td>10.9</td></tr>
+<tr><td>grad10000</td><td>176.5</td><td>24.1</td></tr>
+<tr><td>preview_args / exit / fact</td><td>7.3&ndash;14.9</td><td>0.33&ndash;0.35</td></tr>
+</table>
+
+<p>Two structural reasons: every build runs the whole
+SLA&rarr;SA&rarr;build-exe pipeline cold, so the small-program numbers
+are dominated by fixed pipeline start-up rather than program size;
+and no stage of the chain is optimised yet. These are the prototype's
+numbers, published so the estimates below stay honest: the estimates
+describe the completed chain, and the gap between this table and
+those estimates is the optimisation work, not a rounding error.</p>
+
+<h2>3. Estimates against rustc (completed chain)</h2>
 
 <p>For cold, from-scratch compilation of programs with no external
 crates, at most 100,000 lines, the working estimates are:</p>
@@ -56,13 +81,14 @@ scale, and the LLVM backend.</li>
 </ul>
 
 <p>These are extrapolations from the measured anchors, not
-measurements. A gradient benchmark — generated corpora of 10,000,
-50,000 and 100,000 lines of many small functions, compiled cold by
-both rust2asm and stable rustc on the same machine, interleaved,
-medians reported — is queued with the M1 preview package; when it
-lands, this section will be replaced by its table.</p>
+measurements. The gradient benchmark has since run (generated
+corpora plus the preview programs, cold by both chains on the same
+machine, interleaved, medians reported); its table is the measured
+section above, and it measures the prototype. The estimates here
+stand as the completed chain's targets until optimisation closes
+the gap.</p>
 
-<h2>3. Honest limits</h2>
+<h2>4. Honest limits</h2>
 
 <ul>
 <li><strong>Incremental rebuilds are rustc's home turf.</strong>

@@ -77,8 +77,20 @@ a named contract checked at expansion time, not a solver.</p>
 <p>Milestone M0 (lexer/parser skeleton plus the loud-rejection
 harness, 17 rejection samples, all loud) is complete. M1 — the first
 end-to-end slice, a minimal CLI tool compiled to a running asm
-executable — is in progress, together with a preview package and a
-compile-speed comparison against rustc. Later milestones add the type
+executable — is in progress. Its preview package has been delivered
+(three samples running end to end, real argv included), the first
+rosetta cross-check is in (13_array_sum agrees across the reference
+text, the SLA run, and the new chain; 45_config_merge,
+118_global_mutable_state, and 167_const_generics_expansion are
+loudly rejected as out-of-subset surface — struct literals,
+<code>static mut</code>, const generics, all M2 territory), and the
+compile-speed comparison against rustc has run: the prototype chain
+is currently slower than rustc, and the speed page carries its
+measured table next to the completed chain's estimates. Two of the
+cross-check demos also exposed that the SLA reference runs exit
+with non-zero codes where the Rust text implies 0 (stdout
+identical) — recorded on the SLA side's ledger, not the new
+chain's. Later milestones add the type
 surface (M2), containers (M3, preceded by the borrow-surface probes),
 control flow and field borrows (M4), a same-corpus alignment pass
 against the house reference corpus (M5), and a final regression plus
