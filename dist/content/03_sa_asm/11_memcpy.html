@@ -33,6 +33,19 @@ a single instruction rather than a library loop is that the whole block is one c
 operation in SA's ownership discipline, instead of <code>n</code> individually checked
 byte stores whose cost dominated the copy itself.</p>
 
+<h2>Safety Boundary: Permission Is Not Range Proof</h2>
+<p>The checks above are permission checks: they establish that <code>dst</code> may be
+written and <code>src</code> may be read under the ownership discipline. They do not prove
+that either region actually holds <code>n</code> bytes. SA pointers are raw pointers, and
+the instruction inherits the raw-pointer trust level: the caller must guarantee that both
+regions are at least <code>n</code> bytes long, exactly as with C's <code>memcpy</code>.
+Length-checked copying belongs to the container layer (a <code>Vec</code> operation knows
+both lengths and can panic on mismatch); the primitive deliberately does not duplicate
+that check. Likewise, the non-overlap contract is a contract, not a detection: nothing at
+compile time or run time verifies that the regions are disjoint. Overlapping copies are
+the job of a future <code>memmove</code> primitive, not of this instruction used outside
+its contract.</p>
+
 <h2>Lowerings</h2>
 <ul>
 <li><strong>LLVM backend:</strong> emitted as the <code>llvm.memcpy</code> intrinsic
