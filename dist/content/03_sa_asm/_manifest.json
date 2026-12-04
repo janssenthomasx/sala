@@ -161,6 +161,22 @@
         "emitter cap"
       ],
       "parent": null
+    },
+    {
+      "id": "memcpy-primitive",
+      "title": "memcpy: The Bulk-Copy Primitive",
+      "file": "11_memcpy.html",
+      "keywords": [
+        "memcpy",
+        "MEMCP",
+        "bulk copy",
+        "PTR_MEMCPY_BLOCK",
+        "llvm.memcpy",
+        "rep movsb",
+        "vec_packed",
+        "block copy"
+      ],
+      "parent": null
     }
   ]
 }

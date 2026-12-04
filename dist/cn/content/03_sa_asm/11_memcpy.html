@@ -1,0 +1,70 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>memcpy：整块拷贝原语</title>
+<link rel="stylesheet" href="../../assets/help.css">
+</head>
+<body class="topic">
+<div class="topic-header">SA 汇编与 SAB &gt; memcpy：整块拷贝原语</div>
+<h1>memcpy：整块拷贝原语</h1>
+
+<p>SA 现有一条整块字节拷贝指令 <code>memcpy</code>（MEMCP）。在此之前，语言里没有任何
+整块拷贝原语：标准库里一切批量拷贝都是指针运算加单字节存储的逐字节循环。按操作级
+实测，该循环约 4.5 ns/字节；原语把同一操作做到约 1.0 ns/字节。该指令于 2026-12-04
+落地（sci 分支 <code>memcpy-prim</code>、提交 <code>7cc24484</code>），并同批带入
+首个标准库采用点。</p>
+
+<h2>语法与契约</h2>
+<pre><code>memcpy &lt;dst&gt;, &lt;src&gt;, &lt;n&gt;</code></pre>
+<p><code>memcpy</code> 是语句形，不产出目的寄存器。它把 <code>src</code> 起的恰好
+<code>n</code> 字节作为一整块复制到 <code>dst</code>。契约与 C 的 <code>memcpy</code>
+相同——两区不得重叠（不是 <code>memmove</code>）。<code>dst</code>、<code>src</code>
+为裸指针值；<code>n</code> 为字节数，可给寄存器或立即数。</p>
+
+<h2>检查：一条指令，而非 n 次字节存储</h2>
+<p>拷贝与其它内存访问一样过检查器（Referee）。验证器对 <code>dst</code> 做写检查、
+对 <code>src</code> 做读检查，并对借用视图目标做 <code>locked_read</code> →
+<code>locked_mut</code> 升级，与 <code>store</code> 的处理对齐。拷贝不转移所有权。
+把它做成一条指令而非库函数循环，意义在于：整块拷贝在 SA 的所有权纪律里是一次
+受检操作，而不是 n 次各自受检、检查成本盖过拷贝本身的字节存储。</p>
+
+<h2>各后端下降</h2>
+<ul>
+<li><strong>LLVM 后端：</strong>发射为 <code>llvm.memcpy</code> intrinsic
+（<code>LLVMBuildMemCpy</code>、对齐 1）。不是 libc 调用，也不是存储循环；
+优化器看到的是一次整块拷贝，由它决定如何下降。</li>
+<li><strong>asm 后端：</strong>发射为一条内联 <code>cld; rep movsb</code>，
+三个操作数分别装入 <code>rdi</code>/<code>rsi</code>/<code>rcx</code>。</li>
+<li><strong>C / JS / wasm / 解释器后端：</strong>指令已在指令集登记，但这些后端
+尚未实现拷贝语义。这是本次落地明示的范围边界，不是静默缺口。</li>
+</ul>
+
+<h2>标准库门面：PTR_MEMCPY_BLOCK</h2>
+<p>SA 代码通常经 <code>sa_std/core/ptr/ptr.sa</code> 中的宏使用该原语：</p>
+<pre><code>[MACRO] PTR_MEMCPY_BLOCK %dst_ptr, %src_ptr, %n</code></pre>
+<p>它展开为 <code>memcpy</code> 指令。它与旧的 <code>PTR_COPY_BYTES</code> 是两回事：
+后者下降到 <code>@sa_mem_copy</code> 标量循环、仍服务其既有调用点；两者不是同一
+实现的两个名字。</p>
+
+<h2>采用与实测</h2>
+<p>首个（也是目前唯一）采用点是 <code>sa_std/collections/vec/vec_packed.sla</code> 的
+<code>sa_vec_u8_extend_packed</code>——填充打包字节向量新增长区间的路径，slaredis
+用它把 socket 读追加进连接缓冲。其逐字节填充循环已换成一条
+<code>PTR_MEMCPY_BLOCK</code>；增长、长度记账与返回语义均未动。</p>
+<p>在该采用点上同机交错 A/B 实测：</p>
+<ul>
+<li><strong>操作级：</strong>10,000 次 8 KiB 扩展（共 81.92 MB）：改前 0.37 s、
+改后 0.08 s（三对中位）——<strong>4.6 倍</strong>，含向量增长开销。原生 C 参照对
+纯拷贝本身测得 59 倍（逐字节循环 vs libc <code>memcpy</code>）；两个数字量纲不同，
+不可互换。</li>
+<li><strong>端到端：</strong>slaredis 50 客户端下 SET +5.4%、GET +3.7%（中位），
+落在单轮 ±10% 的摆动内——<strong>不声称端到端显著增益</strong>。原语的操作级收益
+是真的；能否在端到端显形，取决于负载里整块拷贝占多少。</li>
+<li><strong>正确性门：</strong>改前后 RESP 回复逐字节一致（713 字节抓包序列
+<code>cmp</code> 无差异）；验收套件失败名字集不变（双侧同为空、逐名比对而非只看计数）。</li>
+</ul>
+<div class="lang-switch" style="margin:16px 0 8px;font-size:13px;"><a href="../../../content/03_sa_asm/11_memcpy.html">English version</a></div>
+<footer class="copyright">© 2026 layola13 · SA / SLA 帮助文档 · 转载请注明出处<br>SA 编译器（<a href="https://github.com/layola13/sci">sci</a>）为 Apache License 2.0 授权发布，版权归 NOTICE 所列作者所有；本文档提及的各插件与上游组件遵循各自原始许可证。</footer>
+</body>
+</html>

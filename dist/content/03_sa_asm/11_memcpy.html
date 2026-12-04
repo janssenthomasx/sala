@@ -1,0 +1,81 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>memcpy: The Bulk-Copy Primitive</title>
+<link rel="stylesheet" href="../../assets/help.css">
+</head>
+<body class="topic">
+<div class="topic-header">SA Assembly and SAB &gt; memcpy: The Bulk-Copy Primitive</div>
+<h1>memcpy: The Bulk-Copy Primitive</h1>
+
+<p>SA has a bulk byte-copy instruction, <code>memcpy</code> (MEMCP). Before it landed, the
+language had no block-copy primitive at all: every bulk copy in the standard library was a
+per-byte loop of pointer arithmetic and single-byte stores. Measured at operation level,
+that loop costs about 4.5 ns per byte; the primitive brings the same operation to about
+1.0 ns per byte. The instruction landed on 2026-12-04 (sci branch <code>memcpy-prim</code>,
+commit <code>7cc24484</code>) together with its first standard-library adoption.</p>
+
+<h2>Syntax and Contract</h2>
+<pre><code>memcpy &lt;dst&gt;, &lt;src&gt;, &lt;n&gt;</code></pre>
+<p><code>memcpy</code> is a statement: it produces no result register. It copies exactly
+<code>n</code> bytes from <code>src</code> to <code>dst</code> as one block. The contract is
+the C <code>memcpy</code> contract — the two regions must not overlap (it is not
+<code>memmove</code>). <code>dst</code> and <code>src</code> are raw pointer values;
+<code>n</code> is a byte count, given as a register or an immediate.</p>
+
+<h2>Checking: One Instruction, Not n Byte Stores</h2>
+<p>The copy goes through the Referee like any other memory access. The verifier performs a
+write check on <code>dst</code> and a read check on <code>src</code>, and upgrades a
+borrow-view destination from <code>locked_read</code> to <code>locked_mut</code>, exactly
+as <code>store</code> does. No ownership is transferred by a copy. The point of making this
+a single instruction rather than a library loop is that the whole block is one checked
+operation in SA's ownership discipline, instead of <code>n</code> individually checked
+byte stores whose cost dominated the copy itself.</p>
+
+<h2>Lowerings</h2>
+<ul>
+<li><strong>LLVM backend:</strong> emitted as the <code>llvm.memcpy</code> intrinsic
+(<code>LLVMBuildMemCpy</code>, alignment 1). It is not a libc call and not a store loop;
+the optimiser sees one block copy and lowers it as it sees fit.</li>
+<li><strong>asm backend:</strong> emitted as one inline <code>cld; rep movsb</code> block,
+with the three operands loaded into <code>rdi</code>/<code>rsi</code>/<code>rcx</code>.</li>
+<li><strong>C / JS / wasm / interpreter backends:</strong> the instruction is registered
+in the instruction set, but copy semantics are not yet implemented on these backends.
+This is an explicit scope boundary of the landing, not a silent gap.</li>
+</ul>
+
+<h2>The Standard-Library Face: PTR_MEMCPY_BLOCK</h2>
+<p>SA code normally reaches the primitive through the macro in
+<code>sa_std/core/ptr/ptr.sa</code>:</p>
+<pre><code>[MACRO] PTR_MEMCPY_BLOCK %dst_ptr, %src_ptr, %n</code></pre>
+<p>It expands to the <code>memcpy</code> instruction. It is distinct from the older
+<code>PTR_COPY_BYTES</code>, which lowers to the <code>@sa_mem_copy</code> scalar loop and
+still serves its existing call sites; the two are not interchangeable names for one
+implementation.</p>
+
+<h2>Adoption and Measured Results</h2>
+<p>The first (and currently only) adoption point is <code>sa_vec_u8_extend_packed</code> in
+<code>sa_std/collections/vec/vec_packed.sla</code>, which fills a freshly grown region of a
+packed byte vector — the path slaredis uses to append socket reads to a connection buffer.
+Its per-byte fill loop was replaced by one <code>PTR_MEMCPY_BLOCK</code>; growth, length
+bookkeeping and return semantics are unchanged.</p>
+<p>Measured on the adoption, same machine, interleaved A/B runs:</p>
+<ul>
+<li><strong>Operation level:</strong> 10,000 extends of 8 KiB each (81.92 MB total):
+0.37 s before, 0.08 s after (medians of three paired runs) — <strong>4.6×</strong>,
+including vector growth overhead. A native C reference for the pure copy alone measured
+59× (byte loop vs libc <code>memcpy</code>); the two figures are different measures and
+are not interchangeable.</li>
+<li><strong>End to end:</strong> slaredis at 50 clients showed median changes of
++5.4% (SET) and +3.7% (GET), inside a ±10% run-to-run swing — <strong>no significant
+end-to-end gain is claimed</strong>. The primitive is a real per-operation win; whether it
+shows end to end depends on how much of the workload is bulk copying.</li>
+<li><strong>Correctness gates:</strong> RESP replies byte-identical before and after
+(713-byte captured sequence, <code>cmp</code> clean); the acceptance suites' failure
+name sets are unchanged (empty on both sides, compared name by name, not by count).</li>
+</ul>
+<div class="lang-switch" style="margin:16px 0 8px;font-size:13px;"><a href="../../cn/content/03_sa_asm/11_memcpy.html">中文版</a></div>
+<footer class="copyright">© 2026 layola13 · SA / SLA Help Documentation · Please credit the source when reposting<br>The SA compiler (<a href="https://github.com/layola13/sci">sci</a>) is released under the Apache License 2.0, with copyright held by the authors listed in NOTICE; the plugins and upstream components mentioned in this documentation remain under their respective original licenses.</footer>
+</body>
+</html>

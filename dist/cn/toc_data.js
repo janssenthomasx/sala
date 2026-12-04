@@ -438,6 +438,11 @@ var TOC = [
     "t": "直出汇编（asm）后端",
     "f": "content/03_sa_asm/10_asm_backend.html",
     "c": []
+   },
+   {
+    "t": "memcpy：整块拷贝原语",
+    "f": "content/03_sa_asm/11_memcpy.html",
+    "c": []
    }
   ]
  },

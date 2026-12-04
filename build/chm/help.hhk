@@ -116,6 +116,7 @@
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="bitwise"><param name="Local" value="../dist/content/24_sa2/03_examples.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="blast radius"><param name="Local" value="../dist/content/23_playground_os/02_security.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="blob"><param name="Local" value="../dist/content/10_db/03_api.html"></OBJECT>
+<LI> <OBJECT type="text/sitemap"><param name="Name" value="block copy"><param name="Local" value="../dist/content/03_sa_asm/11_memcpy.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="block_on"><param name="Local" value="../dist/content/02_sla_lang/09_async.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="blueprint"><param name="Local" value="../dist/content/01_overview/24_sapy_blueprint.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="bones"><param name="Local" value="../dist/content/01_overview/21_sax3d_whitepaper.html"></OBJECT>
@@ -144,6 +145,7 @@
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="build_freebsd.sh"><param name="Local" value="../dist/content/13_build/04_freebsd.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="buildroot"><param name="Local" value="../dist/content/23_playground_os/01_overview.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="built-in shim"><param name="Local" value="../dist/content/12_vm/04_ffi_bridge.html"></OBJECT>
+<LI> <OBJECT type="text/sitemap"><param name="Name" value="bulk copy"><param name="Local" value="../dist/content/03_sa_asm/11_memcpy.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="bun"><param name="Local" value="../dist/content/15_sa2c/06_perf.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="Bun compatibility"><param name="Local" value="../dist/content/05_plugins/19_bun.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="BUN_ macros"><param name="Local" value="../dist/content/05_plugins/19_bun.html"></OBJECT>
@@ -539,6 +541,7 @@
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="llvm"><param name="Local" value="../dist/content/05_plugins/17_bc2sa.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="LLVM bitcode"><param name="Local" value="../dist/content/09_rust_compare/07_rosetta_bc2sa.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="llvm-14-dev"><param name="Local" value="../dist/content/13_build/02_linux_windows.html"></OBJECT>
+<LI> <OBJECT type="text/sitemap"><param name="Name" value="llvm.memcpy"><param name="Local" value="../dist/content/03_sa_asm/11_memcpy.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="loans"><param name="Local" value="../dist/content/20_jihoo/03_borrow_drop_speed.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="localhost"><param name="Local" value="../dist/content/05_plugins/15_http_server.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="lock"><param name="Local" value="../dist/content/02_sla_lang/11_reversed_mutability.html"></OBJECT>
@@ -569,6 +572,8 @@
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="mathematics"><param name="Local" value="../dist/content/01_overview/20_biochem_education_language.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="matmul"><param name="Local" value="../dist/content/09_rust_compare/09_performance.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="maturity"><param name="Local" value="../dist/content/02_sla_lang/10_maturity.html"></OBJECT>
+<LI> <OBJECT type="text/sitemap"><param name="Name" value="MEMCP"><param name="Local" value="../dist/content/03_sa_asm/11_memcpy.html"></OBJECT>
+<LI> <OBJECT type="text/sitemap"><param name="Name" value="memcpy"><param name="Local" value="../dist/content/03_sa_asm/11_memcpy.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="memory model"><param name="Local" value="../dist/content/17_rust_beginners/08_engineering.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="memory safety guarantees"><param name="Local" value="../dist/content/09_rust_compare/03_ownership.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="memory_addr"><param name="Local" value="../dist/content/24_sa2/01_overview.html"></OBJECT>
@@ -709,6 +714,7 @@
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="PsaVal"><param name="Local" value="../dist/content/01_overview/24_sapy_blueprint.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="pthread"><param name="Local" value="../dist/content/15_sa2c/04_extern.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="pthread_*"><param name="Local" value="../dist/content/12_vm/04_ffi_bridge.html"></OBJECT>
+<LI> <OBJECT type="text/sitemap"><param name="Name" value="PTR_MEMCPY_BLOCK"><param name="Local" value="../dist/content/03_sa_asm/11_memcpy.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="PTY"><param name="Local" value="../dist/content/01_overview/08_cxu_rewrite_roadmap.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="pub"><param name="Local" value="../dist/content/09_rust_compare/06_surface_compat.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="pub fn"><param name="Local" value="../dist/content/17_rust_beginners/07_modules_async.html"></OBJECT>
@@ -750,6 +756,7 @@
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="rem"><param name="Local" value="../dist/content/15_sa2c/03_semantics.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="remaining issues"><param name="Local" value="../dist/content/03_sa_asm/07_sab_parity.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="rendering"><param name="Local" value="../dist/content/05_plugins/07_wgpu.html"></OBJECT>
+<LI> <OBJECT type="text/sitemap"><param name="Name" value="rep movsb"><param name="Local" value="../dist/content/03_sa_asm/11_memcpy.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="Replication"><param name="Local" value="../dist/content/06_stdlib/23_unreal_net_census.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="RESP"><param name="Local" value="../dist/content/01_overview/11_sardis_roadmap.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="Responses"><param name="Local" value="../dist/content/01_overview/06_scodex_mini.html"></OBJECT>
@@ -1064,6 +1071,7 @@
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="Vec 8-byte slots"><param name="Local" value="../dist/content/17_rust_beginners/08_engineering.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="vec method"><param name="Local" value="../dist/content/24_sa2/03_examples.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="Vec&lt;u8&gt;"><param name="Local" value="../dist/content/06_stdlib/27_bytes.html"></OBJECT>
+<LI> <OBJECT type="text/sitemap"><param name="Name" value="vec_packed"><param name="Local" value="../dist/content/03_sa_asm/11_memcpy.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="verification"><param name="Local" value="../dist/content/15_sa2c/05_verify.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="verify"><param name="Local" value="../dist/content/10_db/02_cli.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="Verse"><param name="Local" value="../dist/content/01_overview/17_verse_game_profile.html"></OBJECT>

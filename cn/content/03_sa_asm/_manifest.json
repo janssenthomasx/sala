@@ -161,6 +161,22 @@
         "发射器上限"
       ],
       "parent": null
+    },
+    {
+      "id": "memcpy-primitive",
+      "title": "memcpy：整块拷贝原语",
+      "file": "11_memcpy.html",
+      "keywords": [
+        "memcpy",
+        "MEMCP",
+        "bulk copy",
+        "PTR_MEMCPY_BLOCK",
+        "llvm.memcpy",
+        "rep movsb",
+        "vec_packed",
+        "block copy"
+      ],
+      "parent": null
     }
   ]
 }

@@ -438,6 +438,11 @@ var TOC = [
     "t": "The Direct-Assembly (asm) Backend",
     "f": "content/03_sa_asm/10_asm_backend.html",
     "c": []
+   },
+   {
+    "t": "memcpy: The Bulk-Copy Primitive",
+    "f": "content/03_sa_asm/11_memcpy.html",
+    "c": []
    }
   ]
  },

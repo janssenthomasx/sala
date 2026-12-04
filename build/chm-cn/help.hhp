@@ -89,6 +89,7 @@ Default Font=微软雅黑,9,0
 ../../dist/cn/content/03_sa_asm/08_sab_whitepaper.html
 ../../dist/cn/content/03_sa_asm/09_ownership_transfer.html
 ../../dist/cn/content/03_sa_asm/10_asm_backend.html
+../../dist/cn/content/03_sa_asm/11_memcpy.html
 ../../dist/cn/content/04_cli/01_overview.html
 ../../dist/cn/content/04_cli/02_init.html
 ../../dist/cn/content/04_cli/03_check.html
