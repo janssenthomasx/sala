@@ -115,7 +115,29 @@ resulting scopes. A program that would need a written lifetime to be
 accepted by rustc is outside the subset and is rejected, not silently
 reinterpreted.</p>
 
-<h2>3. How constructs lower</h2>
+<h2>3. Modules, imports, and the manifest: Rust's own</h2>
+
+<p>Imports and exports use Rust's native forms, unchanged:
+<code>mod</code> declares a module, with Rust's file layout
+(<code>foo.rs</code> or <code>foo/mod.rs</code> beside the crate
+root); <code>use</code> brings names into scope, including
+<code>pub use</code> re-exports and <code>as</code> renames; and
+<code>pub</code> / <code>pub(crate)</code> govern visibility. (Rust's
+keyword is <code>use</code> — there is no <code>using</code>.)
+Resolution is by name and path, in the same spirit as the marker
+bounds: no import machinery beyond what a subset program can
+name.</p>
+
+<p>The project manifest is a <code>Cargo.toml</code>, read by the
+rust2asm driver itself (package name, edition); compiling an
+<code>.rsa</code> project invokes neither cargo nor rustc. What the
+manifest cannot do is pull in external crates: a
+<code>[dependencies]</code> entry naming a crate outside the house
+standard surface is rejected loudly, like every out-of-subset
+construct. Multi-file module trees land with the M2 type surface;
+the M1 preview programs are single-file.</p>
+
+<h2>4. How constructs lower</h2>
 
 <p>Each <code>fn</code> becomes a same-named SLA function; scalar types
 map directly, <code>String</code> lands on SLA's <code>Str</code>, and

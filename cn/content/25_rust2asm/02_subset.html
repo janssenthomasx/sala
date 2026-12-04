@@ -101,7 +101,23 @@ rust2asm 下降到 SLA/SA，由 SA Referee 在下降后的形态上证明同样�
 Referee 核查由此得到的作用域。一个需要写出生命周期才能被 rustc
 接受的程序在子集之外，会被拒绝，不会被静默换义。</p>
 
-<h2>3. 构造如何下降</h2>
+<h2>3. 模块、导入与清单：就是 Rust 的原生形</h2>
+
+<p>导入与导出用 Rust 的原生形，不改动：<code>mod</code> 声明模块，
+文件布局按 Rust 的规矩（crate 根旁的 <code>foo.rs</code> 或
+<code>foo/mod.rs</code>）；<code>use</code> 把名字引入作用域，含
+<code>pub use</code> 再导出与 <code>as</code> 改名；可见性由
+<code>pub</code> / <code>pub(crate)</code> 管。（Rust 的关键字是
+<code>use</code>——没有 <code>using</code>。）解析按名字与路径，
+与标记 bound 同一精神：不设子集程序叫不出名字的导入机器。</p>
+
+<p>工程清单就是 <code>Cargo.toml</code>，由 rust2asm 驱动自己读
+（包名、edition）；编一个 <code>.rsa</code> 工程既不调用 cargo
+也不调用 rustc。清单做不到的是拉外部 crate：<code>[dependencies]</code>
+里点名自家标准面之外的 crate，按子集外构造响亮拒绝。多文件模块
+树随 M2 类型面落地；M1 预览程式都是单文件。</p>
+
+<h2>4. 构造如何下降</h2>
 
 <p>每个 <code>fn</code> 成为同名 SLA 函数；标量类型直映，
 <code>String</code> 落 SLA 的 <code>Str</code>，<code>Vec&lt;T&gt;</code>
