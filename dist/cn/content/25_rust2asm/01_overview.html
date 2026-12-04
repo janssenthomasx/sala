@@ -17,7 +17,10 @@ rustc、不经 LLVM。</strong>它自带手写解析器，把 <code>.rsa</code>
 <code>.rsa</code> 程序永不调用 rustc；前端本身是一个独立二进制，
 只用 stable 版 Rust 工具链构建一次（本线只许 stable：不用 nightly
 rustc、不用 <code>-Z</code> 旗标、不用 nightly-only 特性与
-crate）。</p>
+crate）。基础语法就是原生 Rust，不改动：子集由它去掉什么来
+定义——首要是宏系统——再加一小份具名的特殊形，绝不靠改语法。
+解析器的基础语法若在这些具名例外之外偏离 Rust，即缺陷，不是
+特性。</p>
 
 <h2>1. 为什么要有这条线</h2>
 

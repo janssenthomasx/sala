@@ -18,7 +18,12 @@ direct-assembly path, with the SA Referee checking ownership exactly as
 it does for every other frontend. Compiling an <code>.rsa</code> program
 never invokes rustc; the frontend is a standalone binary, itself built
 once with the stable Rust toolchain (the line is stable-only: no nightly
-rustc, no <code>-Z</code> flags, no nightly-only features or crates).</p>
+rustc, no <code>-Z</code> flags, no nightly-only features or crates).
+The basic syntax is native Rust, unchanged: the subset is defined by
+what it leaves out — above all the macro system — and by a small,
+named set of special forms, never by altered syntax. Any place the
+parser's basic syntax deviates from Rust's beyond those named
+exceptions is a defect, not a feature.</p>
 
 <h2>1. Why this line exists</h2>
 
