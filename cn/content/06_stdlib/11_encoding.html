@@ -65,6 +65,18 @@
 <p>前置条件：要测后端发射的解析速度，须先用 SA/SLA 写一个源级 JSON 解析器（当前不存在；移植在 CB 队列里，63 段），落地前不预支 asm 路结论。本节只裁 parse-dom（mode 0）；扫描模式（mode 2/3）的改动效果不在本节裁定范围内。</p>
 <p>出处：复测报告 <code>RESULT-SEG60-REBENCH.md</code>（sci-jsonbench 树 <code>experiments/asm_exp/</code>），原始数据 <code>experiments/asm_exp/json_bench/results_rebench/bench.json</code>；初测 LLVM 路 <code>RESULT-SEG60-BENCH.md</code>、asm 路 <code>RESULT-SEG60-BENCH-ASM.md</code>（两份报告第 5 节已如实登记口径边界）；中继 muse 33752（LLVM 路 2.35–2.51 倍）、33759（asm 路数字与口径注记）、33778（asm 路奖励撤销）。</p>
 
+<h3>2026-12-05 续：SA 源级解析器落地并入 sci main，对手改定为 sonic</h3>
+<p>上文「树里没有 SA 源级 JSON 解析器」的前提已于本日解除。CB 63 段写出纯 SLA 源级 parse-dom 解析器 <code>sa_std/encoding/json_dom_sa.sla</code>（427 行 SLA，展开 3,582 行 SA），计时区内不再有 Zig 归档函数；已随合并提交 <code>341fec53</code> 进入 sci main（2026-12-05，用户裁定推送；推送前金丝雀 12/13 绿，唯一红格 wasm fib 为盒上工具链存量问题——合并对 pthread 宿主文件与 wasm 构建步零改动，已另行登记后续修复）。63 段途中还补齐了 asm 发射器的 PTR_WRITE_U64 等四条内建展开；62 段的两处缺陷（zigcc 驱动中间文件名被拒、spawn42 在 asm 路 rc=17）已修复并入 main，合并金丝雀 exe 格复证通过。</p>
+<p>主会话独立复验（2026-12-05，25027 单机同场，隔离 HOME、冷缓存，中位数 of 3，iters=10；四项校验和与规范值逐一一致）。对手口径按用户裁定改定：真正的标杆是 Go + sonic（字节跳动 SIMD JSON 库，v1.15.5），不是 Go 标准库。</p>
+<table>
+<tr><th>语料</th><th>SA 源解析器 asm 路 (MB/s)</th><th>SA 源解析器 LLVM 路 (MB/s)</th><th>Go + sonic (MB/s)</th><th>Go 标准库 (MB/s)</th></tr>
+<tr><td>objarr_1m</td><td>33.3</td><td>79.0</td><td>43.3</td><td>16.5</td></tr>
+<tr><td>objarr_10m</td><td>33.5</td><td>81.3</td><td>44.2</td><td>17.7</td></tr>
+<tr><td>deep_1m</td><td>19.8</td><td>46.0</td><td>27.8</td><td>12.4</td></tr>
+<tr><td>strings_1m</td><td>112.4</td><td>168.2</td><td>337.4</td><td>92.5</td></tr>
+</table>
+<p>结论口径：SA 源解析器经 asm 路对 Go 标准库四项全胜（1.2–2.0 倍）——这是算法形态（编译期特化解析器对通用反射解析）的胜利，不等于 asm 发射器本身胜过 Go 编译器（同一份 SA 源经 LLVM 路快约 2.5 倍）。对 sonic：asm 路四项皆负（0.33–0.77 倍，strings 差距最大，sonic 的 SIMD 字符串扫描占优），LLVM 路胜三项、strings 负（0.50 倍）。新验收线（2026-12-05 用户立为独立目标）：先 LLVM 路四项追平 sonic，再 asm 路四项追平，打平算赢；CB 65 段以 SWAR 逐字扫描（一次 8 字节）攻 strings 进行中。</p>
+
 <h2>text/regex.sai</h2>
 <table>
 <tr><th>签名</th><th>说明</th></tr>
