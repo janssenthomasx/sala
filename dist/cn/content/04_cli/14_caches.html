@@ -25,7 +25,7 @@
 后半部分是<strong>根治路线</strong>——让工具链自己判定缓存是否陈旧，而不是靠人判读。
 每处根治落地后，对应的绕行内容即可删除（见「维护约定」）。</p>
 
-<p><strong>通则：</strong>验证任何编译器或插件改动之前，先清下面全部六个缓存面。
+<p><strong>通则：</strong>验证任何编译器或插件改动之前，先清下面全部八个缓存面。
 门禁或金丝雀结果与树的状态矛盾时，清缓存是调查的第一步，不是最后手段。
 清缓存永远安全——所有缓存都会再生，唯一代价是重编时间。</p>
 
@@ -40,9 +40,11 @@
 <tr><td><code>zig build</code> 0 秒退出、什么都不重编；<code>.so</code> 约 129 MB</td><td>#3 构建图缓存（Debug 配置被记住）</td></tr>
 <tr><td><code>zig build test</code> rc=0 但日志为空</td><td>陷阱「<code>zig build test</code> 缓存成功运行」</td></tr>
 <tr><td>改了 <code>sa_std/*.sa</code>，静态库行为没变</td><td>陷阱「<code>sa-std-static</code> 归档新鲜度」</td></tr>
+<tr><td>改了 std 导入展开行为，构建仍跳过本应重做的工作</td><td>#7 std-flatten 缓存</td></tr>
+<tr><td>改了包树或 std 树内容，工程构建键仍命中旧产物</td><td>#8 tree-digest 缓存</td></tr>
 </table>
 
-<h2>六个缓存面</h2>
+<h2>八个缓存面</h2>
 <p>「状态」列：<span class="badge manual">需手动</span> 表示仍须按本表清理；根治落地后改为 <span class="badge fixed">已根治（版本）</span>。</p>
 <table>
 <tr><th>#</th><th>缓存</th><th>位置</th><th>键</th><th>失效方式</th><th>清理</th><th>状态</th></tr>
@@ -80,7 +82,65 @@
 <td><code>build-exe</code> 回放旧编译器留下的陈旧 <code>artifact.sa.bc</code>——
 曾让健康树上的金丝雀格子假红一整天。</td>
 <td>金丝雀或门禁运行前，删 demo / 工程目录内的 <code>.sa_cache</code>。</td><td><span class="badge manual">需手动</span></td></tr>
+<tr><td>7</td><td>std-flatten 缓存（宿主侧 warm 缓存）</td><td><code>~/.cache/sa/std-flatten/v1</code>（<code>expanded/</code> 产物 + <code>verdicts/</code> 空标记文件；可由 <code>$SA_STD_FLATTEN_CACHE_DIR</code> / <code>$XDG_CACHE_HOME</code> 改道）</td><td>stream 哈希 + pipeline tag + 编译器版本串；<strong>无旁路</strong>——<code>--no-incremental</code> 不管它，<code>sa cache clean</code> 不清它</td><td>陈旧条目会让新鲜构建跳过本应重做的工作。</td><td>删解析出的缓存根（默认 <code>~/.cache/sa/std-flatten/v1</code>）。</td><td><span class="badge manual">需手动</span></td></tr>
+<tr><td>8</td><td>tree-digest 缓存（宿主侧 warm 缓存）</td><td><code>~/.cache/sa/tree-digest/v1</code>（可由 <code>$SA_TREE_DIGEST_CACHE_DIR</code> / <code>$XDG_CACHE_HOME</code> 改道）</td><td>只靠 magic 字符串 <code>"sa-tree-digest-v1"</code>，<strong>无编译器版本成分</strong>；<code>--no-incremental</code> 不管它，<code>sa cache clean</code> 不清它</td><td>陈旧摘要直接污染面 C(b) 的工程构建键，命中 / 未命中判定出错。</td><td>删解析出的缓存根（默认 <code>~/.cache/sa/tree-digest/v1</code>）。</td><td><span class="badge manual">需手动</span></td></tr>
 </table>
+
+<h2>印戳：缓存键里的编译器身份</h2>
+<p>缓存键里有没有编译器身份，决定了换了编译器之后缓存会不会自己失效。本章开篇说各缓存「不含编译器或插件版本」——那句话不是笼统的感慨，逐面核对之后，情形分成三档：有的面完全无戳，有的面戳是名义上的，有的面有版本串、但认不出是哪一次构建。本节只讲现状机制——戳是什么、在哪、怎么失效、时序如何；落地方案仍在下面「根治路线 §1」，不在这里重复。</p>
+
+<p>先定一个叫法。<strong>戳</strong>就是缓存键里的编译器版本成分：键混入了哪一次构建的身份，换了构建，键就变，旧条目自然失效。戳分三档：</p>
+<ul>
+<li><strong>无戳</strong>：键里只有源码侧的东西（路径、长度、内容哈希），编译器换成任何版本，键都不变。</li>
+<li><strong>名义戳</strong>：键里有个版本成分，但它不随构建变——版本号是写死的常量，同版本重编多少次，戳都一样。</li>
+<li><strong>有版本串、无构建身份</strong>：键里有编译器版本串，能区分 0.1.7 和 0.1.8，但区分不了同一版本号的两次构建。</li>
+</ul>
+
+<p>逐面现状如下（出处：--no-cache 统一契约 v2；sala 表号是本章「八个缓存面」表的编号）：</p>
+<table>
+<tr><th>契约面</th><th>sala 表</th><th>键里的戳</th><th>状态</th></tr>
+<tr><td>面 B 前端产物</td><td>#5、#2</td><td>Zig 戳 = key_version（=1）+ -Dversion（0.1.8，git tag 派生）；Rust 戳 = KEY_VERSION（=1）+ CARGO_PKG_VERSION，恒 0.1.0 永不随提交变</td><td>名义戳，实证失效（str-port p1，契约 §1.5 / §6.2）</td></tr>
+<tr><td>面 A 宏索引</td><td>#1</td><td>无戳。键 = 宏文件路径 + 长度 + 源码哈希，不含编译器分析版本</td><td>无戳</td></tr>
+<tr><td>面 C(a) 构建图 reachable.plan</td><td>#1 同目录 .sla-cache</td><td>无戳（与面 A 共用目录，各有独立守卫，契约 §8）</td><td>无戳</td></tr>
+<tr><td>面 C(b) 工程构建键</td><td>#4、#6</td><td>含版本串 + 源路径 + 语义 flags + std 树摘要（sa-build-cache-v2）；只认版本串不认构建</td><td>有版本串，无构建身份</td></tr>
+<tr><td>面 D test 产物</td><td>#4</td><td>同 #4</td><td>同上</td></tr>
+<tr><td>面 E Rust freshness</td><td>#5 同行（Zig / Rust 两实现）</td><td>与面 B 同款名义戳；另有一处口径差：Rust 环境变量关读又关写，Zig 标志关读、保留写回（契约 §3 规则 2）</td><td>名义戳</td></tr>
+<tr><td>面 F std-flatten</td><td>新增 #7</td><td>键含编译器版本串 cacheCompilerVersion()（incr_verify.zig:132,142），低风险；但无旁路</td><td>有版本串，无旁路</td></tr>
+<tr><td>面 G tree-digest</td><td>新增 #8</td><td>键只靠 magic 字符串 "sa-tree-digest-v1"，无编译器版本成分；唯一高风险面；陈旧摘要直接污染面 C(b) 的工程构建键</td><td>无戳，高风险</td></tr>
+<tr><td>毗邻 SAB 管理路径</td><td>挂在 #2 / #5 下</td><td>路径 hash = Wyhash(0, 文件路径原文)，无版本、无选项、无内容；唯一兜底是写时字节比对</td><td>无戳</td></tr>
+<tr><td>毗邻 broker key_material</td><td>挂在 #2 下</td><td>opaque，不校验版本成分；构成待裁（契约 §3 规则 9、§7.2）</td><td>待裁</td></tr>
+<tr><td>毗邻 zig 全局缓存</td><td>表外注记</td><td>内容键控，同 zig 版本命中，风险低；--no-incremental 不禁它（契约 §1.8 / §3 规则 10）</td><td>内容键控</td></tr>
+</table>
+
+<p>三档怎么读。无戳的面（A、C(a)、G、SAB 管理路径）最直白：编译器改了，键不知道，旧条目继续命中。名义戳的面（B、E）最骗人：键里明明有个版本字段，看起来防了旧构建，实际上那个字段是常量——Zig 戳是 key_version（=1）加 -Dversion（0.1.8，git tag 派生），Rust 戳是 KEY_VERSION（=1）加 CARGO_PKG_VERSION（恒 0.1.0，永不随提交变）。str-port 的 p1 就是实证：checker 修复前编译的产物被反复命中，「已修复仍失败」（契约 §1.5、§6.2）。有版本串、无构建身份的面（C(b)、D、F）处在中间：发版能区分，重编不能——同一版本号的两次构建写同一个键。表 #5 行早已写明版本戳「不含构建身份」，说的就是这一档。</p>
+
+<p>排障时先看戳，再清缓存。修好的编译器看起来毫无效果，先问：这次构建走的是哪个面，那个面的键能不能看见这一次重编。无戳的面永远看不见——不清不算数；名义戳的面只在发版时看得见——同版本重编一样看不见；有版本串的面能看见发版、看不见重编。戳的三档就是通则「验证前先清全部缓存」的判据：面面都要清，但无戳与名义戳的面最先清、最不能省。</p>
+
+<p>戳在一次构建里走四拍。下表每拍标戳从哪来、进了哪个键、命中还是未命中：</p>
+<table>
+<tr><th>拍</th><th>发生什么</th><th>戳的角色</th><th>现况病灶</th></tr>
+<tr><td>1. 构建时（戳诞生）</td><td>编译器构建时注入身份</td><td>现况只有版本号：Zig 0.1.8、Rust 0.1.0；同版本重编戳不变</td><td>提案（契约 §7.3）：git 提交哈希构建时注入，无 git 时回退构建时间戳 + 警告；混入面 B1、SAB 管理路径、面 F 三处，Zig 与 Rust 同步改</td></tr>
+<tr><td>2. 编译时（戳进键）</td><td>各面把戳混入键</td><td>混入方式见上表「键里的戳」列</td><td>无戳的面（A、C(a)、G、SAB 路径）此拍无事发生——这正是病灶</td></tr>
+<tr><td>3. 查缓存（戳定命中）</td><td>键命中则 serve 旧产物，戳变则键变、未命中、重编</td><td>戳是命中判定的唯一依据</td><td>同版本重编戳不变，旧条目继续命中。实证：str-port p1；RESULT §5 毒 minim——毒 .bin 后无标志 serve 出 POISONED</td></tr>
+<tr><td>4. --no-cache 单次旁路（人工失效）</td><td>查找按 miss，不读；写回保留新鲜条目，与删目录冷跑等价</td><td>旁路不经过戳：不读就是不读，与戳变不变无关</td><td>旁路是单次人工失效，印戳是持久自动失效，两者不互相替代。边界：宿主开关未落地前，--no-cache 对面 F、面 G 不生效（契约 §3 规则 7），「一次关全」的宣称以此为界</td></tr>
+</table>
+
+<p>现况与提案对照如下。提案列的出处是契约 §7.3（长期版本戳）与「根治路线 §1」（缓存键加入工具链指纹）；「落地后状态」列是提案落地后，本章缓存表「状态」列应改成的值。</p>
+<table>
+<tr><th>面</th><th>现况戳成分</th><th>提案戳成分</th><th>落地后状态</th></tr>
+<tr><td>面 A（#1）</td><td>无戳</td><td>根治 §1：宏索引另加分析器版本</td><td>已根治（版本）</td></tr>
+<tr><td>面 B（#2、#5）</td><td>名义戳：0.1.8 / 恒 0.1.0</td><td>契约 §7.3：git 提交哈希混入戳（面 B1），Zig 与 Rust 同步</td><td>已根治（版本）</td></tr>
+<tr><td>面 C(a)（#1 同目录）</td><td>无戳</td><td>根治 §1：键加工具链 build-id</td><td>已根治（版本）</td></tr>
+<tr><td>面 C(b)、面 D（#4、#6）</td><td>版本串，无构建身份</td><td>根治 §1：键加工具链 build-id</td><td>已根治（版本）</td></tr>
+<tr><td>面 E（#5 同行）</td><td>同面 B 的名义戳</td><td>同面 B，Zig 与 Rust 同步</td><td>已根治（版本）</td></tr>
+<tr><td>面 F（#7）</td><td>版本串，无旁路</td><td>契约 §7.3：git 提交哈希混入戳（面 F）；宿主旁路开关（§3 规则 7）</td><td>已根治（版本）</td></tr>
+<tr><td>面 G（#8）</td><td>magic 字符串，无编译器版本成分</td><td>根治 §1：键加 build-id（覆盖扩至 #8）；宿主旁路开关（§3 规则 7）</td><td>已根治（版本）</td></tr>
+<tr><td>SAB 管理路径（挂 #2 / #5 下）</td><td>路径哈希，无版本</td><td>契约 §7.3：git 提交哈希混入戳</td><td>已根治（版本）</td></tr>
+<tr><td>broker key_material（挂 #2 下）</td><td>opaque，构成待裁</td><td>构成待裁（契约 §7.2）</td><td>待裁（状态列不改）</td></tr>
+<tr><td>zig 全局缓存（表外）</td><td>内容键控</td><td>不变：内容键控已够；--no-incremental 不禁它（§3 规则 10）</td><td>不变</td></tr>
+</table>
+
+<p>三件未定项，正文只标待裁，不替 muse 定：broker key_material 的构成（契约 §7.2；§3 规则 9 要求构成含编译器版本 + 命名空间 + 入口根 + 选项摘要，细节待裁）；写回口径之争（契约 §7.1：已落地的「关读、保留写回」与「禁用全部读 + 写」之争）；宿主开关形态（契约 §7.4：面 F、面 G 的旁路走宿主新开关，还是 --no-cache 到来时 env 覆盖根目录）。</p>
 
 <h2>清理清单</h2>
 <p>按顺序执行。只扫描插件树会漏掉插件树外 demo / 工程目录里的 <code>.sa_cache</code>（#6），
@@ -99,16 +159,18 @@ rm -rf ~/.cache/sa/frontend
 for r in "${ROOTS[@]}"; do
   find "$r" -type d -name .sa_cache -prune -exec rm -rf {} +
 done
+# 4. 宿主 warm 缓存（#7 #8）：默认路径如下；设了 SA_STD_FLATTEN_CACHE_DIR / SA_TREE_DIGEST_CACHE_DIR / XDG_CACHE_HOME 的机器改删解析出的根
+rm -rf ~/.cache/sa/std-flatten/v1 ~/.cache/sa/tree-digest/v1
 
-# 4. 重建并安装：构建环境去掉 SA_PLUGIN_DEV（#3）
+# 5. 重建并安装：构建环境去掉 SA_PLUGIN_DEV（#3）
 (cd "$PLUGIN" &amp;&amp; env -u SA_PLUGIN_DEV sa plugin install --dev .)
 
-# 5. 装机确认（见同族陷阱第 1 条）：已装 .so 的 mtime / 大小已变，
+# 6. 装机确认（见同族陷阱第 1 条）：已装 .so 的 mtime / 大小已变，
 #    且本轮新引入的字符串字面量能在 .so 内 grep 命中
 ls -l "$HOME/.local/share/sa_plugins/installed/"
 grep -c "&lt;本轮新增的字符串&gt;" "$HOME/.local/share/sa_plugins/installed/&lt;插件 .so&gt;"
 
-# 6. 运行：运行环境需要 SA_PLUGIN_DEV=1；独立版 CLI 另加新鲜度开关（#5）
+# 7. 运行：运行环境需要 SA_PLUGIN_DEV=1；独立版 CLI 另加新鲜度开关（#5）
 SA_PLUGIN_DEV=1 SLA_NO_FRESHNESS_CACHE=1 &lt;你的命令&gt;</code></pre>
 
 <h2>同族陷阱（同属静默陈旧）</h2>
@@ -155,8 +217,8 @@ SA_PLUGIN_DEV=1 SLA_NO_FRESHNESS_CACHE=1 &lt;你的命令&gt;</code></pre>
 <h3>1. 缓存键加入工具链指纹</h3>
 <p>编译器与插件在构建时嵌入 build-id（例如 git 提交号 + dirty 标记，或 <code>.so</code> 哈希）。
 所有缓存键改为「源码哈希 + 工具链 build-id」，宏索引另加分析器版本。换了编译器，缓存自动失效。</p>
-<p><strong>覆盖：</strong>#1、#2、#4、#5、#6。<strong>验收：</strong>重编插件后，未改动的源码首次编译必然未命中缓存。
-<strong>落地后可删：</strong>通则中的「验证前先清全部缓存」、症状速查前三行、清理清单步骤 1–3 的大部分。</p>
+<p><strong>覆盖：</strong>#1、#2、#4、#5、#6、#7、#8。<strong>验收：</strong>重编插件后，未改动的源码首次编译必然未命中缓存。
+<strong>落地后可删：</strong>通则中的「验证前先清全部缓存」、症状速查前三行、清理清单步骤 1–4 的大部分。</p>
 
 <h3>2. 统一的缓存命令</h3>
 <table>
