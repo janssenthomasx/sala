@@ -76,6 +76,16 @@
 <tr><td>strings_1m</td><td>112.4</td><td>168.2</td><td>337.4</td><td>92.5</td></tr>
 </table>
 <p>结论口径：SA 源解析器经 asm 路对 Go 标准库四项全胜（1.2–2.0 倍）——这是算法形态（编译期特化解析器对通用反射解析）的胜利，不等于 asm 发射器本身胜过 Go 编译器（同一份 SA 源经 LLVM 路快约 2.5 倍）。对 sonic：asm 路四项皆负（0.33–0.77 倍，strings 差距最大，sonic 的 SIMD 字符串扫描占优），LLVM 路胜三项、strings 负（0.50 倍）。新验收线（2026-12-05 用户立为独立目标）：先 LLVM 路四项追平 sonic，再 asm 路四项追平，打平算赢；CB 65 段以 SWAR 逐字扫描（一次 8 字节）攻 strings 进行中。</p>
+<h3>2026-12-05 续二：seg-65 落地 sci main，阶段一（LLVM 追平 sonic）达成</h3>
+<p>CB seg-65（SWAR 逐字扫描）已合入 sci main 5dfcaa76：纯 SLA 内以 u64 逐字掩码扫描字符串（引号、反斜杠、控制字节一次标记），skip_ws 同步逐字化，计时路径仍为 SA 源解析器、无新 extern。主会话独立复测（2026-12-05 19:29，25027 同场交错、中位数 of 5、iters=10，四项校验和与规范值逐一一致）：</p>
+<table>
+<tr><th>语料</th><th>asm 路 (MB/s)</th><th>LLVM 路 (MB/s)</th><th>Go + sonic (MB/s)</th><th>Go 标准库 (MB/s)</th></tr>
+<tr><td>objarr_1m</td><td>23.5</td><td>50.4</td><td>21.3</td><td>11.5</td></tr>
+<tr><td>objarr_10m</td><td>24.6</td><td>77.6</td><td>27.7</td><td>10.6</td></tr>
+<tr><td>deep_1m</td><td>11.7</td><td>25.3</td><td>19.7</td><td>7.1</td></tr>
+<tr><td>strings_1m</td><td>57.9</td><td>165.4</td><td>157.2</td><td>41.2</td></tr>
+</table>
+<p>结论：LLVM 路四项全部 ≥ sonic（2.37 / 2.80 / 1.28 / 1.05 倍），阶段一达成；strings 的 1.05 倍与 CB 自测的干净窗口比值（354.6 对 337.4）一致。本轮复测时盒上多线并行、负载偏高，四方绝对值普遍压低，故以同场比值为准。asm 路同期仅 objarr_1m 一项越过 sonic，其余三项仍负（0.89 / 0.59 / 0.37 倍）——阶段二（asm 追平）的杠杆不在解析算法而在发射器：CB seg-70 以活跃分析栈槽复用加冗余 load/store 消除攻之，进行中。</p>
 
 <h2>text/regex.sai</h2>
 <table>
