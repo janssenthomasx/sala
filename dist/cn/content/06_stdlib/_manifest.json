@@ -177,7 +177,10 @@
         "regex",
         "正则",
         "序列化",
-        "writer"
+        "writer",
+        "sonic",
+        "swar",
+        "seg-65"
       ],
       "parent": "overview"
     },
