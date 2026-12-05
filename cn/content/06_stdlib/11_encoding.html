@@ -51,6 +51,20 @@
 须走 i64 / 原文路径）。stringify 对 <code>.number_string</code> 逐字回写，故
 <strong>解析 → 回写对任意大整数无损</strong>。</p>
 
+<h2>parse-dom 性能口径（2026-12-05 复测）</h2>
+<p>parse-dom 胜 Go 是 Zig 编译的 <code>libsa_std</code> 归档的性质，<strong>不是后端对比</strong>。复测（2026-12-05，25027 单机同窗，旧归档 / 新归档 / Go 三方对跑，中位数 of 3，iters=10）：新归档 parse-dom 对 Go parse 为 <strong>2.34–2.53 倍</strong>，四语料校验和与 Go 逐一相同。</p>
+<table>
+<tr><th>语料</th><th>新归档 parse-dom (MB/s)</th><th>旧归档 parse-dom (MB/s)</th><th>Go parse (MB/s)</th><th>新/Go</th><th>旧/Go</th><th>新/旧</th><th>校验和一致</th></tr>
+<tr><td>objarr_1m</td><td>42.17</td><td>40.58</td><td>16.98</td><td>2.48×</td><td>2.39×</td><td>1.04×</td><td>是（336700958）</td></tr>
+<tr><td>objarr_10m</td><td>42.45</td><td>44.28</td><td>18.15</td><td>2.34×</td><td>2.44×</td><td>0.96×</td><td>是（31497251390）</td></tr>
+<tr><td>deep_1m</td><td>29.96</td><td>35.78</td><td>11.86</td><td>2.53×</td><td>3.02×</td><td>0.84×</td><td>是（802889824）</td></tr>
+<tr><td>strings_1m</td><td>216.93</td><td>189.08</td><td>92.76</td><td>2.34×</td><td>2.04×</td><td>1.15×</td><td>是（10639211）</td></tr>
+</table>
+<p>为什么不是后端对比：计时入口是归档内的 Zig 导出函数 <code>sa_json_bench_run</code>（<code>src/runtime/sa_std/json_bench.zig</code> 第 121 行），计时区代码 100% 是 Zig 源码（<code>json_bench.zig</code>、<code>json_node.zig</code>、<code>json_dom_fast.zig</code>、<code>json.zig</code>、<code>json_scan.zig</code> 与 Zig 标准库 <code>std.json</code>），由 <code>zig build sa-std-static -Doptimize=ReleaseFast</code>（Zig 0.17.1）一次编译进 <code>libsa_std.a</code>，与用哪个 sci 后端构建驱动无关。驱动壳（<code>sa/&lt;corpus&gt;.sa</code>）全文只有 4 次 <code>@extern call @sa_json_bench_run</code>，计时区内一行 sci 发射的代码都没有。LLVM 路与 asm 路两轮测的是同一份归档，数字接近是算术必然，不构成任何后端结论。</p>
+<p>不许写的两句：<strong>（1）「对旧码约 6 倍提升」——假象，不成立。</strong>同机复测新/旧归档为 1.04 / 0.96 / 0.84 / 1.15 倍（strings +15%、deep −16%、objarr 两语料 ±4% 噪声内），有涨有跌，谈不上数量级提升；此前 6.54 / 6.37 / 5.28 / 34.55 的旧码基线是在另一台机器（25024）上测得，在本机复现不出，作为基线无效。附带事实：旧归档在本机同样以 2.04–3.02 倍胜 Go——「sa 胜 Go」这条验收线在 seg-58/60 之前就已经能过。<strong>（2）「asm 后端发射的 JSON 解析代码与 LLVM 同速」——从未测过，也无从测起。</strong>树里根本没有 SA 源级 JSON 解析器可供后端发射（<code>sa_std/encoding/json.sai</code> 只是 @extern 声明，<code>json.sa</code> 是宏门面，<code>json.sla</code> 是常量加谓词；真正实现只在 Zig）。准确表述只能是：asm 路能完整构建 / 链接 / 运行一个内含该归档解析器的程序，成品速度不打折。asm 路一轮的数字（39.76 / 39.43 / 29.01 / 205.97 MB/s）事后查出驱动壳口径问题（zigcc 驱动损坏，spawn42 在 asm 路失败 rc=17），相关奖励已撤销；本复测以新 / 旧归档三方对跑为准，不再引用 asm 路数字作后端结论。</p>
+<p>前置条件：要测后端发射的解析速度，须先用 SA/SLA 写一个源级 JSON 解析器（当前不存在；移植在 CB 队列里，63 段），落地前不预支 asm 路结论。本节只裁 parse-dom（mode 0）；扫描模式（mode 2/3）的改动效果不在本节裁定范围内。</p>
+<p>出处：复测报告 <code>RESULT-SEG60-REBENCH.md</code>（sci-jsonbench 树 <code>experiments/asm_exp/</code>），原始数据 <code>experiments/asm_exp/json_bench/results_rebench/bench.json</code>；初测 LLVM 路 <code>RESULT-SEG60-BENCH.md</code>、asm 路 <code>RESULT-SEG60-BENCH-ASM.md</code>（两份报告第 5 节已如实登记口径边界）；中继 muse 33752（LLVM 路 2.35–2.51 倍）、33759（asm 路数字与口径注记）、33778（asm 路奖励撤销）。</p>
+
 <h2>text/regex.sai</h2>
 <table>
 <tr><th>签名</th><th>说明</th></tr>

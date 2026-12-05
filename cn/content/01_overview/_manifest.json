@@ -381,19 +381,17 @@
     },
     {
       "id": "zig-seal-rust-mainline",
-      "title": "SLA 编译器：Rust 版为唯一主线，Zig 版封存于 tag 0.1.9（2026-11-19）",
+      "title": "SLA 编译器：Zig 版与 Rust 版并行；封存的是 SAB（2026-12-05 更正）",
       "file": "23_zig_seal_rust_mainline.html",
       "keywords": [
         "Rust 版",
         "Zig 版",
-        "主线",
+        "并行",
+        "SAB",
         "封存",
-        "0.1.9",
-        "stage0",
-        "自举",
-        "插件",
+        "sab-sealed-2026-11-15",
         "双实现",
-        "裁定"
+        "更正"
       ],
       "parent": null
     },

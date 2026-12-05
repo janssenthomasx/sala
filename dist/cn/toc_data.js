@@ -114,7 +114,7 @@ var TOC = [
     "c": []
    },
    {
-    "t": "SLA 编译器：Rust 版为唯一主线，Zig 版封存于 tag 0.1.9（2026-11-19）",
+    "t": "SLA 编译器：Zig 版与 Rust 版并行；封存的是 SAB（2026-12-05 更正）",
     "f": "content/01_overview/23_zig_seal_rust_mainline.html",
     "c": []
    },
