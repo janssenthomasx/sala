@@ -1,0 +1,65 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Function Size Guard (--fn-size-*)</title>
+<link rel="stylesheet" href="../../assets/help.css">
+</head>
+<body class="topic">
+<div class="topic-header">Command-Line Reference &gt; Function Size Guard</div>
+<h1>Function Size Guard (<code>--fn-size-*</code>)</h1>
+
+<p>The compiler refuses a single function that grows too large after macro expansion, in three tiers: a hint, a warning, and a loud rejection. The guard landed in <code>sci</code> <code>e243c24d</code> (51d) with default tiers 2000 / 3000 / 5000; the error tier was later widened to 10000 by <code>b46679bc</code> (51d2) after a census of the live corpus. Current defaults are <strong>2000 info / 3000 warning / 10000 error</strong>. The guard runs on every compile and check path; there is no per-file or per-function whitelist and no runner backdoor.</p>
+
+<h2>What is counted</h2>
+<p>The unit is <strong>expanded instructions per function</strong>, not source lines. After the flattener finishes, each <code>function_sigs</code> entry spans <code>[entry_inst_idx, next_entry_inst_idx)</code> (the last function runs to <code>instructions.len</code>), including its own <code>func_decl</code> instruction. Macros, including <code>EXPAND</code>, are already expanded at this point, so a function built by mechanical repetition counts every repeated instruction. The check sits after <code>flattenFileWithContextAndPackages</code> returns and before <code>proof_elim</code>, content hashing, referee verification, and any backend emission: plain-text path in <code>src/cli/compile_core.zig</code> and <code>src/cli/check.zig</code>, fragment path in <code>src/cli/encode.zig</code>, <code>.sab</code> load path after load/prune. A per-file total instruction count is also measured (<code>FlattenResult.instructions.len</code>) but has no limit.</p>
+
+<p>A source-line count is a different check and is not part of this guard: the 51e file lint scans physical lines of <code>.sla</code> sources and is not shipped in the current toolchain.</p>
+
+<h2>The three tiers</h2>
+<table>
+<tr><th>Tier</th><th>Default threshold</th><th>Behaviour</th></tr>
+<tr><td>info</td><td>2000 instructions</td><td>Diagnostic printed; compilation continues.</td></tr>
+<tr><td>warning</td><td>3000 instructions</td><td>Diagnostic printed; compilation continues.</td></tr>
+<tr><td>error</td><td>10000 instructions</td><td>Loud rejection: <code>TrapReport</code> with <code>trap=FnSizeLimitExceeded</code>, <code>code=1063</code>, stable code <code>SA-FLAT-008</code>; exit code non-zero.</td></tr>
+</table>
+<p>Every tier diagnostic carries the function name, the actual size, the limit that fired, the effective three thresholds, and a repair hint. The error also emits a JSON trap report with the same fields (<code>trap</code>, <code>trap_code</code>, <code>function</code>, <code>message</code>).</p>
+
+<h2>Diagnostics, verbatim</h2>
+<p>Measured on a current-<code>main</code> build (<code>sci</code> <code>5fc28121</code>, guard acceptance 8 pass / 0 fail) with generated minim samples; the size is the expanded instruction count, so a sample generated with <code>N</code> expansions reports <code>N + 4</code> instructions.</p>
+<pre><code>$ sa check minim_info.sa
+fn-size-guard: info: function 'fnsize_minim' has 2104 instructions (limit 2000; effective thresholds info=2000/warn=3000/error=10000); split the function into smaller units, or replace mechanical repetition with a loop or a shared helper
+# rc 0 — info does not stop compilation
+
+$ sa check minim_warn.sa
+fn-size-guard: warning: function 'fnsize_minim' has 3104 instructions (limit 3000; effective thresholds info=2000/warn=3000/error=10000); split the function into smaller units, or replace mechanical repetition with a loop or a shared helper
+# rc 0 — warning does not stop compilation
+
+$ sa check minim_pass.sa
+fn-size-guard: warning: function 'fnsize_pass' has 9999 instructions (limit 3000; effective thresholds info=2000/warn=3000/error=10000); split the function into smaller units, or replace mechanical repetition with a loop or a shared helper
+# rc 0 — 9999 stays under the 10000 error tier
+
+$ sa check minim_error.sa
+error[FnSizeLimitExceeded]: fn-size-guard: error: function 'fnsize_huge' has 10001 instructions (limit 10000; effective thresholds info=2000/warn=3000/error=10000); split the function into smaller units, or replace mechanical repetition with a loop or a shared helper
+{"trap":"FnSizeLimitExceeded","trap_code":1063,"file":"experiments/asm_exp/fnsize/minim_error.sa","line":0,"source_line":0,"column":null,"source_text":null,"original_text":null,"bad_token":null,"context":[],"register":null,"registers":[],"expected_mask":null,"actual_mask":null,"expected_mask_name":null,"actual_mask_name":null,"upstream_loc":null,"function":"fnsize_huge","is_ffi_wrapper":null,"message":"fn-size-guard: error: function 'fnsize_huge' has 10001 instructions (limit 10000; effective thresholds info=2000/warn=3000/error=10000); split the function into smaller units, or replace mechanical repetition with a loop or a shared helper","hint":null}
+# rc 1 — error rejects the build</code></pre>
+
+<h2>Custom thresholds</h2>
+<p>Each tier can be overridden: <code>--fn-size-info N</code>, <code>--fn-size-warn N</code>, <code>--fn-size-error N</code> (the <code>=</code> form works too). Thresholds must be positive integers and strictly increasing (<code>info &lt; warn &lt; error</code>); an illegal value is rejected loudly and never falls back to the defaults:</p>
+<pre><code>$ sa check minim_custom.sa --fn-size-info=10 --fn-size-warn=50 --fn-size-error=100
+fn-size-guard: effective thresholds info=10/warn=50/error=100 (custom)
+error[FnSizeLimitExceeded]: fn-size-guard: error: function 'fnsize_custom' has 154 instructions (limit 100; effective thresholds info=10/warn=50/error=100); split the function into smaller units, or replace mechanical repetition with a loop or a shared helper
+# rc 1
+
+$ sa check minim_custom.sa --fn-size-error
+error[SA-CLI-024]: missing value after a --fn-size-* flag
+# --fn-size-error=0 reports SA-CLI-025 (non-positive); a non-increasing triple reports SA-CLI-026</code></pre>
+<p>Whenever any threshold differs from the default, the check first prints <code>fn-size-guard: effective thresholds info=.../warn=.../error=... (custom)</code> on the diagnostic stream, and every tier diagnostic carries the effective triple. There is no environment-variable backdoor: <code>FN_SIZE_*</code> variables are ignored (verified: with <code>FN_SIZE_ERROR=1</code> set, a 154-instruction function still compiles under the 10000 default).</p>
+
+<h2>History: why the error tier is 10000</h2>
+<p>The 51d defaults (2000 / 3000 / 5000) were fixed by the user on 2026-12-04 16:14 and deliberately not widened by the segment author. A census of the live corpus (4211 source files, 220015 functions) then found 113 functions over 2000, 54 over 3000, and <strong>26 legal functions over 5000</strong>, the largest at 44030 instructions (<code>deep_add_chain_sums_1000_terms</code>). The user ruled on 2026-12-04 17:47 to widen only the error tier: <strong>5000 &rarr; 10000</strong> (51d2, <code>b46679bc</code>); info and warning are unchanged. Under the 10000 default, 18 of the 26 pass and 8 remain over the limit; the 8 are classified with source-side rewrite advice in <code>experiments/asm_exp/RESULT-FNSIZE-GUARD-10K.md</code>. No whitelist or runner exemption was added.</p>
+
+<h2>Fixing an oversized function</h2>
+<p>Split the function into smaller units, or replace mechanical repetition with a loop or a shared helper — the diagnostic's own hint. The usual cause is a macro that stamps out the same body hundreds of times: the repetition is real code after expansion, so the fix is to restructure the source, not to raise the limit. Raising the limit with <code>--fn-size-error</code> is available for a genuine outlier, but the custom value is traced in every diagnostic, so a raised limit stays visible.</p>
+</body>
+</html>

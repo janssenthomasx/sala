@@ -196,6 +196,22 @@
         "canary"
       ],
       "parent": null
+    },
+    {
+      "id": "cli-fn-size-guard",
+      "title": "Function Size Guard (--fn-size-*)",
+      "file": "15_fn_size_guard.html",
+      "keywords": [
+        "fn-size-guard",
+        "FnSizeLimitExceeded",
+        "function size",
+        "--fn-size-error",
+        "--fn-size-warn",
+        "--fn-size-info",
+        "SA-FLAT-008",
+        "oversized function"
+      ],
+      "parent": "cli-overview"
     }
   ]
 }

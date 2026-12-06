@@ -488,6 +488,11 @@ var TOC = [
       "t": "sa sla skills and stability",
       "f": "content/04_cli/08_skills.html",
       "c": []
+     },
+     {
+      "t": "Function Size Guard (--fn-size-*)",
+      "f": "content/04_cli/15_fn_size_guard.html",
+      "c": []
      }
     ]
    },
