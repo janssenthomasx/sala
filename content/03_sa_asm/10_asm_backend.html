@@ -241,7 +241,7 @@ compile-time regression counts as a defect, on the same level as a wrong result.
 <li>压前端耗时；</li>
 <li>终局形态 = 单进程构建（组装与链接收进进程内，不再外挂 <code>as</code>/<code>ld</code> 子进程）。</li>
 </ol>
-<p>验收口径：与 TCC 在等价程序上同机交错中位数对拍，随既有「每语料报 asm 路耗时并与 LLVM 路对拍」的规矩一并报告；编译速度明显回退仍视为缺陷（与上文 standing rule 同）。达成线：关闭与 TCC 的差距 80% 以上即算追平达成——按上述基线折算，中型程序端到端 ≤ 约 40 ms、hello ≤ 约 20 ms（前提是 0.9 s 异常先消除）；优秀线：进入 10 ms 级。逐毫秒等于 TCC 不作要求。</p>
+<p>验收口径：与 TCC 在等价程序上同机交错中位数对拍，随既有「每语料报 asm 路耗时并与 LLVM 路对拍」的规矩一并报告；编译速度明显回退仍视为缺陷（与上文 standing rule 同）。阶段里程碑：里程碑一，关闭与 TCC 的差距 50%——按上述基线折算，中型程序端到端 ≤ 约 100 ms、hello ≤ 约 510 ms（hello 这一步主要靠消除约 0.9 s 异常）；里程碑二，关闭差距 60%——中型 ≤ 约 80 ms、hello ≤ 约 410 ms；终点达成线，关闭差距 80% 以上即算追平达成——中型 ≤ 约 40 ms、hello ≤ 约 20 ms；优秀线，进入 10 ms 级。逐毫秒等于 TCC 不作要求。</p>
 
 <p>Previous page: <a href="09_ownership_transfer.html">transfer: Visible Ownership Transfer</a>.</p>
 </body>
