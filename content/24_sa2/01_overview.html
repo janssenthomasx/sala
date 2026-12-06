@@ -150,7 +150,7 @@ import time, cached per module, while <code>sa_std</code>'s
 
 <h2>4. Status (2026-12-06)</h2>
 
-<p>2026-12-06 复核：冻结特性集已在 <code>sci</code> 分支 <code>sa2</code>（b74cfe6b）上全部实现并验证——展开器 sa2-expand-v19、单元测试 275/275、各特性定向验收套件全绿，含段 38–42 的 enum、match、Result、struct 方法与 trait 契约；加压梯子复现 31.92%。已知缺口在册：<code>-&gt; Result(ty)</code> 返回标注在发射的 SA 中被擦为载荷类型，调用方无法区分 Ok 与 Err，<code>?</code> 只对本地可证构造的 Result 成立；<code>@sa:</code> 块内绑定的名字不被作用域追踪，自动 <code>!</code> 对其暂停。后续卫生段（验收脚本仓相对化、<code>return Ok/Err</code> 形在 -&gt;Result 函数内改为具名响亮拒绝 ResultReturnNotPayload、<code>@sa:</code> 重绑外层受追踪名改为具名诊断 SaBlockNameNotTracked）已在本地完成，待独立复核后合入。</p>
+<p>2026-12-06 复核：冻结特性集已在 <code>sci</code> 分支 <code>sa2</code>（b74cfe6b）上全部实现并验证——展开器 sa2-expand-v19、单元测试 275/275、各特性定向验收套件全绿，含段 38–42 的 enum、match、Result、struct 方法与 trait 契约；加压梯子复现 31.92%。已知缺口在册：<code>-&gt; Result(ty)</code> 返回标注在发射的 SA 中被擦为载荷类型，调用方无法区分 Ok 与 Err，<code>?</code> 只对本地可证构造的 Result 成立；<code>@sa:</code> 块内绑定的名字不被作用域追踪，自动 <code>!</code> 对其暂停。后续卫生段（验收脚本仓相对化、<code>return Ok/Err</code> 形在 -&gt;Result 函数内改为具名响亮拒绝 ResultReturnNotPayload、<code>@sa:</code> 重绑外层受追踪名改为具名诊断 SaBlockNameNotTracked）已合入：小猫独立复核完成（2026-12-06 23:24），SG 四提交已推 <code>sci</code> 分支 <code>sa2</code> 到 77a31f47（N1 验收脚本仓相对化 d72e37f0、N2(a) ResultReturnNotPayload 具名拒绝 1a342a8e、N3 SaBlockNameNotTracked 具名诊断 12958418 与 77a31f47），Kit 全语料字节对拍 172 文件零漂移（2026-12-07），此项已闭合。</p>
 
 <p>The expander lives in the <code>sci</code> tree (branch
 <code>sa2</code>) with 275 unit tests and per-phase acceptance
