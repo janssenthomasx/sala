@@ -230,6 +230,19 @@ That boundary has since closed within the sci runtime's own scope: the host-runt
 A standing rule governs this work: expanding coverage must not sacrifice compile speed - a marked
 compile-time regression counts as a defect, on the same level as a wrong result.</p>
 
+<h3>ASM 路编译速度追平 TCC（目标规划，2026-12-06 立）</h3>
+<p>目标：SA 直出汇编路的端到端编译延迟追平 TCC 级（单进程、毫秒级）。追平的是延迟量级，不是引入 TCC 本体。</p>
+<p>基线实测（2026-12-06，25024，5 次中位数）：asm 路端到端 hello 为 1001 ms（其中含约 0.9 s 未定位的进程内异常开销），中型程序（1163 行汇编）为 198 ms；同一中型程序 LLVM 路为 2596 ms（asm 快约 13 倍）；TCC 编译等价 C 程序仅 2 ms。TCC 直接组装 SA 发射的 <code>.s</code> 被拒绝（不识别 <code>.lcomm</code>、无 SSE2 指令覆盖），故 TCC 本体不可引入、也不需要引入。</p>
+<p>时间去向（中型构建 198 ms 拆解）：前端约 120 ms；发射器本体约 15 ms，但所在 sa 进程启动地板 42 ms、每次构建付两次；<code>as</code>+<code>ld</code> 子进程约 20 ms（约一成）。结论：瓶颈不在汇编器/链接器，在进程架构与前端。</p>
+<p>分阶段目标：</p>
+<ol>
+<li>定位并消除 hello/std-print 形状约 0.9 s 的进程内异常开销；</li>
+<li>消除 sa 双份启动成本（一构建一次进程）；</li>
+<li>压前端耗时；</li>
+<li>终局形态 = 单进程构建（组装与链接收进进程内，不再外挂 <code>as</code>/<code>ld</code> 子进程）。</li>
+</ol>
+<p>验收口径：与 TCC 在等价程序上同机交错中位数对拍，随既有「每语料报 asm 路耗时并与 LLVM 路对拍」的规矩一并报告；编译速度明显回退仍视为缺陷（与上文 standing rule 同）。达成线：关闭与 TCC 的差距 80% 以上即算追平达成——按上述基线折算，中型程序端到端 ≤ 约 40 ms、hello ≤ 约 20 ms（前提是 0.9 s 异常先消除）；优秀线：进入 10 ms 级。逐毫秒等于 TCC 不作要求。</p>
+
 <p>Previous page: <a href="09_ownership_transfer.html">transfer: Visible Ownership Transfer</a>.</p>
 </body>
 </html>
