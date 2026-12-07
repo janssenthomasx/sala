@@ -99,6 +99,20 @@
 <p>第二台机器独立复核（SG，24 提供）：同四语料比值为 4.88 / 5.22 / 5.44 / 2.55 倍，与本轮同向（asm 路四项全胜），量级一致。</p>
 <p>结论口径：asm 路四项对 sonic 为 3.82–6.14 倍，阶段二（asm 追平）达成。验收线“先 LLVM 路四项追平 sonic，再 asm 路四项追平”至此全部达成。出处：本节数字出处为 muse 39321 派单原文（2026-12-07 晚复现，27；SG 复核数由 24 提供），比值按派单原文照录；四语料校验和与 2026-12-05 规范值逐一相同（见上文复测表）。</p>
 
+<h3>2026-12-07 续四：世界对拍入章，阶段三目标分工</h3>
+<p>世界对拍。测量口径（2026-12-07 晚，25024 同机对拍；完整 DOM 解析 + 全遍历，MB/s，AVX2 机器；simdjson 为 haswell 内核 DOM 模式）：SA asm 路、Go + sonic、yyjson、simdjson 四家同场。</p>
+<table>
+<tr><th>语料</th><th>SA asm (MB/s)</th><th>Go + sonic (MB/s)</th><th>yyjson (MB/s)</th><th>simdjson (MB/s)</th></tr>
+<tr><td>objarr_1m</td><td>314</td><td>64</td><td>867</td><td>655</td></tr>
+<tr><td>objarr_10m</td><td>317</td><td>61</td><td>864</td><td>645</td></tr>
+<tr><td>deep_1m</td><td>239</td><td>44</td><td>789</td><td>502</td></tr>
+<tr><td>strings_1m</td><td>1423</td><td>558</td><td>1064</td><td>1300</td></tr>
+</table>
+<p>定位口径：strings 已超 simdjson 的 AVX2 DOM 实现（1423 对 1300，约 1.09 倍）；对象与深层约 simdjson 一半（objarr 314/317 对 655/645，约 0.48/0.49 倍；deep 239 对 502，约 0.48 倍）；yyjson 是对象类更强的对手（objarr 约我们的 2.7 倍：867/314 ≈ 2.76、864/317 ≈ 2.73）；对 sonic 四项为 2.55–5.43 倍。simdjson 官网 25 GB/s 是高端 CPU 结构扫描口径，不与完整 DOM 同尺，不可直接比。</p>
+<p>编译时间（同机实测，构建各自 bench 程序，3 次中位）：SA build-asm 约 0.045 秒；yyjson（gcc -O3 库全源）约 10.3 秒；simdjson（g++ -O3 库全源）约 14.7 秒。口径差异须注明：SA 链接预编译 sa_std，C/C++ 为库全源编译；按所给时间算，yyjson 约为 SA 的 229 倍、simdjson 约 327 倍。</p>
+<p>阶段三目标分工：A strings 守领先、防回退；B objarr 主攻 yyjson；C deep 主攻 simdjson。方向：两阶段 SIMD 结构索引 + DOM 节点批量分配 + 索引驱动二阶段。</p>
+<p>出处：本节数字出处为 muse 39476 派单原文（2026-12-07 晚 25024 同机对拍），未在盘上独立重跑；比值由派单原文数字算出。</p>
+
 <h2>text/regex.sai</h2>
 <table>
 <tr><th>签名</th><th>说明</th></tr>

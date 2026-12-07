@@ -220,6 +220,7 @@
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="compilation pipeline"><param name="Local" value="../dist/content/03_sa_asm/04_pipeline.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="compile speed"><param name="Local" value="../dist/content/25_rust2asm/03_speed.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="compile time"><param name="Local" value="../dist/content/09_rust_compare/09_performance.html"></OBJECT>
+<LI> <OBJECT type="text/sitemap"><param name="Name" value="compile-time"><param name="Local" value="../dist/content/06_stdlib/11_encoding.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="compile-time dos"><param name="Local" value="../dist/content/23_playground_os/02_security.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="compiler"><param name="Local" value="../dist/content/05_plugins/10_sla.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="compiler suggestions"><param name="Local" value="../dist/content/11_ecs/03_macros.html"></OBJECT>
@@ -932,6 +933,7 @@
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="silent absorption"><param name="Local" value="../dist/content/09_rust_compare/02_syntax_matrix.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="silent errors"><param name="Local" value="../dist/content/01_overview/22_silent_surface.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="silent failures"><param name="Local" value="../dist/content/01_overview/22_silent_surface.html"></OBJECT>
+<LI> <OBJECT type="text/sitemap"><param name="Name" value="simdjson"><param name="Local" value="../dist/content/06_stdlib/11_encoding.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="skeleton"><param name="Local" value="../dist/content/04_cli/02_init.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="SKILL.md"><param name="Local" value="../dist/content/04_cli/08_skills.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="skills"><param name="Local" value="../dist/content/05_plugins/01_overview.html"></OBJECT>
@@ -1177,6 +1179,7 @@
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="worked example"><param name="Local" value="../dist/content/25_rust2asm/04_example.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="workspace"><param name="Local" value="../dist/content/04_cli/05_build_exe.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="workspace plugins"><param name="Local" value="../dist/content/05_plugins/20_system_redesign.html"></OBJECT>
+<LI> <OBJECT type="text/sitemap"><param name="Name" value="world-benchmark"><param name="Local" value="../dist/content/06_stdlib/11_encoding.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="world_table_erased"><param name="Local" value="../dist/content/11_ecs/02_architecture.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="writer"><param name="Local" value="../dist/content/06_stdlib/11_encoding.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="ws_client"><param name="Local" value="../dist/content/06_stdlib/20_ws_client.html"></OBJECT>
@@ -1187,6 +1190,7 @@
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="xxhash"><param name="Local" value="../dist/content/05_plugins/19_bun.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="Y shape"><param name="Local" value="../dist/content/03_sa_asm/04_pipeline.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="Y-shaped architecture"><param name="Local" value="../dist/content/01_overview/01_sa_sla_overview.html"></OBJECT>
+<LI> <OBJECT type="text/sitemap"><param name="Name" value="yyjson"><param name="Local" value="../dist/content/06_stdlib/11_encoding.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="zero GC"><param name="Local" value="../dist/content/01_overview/24_sapy_blueprint.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="Zig"><param name="Local" value="../dist/content/13_build/02_linux_windows.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="Zig 0.17"><param name="Local" value="../dist/content/14_zig017_perf/01_zig017_vs_014.html"></OBJECT>

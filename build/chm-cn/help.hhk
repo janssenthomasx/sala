@@ -569,6 +569,7 @@
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="signal"><param name="Local" value="../../dist/cn/content/06_stdlib/09_process.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="signed"><param name="Local" value="../../dist/cn/content/15_sa2c/03_semantics.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="SigV4"><param name="Local" value="../../dist/cn/content/05_plugins/19_bun.html"></OBJECT>
+<LI> <OBJECT type="text/sitemap"><param name="Name" value="simdjson"><param name="Local" value="../../dist/cn/content/06_stdlib/11_encoding.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="SKILL.md"><param name="Local" value="../../dist/cn/content/04_cli/08_skills.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="skills"><param name="Local" value="../../dist/cn/content/05_plugins/01_overview.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="SLA"><param name="Local" value="../../dist/cn/content/11_ecs/01_overview.html"></OBJECT>
@@ -747,6 +748,7 @@
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="xxhash"><param name="Local" value="../../dist/cn/content/05_plugins/19_bun.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="Y 型架构"><param name="Local" value="../../dist/cn/content/01_overview/01_sa_sla_overview.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="Y 形"><param name="Local" value="../../dist/cn/content/03_sa_asm/04_pipeline.html"></OBJECT>
+<LI> <OBJECT type="text/sitemap"><param name="Name" value="yyjson"><param name="Local" value="../../dist/cn/content/06_stdlib/11_encoding.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="Zig"><param name="Local" value="../../dist/cn/content/13_build/02_linux_windows.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="Zig 0.17"><param name="Local" value="../../dist/cn/content/14_zig017_perf/01_zig017_vs_014.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="zig build"><param name="Local" value="../../dist/cn/content/01_overview/02_install_build.html"></OBJECT>
@@ -757,6 +759,7 @@
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="三元"><param name="Local" value="../../dist/cn/content/24_sa2/03_examples.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="三元表达式"><param name="Local" value="../../dist/cn/content/07_ui/02_syntax.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="下降"><param name="Local" value="../../dist/cn/content/25_rust2asm/02_subset.html"></OBJECT>
+<LI> <OBJECT type="text/sitemap"><param name="Name" value="世界对拍"><param name="Local" value="../../dist/cn/content/06_stdlib/11_encoding.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="两遍预处理"><param name="Local" value="../../dist/cn/content/12_vm/03_internals.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="临时授权"><param name="Local" value="../../dist/cn/content/16_policy/01_overview.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="主题"><param name="Local" value="../../dist/cn/content/05_plugins/04_mui.html"></OBJECT>
@@ -1079,7 +1082,7 @@
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="编译器"><param name="Local" value="../../dist/cn/content/05_plugins/10_sla.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="编译器建议"><param name="Local" value="../../dist/cn/content/11_ecs/03_macros.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="编译失败"><param name="Local" value="../../dist/cn/content/08_faq/02_compile_failures.html"></OBJECT>
-<LI> <OBJECT type="text/sitemap"><param name="Name" value="编译时间"><param name="Local" value="../../dist/cn/content/09_rust_compare/09_performance.html"></OBJECT>
+<LI> <OBJECT type="text/sitemap"><param name="Name" value="编译时间"><param name="Local" value="../../dist/cn/content/06_stdlib/11_encoding.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="编译期拒绝服务"><param name="Local" value="../../dist/cn/content/23_playground_os/02_security.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="编译矩阵"><param name="Local" value="../../dist/cn/content/13_build/01_matrix.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="编译管线"><param name="Local" value="../../dist/cn/content/03_sa_asm/04_pipeline.html"></OBJECT>

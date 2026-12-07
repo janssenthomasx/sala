@@ -183,7 +183,11 @@
         "seg-65",
         "agy-json",
         "phase-2",
-        "seg-100"
+        "seg-100",
+        "yyjson",
+        "simdjson",
+        "world-benchmark",
+        "compile-time"
       ],
       "parent": "overview"
     },

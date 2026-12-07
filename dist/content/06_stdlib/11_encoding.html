@@ -99,6 +99,20 @@ must go through the i64 / original-text path). stringify writes a <code>.number_
 <p>Independent verification on a second machine (SG, provided by 24): the same four corpora's ratios are 4.88 / 5.22 / 5.44 / 2.55×, in the same direction (asm route wins all four) and of the same magnitude.</p>
 <p>Reading: the asm route is 3.82–6.14× sonic on all four corpora — Phase 2 (asm catching up) achieved. The acceptance line (“first the LLVM route ties sonic on all four, then the asm route ties sonic”) is now fully met. Sources: the figures in this section are transcribed from the muse 39321 dispatch (2026-12-07 evening reproduction, 27; SG verification figures provided by 24), with ratios as dispatched; the four corpora's checksums match the 2026-12-05 canonical values one by one (see the re-measurement table above).</p>
 
+<h3>2026-12-07, continued (4): World Benchmarks Land; Phase 3 Division of Labour</h3>
+<p>World benchmarks. Method (2026-12-07 evening, same-machine shootout on 25024; full DOM parse + full traversal, MB/s, AVX2 machine; simdjson in haswell-kernel DOM mode): the SA asm route, Go + sonic, yyjson and simdjson on the same box.</p>
+<table>
+<tr><th>Corpus</th><th>SA asm (MB/s)</th><th>Go + sonic (MB/s)</th><th>yyjson (MB/s)</th><th>simdjson (MB/s)</th></tr>
+<tr><td>objarr_1m</td><td>314</td><td>64</td><td>867</td><td>655</td></tr>
+<tr><td>objarr_10m</td><td>317</td><td>61</td><td>864</td><td>645</td></tr>
+<tr><td>deep_1m</td><td>239</td><td>44</td><td>789</td><td>502</td></tr>
+<tr><td>strings_1m</td><td>1423</td><td>558</td><td>1064</td><td>1300</td></tr>
+</table>
+<p>Reading: strings already beats simdjson's AVX2 DOM implementation (1423 vs 1300, about 1.09×); objects and deep structures run at about half of simdjson (objarr 314/317 vs 655/645, about 0.48/0.49×; deep 239 vs 502, about 0.48×); yyjson is the stronger rival on objects (about 2.7× ours on objarr: 867/314 ≈ 2.76, 864/317 ≈ 2.73). Against sonic the asm route is 2.55–5.43× on the four corpora. simdjson's official 25 GB/s figure is a structural-scan figure on high-end CPUs, not a full-DOM figure, and is not directly comparable.</p>
+<p>Build time (same machine, building each bench program, median of 3): SA build-asm about 0.045 s; yyjson (gcc -O3, full library sources) about 10.3 s; simdjson (g++ -O3, full library sources) about 14.7 s. Methodology differs and must be noted: SA links a prebuilt sa_std, while the C/C++ builds compile the full library sources; from the dispatched times, yyjson is about 229× and simdjson about 327× the SA figure.</p>
+<p>Phase 3 division of labour: A — strings, defend the lead and guard against regression; B — objarr, target yyjson; C — deep, target simdjson. Direction: two-phase SIMD structural indexing + batched DOM node allocation + index-driven two-phase.</p>
+<p>Sources: the figures in this section are transcribed from the muse 39476 dispatch (2026-12-07 evening shootout on 25024); they were not independently re-run on disk; ratios are computed from the dispatched figures.</p>
+
 <h2>text/regex.sai</h2>
 <table>
 <tr><th>Signature</th><th>Description</th></tr>

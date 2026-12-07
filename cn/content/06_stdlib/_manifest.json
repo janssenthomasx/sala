@@ -183,7 +183,11 @@
         "seg-65",
         "agy-json",
         "阶段二",
-        "seg-100"
+        "seg-100",
+        "yyjson",
+        "simdjson",
+        "世界对拍",
+        "编译时间"
       ],
       "parent": "overview"
     },
