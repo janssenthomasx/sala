@@ -148,12 +148,12 @@ planned on top of <code>.sa2</code> import support: an
 import time, cached per module, while <code>sa_std</code>'s
 <code>.sai</code> declaration surface stays frozen and compatible.</p>
 
-<h2>4. Status (2026-12-06)</h2>
+<h2>4. Status (2026-12-07)</h2>
 
-<p>2026-12-06 复核：冻结特性集已在 <code>sci</code> 分支 <code>sa2</code>（b74cfe6b）上全部实现并验证——展开器 sa2-expand-v19、单元测试 275/275、各特性定向验收套件全绿，含段 38–42 的 enum、match、Result、struct 方法与 trait 契约；加压梯子复现 31.92%。已知缺口在册：<code>-&gt; Result(ty)</code> 返回标注在发射的 SA 中被擦为载荷类型，调用方无法区分 Ok 与 Err，<code>?</code> 只对本地可证构造的 Result 成立；<code>@sa:</code> 块内绑定的名字不被作用域追踪，自动 <code>!</code> 对其暂停。后续卫生段（验收脚本仓相对化、<code>return Ok/Err</code> 形在 -&gt;Result 函数内改为具名响亮拒绝 ResultReturnNotPayload、<code>@sa:</code> 重绑外层受追踪名改为具名诊断 SaBlockNameNotTracked）已合入：小猫独立复核完成（2026-12-06 23:24），SG 四提交已推 <code>sci</code> 分支 <code>sa2</code> 到 77a31f47（N1 验收脚本仓相对化 d72e37f0、N2(a) ResultReturnNotPayload 具名拒绝 1a342a8e、N3 SaBlockNameNotTracked 具名诊断 12958418 与 77a31f47），Kit 全语料字节对拍 172 文件零漂移（2026-12-07），此项已闭合。</p>
+<p>2026-12-06 复核：冻结特性集已在 <code>sci</code> 分支 <code>sa2</code>（b74cfe6b）上全部实现并验证——展开器 sa2-expand-v19、单元测试 275/275、各特性定向验收套件全绿，含段 38–42 的 enum、match、Result、struct 方法与 trait 契约；加压梯子复现 31.92%。已知缺口在册：<code>-&gt; Result(ty)</code> 返回标注在发射的 SA 中被擦为载荷类型，调用方无法区分 Ok 与 Err，<code>?</code> 只对本地可证构造的 Result 成立；<code>@sa:</code> 块内绑定的名字不被作用域追踪，自动 <code>!</code> 对其暂停。后续卫生段（验收脚本仓相对化、<code>return Ok/Err</code> 形在 -&gt;Result 函数内改为具名响亮拒绝 ResultReturnNotPayload、<code>@sa:</code> 重绑外层受追踪名改为具名诊断 SaBlockNameNotTracked）已合入：小猫独立复核完成（2026-12-06 23:24），SG 四提交已推 <code>sci</code> 分支 <code>sa2</code> 到 77a31f47（N1 验收脚本仓相对化 d72e37f0、N2(a) ResultReturnNotPayload 具名拒绝 1a342a8e、N3 SaBlockNameNotTracked 具名诊断 12958418 与 77a31f47），Kit 全语料字节对拍 172 文件零漂移（2026-12-07），此项已闭合。N4（sci sa2 3ae30907，2026-12-07）：<code>.sa2</code> 前端落地——<code>sa check</code> 与 <code>sa build</code> 把 <code>.sa2</code> 源码走既有展开器 + 常规管线（特性集仍冻结、无新糖）；全语料 172 文件展开输出零漂移（163 字节不变 + 9 报错不变）；<code>sa build</code> 省 <code>-o</code> 时按 <code>.sa2</code> 词干命名输出；展开器诊断具名带行号、响亮报错、退出 1、无崩溃，临时展开 <code>.sa</code> 用后删除；N2(a)/N3 的 heredoc 负例已落盘为测试语料 src/sa2/test_corpus/{n2a,n3} 并接入展开器测试。验收：展开器单测 286/286（基线 284）；小猫独立复核（VERIFY-SA2-N4.md）双头对照与 172 文件全量扫描一致，canary 分歧（clean worktree 缺 wasm32-wasi 归档致 wasm fib FAIL）按 muse 38378 裁定补归档单格重跑通过、记环境缺件、不记 N4 红。</p>
 
 <p>The expander lives in the <code>sci</code> tree (branch
-<code>sa2</code>) with 275 unit tests and per-phase acceptance
+<code>sa2</code>) with 286 unit tests and per-phase acceptance
 suites, all green. Measured against the construct inventory of
 SLA-emitted SA (41,998 author-owned lines after splitting out
 inlined imports), the pressure ladder stands at
@@ -182,11 +182,12 @@ entry-label, call-syntax and embedded-SA steps: in the probe
 corpus those constructs occupy zero author-owned lines, so their
 gain is writability, not ladder coverage &mdash; the ceiling is
 set by the corpus itself, since roughly half its lines are macro
-bodies, which pass through by design. Productisation (moving
-the expander into the toolchain and wiring <code>.sa2</code>
-imports) is in progress; until it lands, the expander is a
-standalone tool and this chapter describes the language, not a
-shipped command.</p>
+bodies, which pass through by design. Productisation has taken its first step: the <code>.sa2</code>
+frontend for <code>sa check</code> and <code>sa build</code> has landed
+(N4, 3ae30907). <code>.sa2</code> import support and the
+<code>sa2_std</code> library are still in progress, so until those
+land this chapter still describes the language in places ahead of
+the shipped commands.</p>
 
 </body>
 </html>

@@ -248,6 +248,8 @@ compile-time regression counts as a defect, on the same level as a wrong result.
 
 <p>seg-92 机器 IR + 精确活跃分析落地（sci 7bf26fdd）：发射器内建逐函数机器 IR（虚拟槽 def/use、CFG、回边感知活跃分析），线性扫描按精确 live set 做槽共享；sla__* 帧合计由 6008 字节降至 5368 字节（&minus;640 B，&minus;10.7%），归一化后指令流不变（只改帧大小与槽分配）。诚实记：扫查帧目标 4500&ndash;4800 未达，缺口集中在 sla__parse_value（1744 字节，精确活跃分析判定更多临时量同时存活，单调回退保住基线帧）。seg-94（第三段，sci 5fc28121）：基础优化默认开启（const_fold、store_load、redundant_mov、reload）+ lea/恒等选择 + cmp 融合，JSON 指令 4248 &rarr; 3885、slot_ops 1967 &rarr; 1949；但 seg-94 复核先挖出 seg-92 的循环 CFG 健全性缺陷&mdash;&mdash;精确 slot 共享在有回边函数上漏 use，asm 默认路 JSON 校验和曾全 0，修法是有回边函数回退 seg-86 健全帧，帧由 5368 回到 6008。LSRA 一步（线性扫描寄存器分配）输出零字节变化：单调护栏否决全部候选，诚实记未达目标（热标量 slot_ops 趋零）。</p>
 
+<p>seg-97 发布模式进程分配器落地（sci 567a058a，RESULT-SEG97.md 在 628f87be）：main() 在编译期按模式选分配器——Debug 沿用 DebugAllocator 保留泄漏诊断，ReleaseFast/ReleaseSafe/ReleaseSmall 改走 std.heap.smp_allocator，不再付退出时的符号化开销；只改 src/main.zig:22-36（+12/-4）。实测：sa --version 中位数 27.782 &rarr; 26.724 ms（-3.8%，分布重叠、效应温和）；build-exe hello 154.724 &rarr; 143.630 ms（-7.2%）、964 语料 153.022 &rarr; 148.466 ms（-3.0%）；Debug 全套 zig build test 两边同为 573/581 通过、失败名集 5 个全同（环境性、无新增），canary 门禁 GREEN（8 PASS / 0 FAIL / 5 SKIP）。seg-98（sci b63d89a3，RESULT-SEG98.md 在 f92eca56）：先在干净树上锁基线（569/581 通过、8 失败、失败名集锁定），再把 K1–K13 回归夹具落盘 tests/k_fixtures/（驱动 tests/k_fixtures/run_fixtures.py）；verdict：K1–K5（K5 限单元层）、K7–K10、K12、K13（6 项中 4 项）复现，K6 未复现，K11 端到端不可夹具化；K9/K10 与此前 e1c7cec8 实测一致。seg-98 只加夹具与证据、不改源码、不推送。</p>
+
 <p>Previous page: <a href="09_ownership_transfer.html">transfer: Visible Ownership Transfer</a>.</p>
 </body>
 </html>
