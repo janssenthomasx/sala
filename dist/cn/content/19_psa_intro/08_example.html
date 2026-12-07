@@ -1,0 +1,281 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>实战示例：成绩报告</title>
+<link rel="stylesheet" href="../../assets/help.css">
+</head>
+<body class="topic">
+<div class="topic-header">认识 psa &gt; 实战示例：成绩报告</div>
+<h1>实战示例：成绩报告</h1>
+
+<p>一个完整小程序，全程走已落地的链路：
+<code>scores.psa</code> &rarr; sapy &rarr; <code>scores.sla</code>
+&rarr; <code>sla build-exe</code> &rarr; 运行。取五个分数，打印个数、
+总分与平均分，再给每个分数打字母等级。下面每一步都是实跑过的，不是
+想当然：写本页之前已按落地头重跑构建脚本，日志随示例包留存。
+（英文标题：Worked Example: A Scores Report，id：psa-example）</p>
+
+<h2>1. 链路与钉死的工具</h2>
+
+<table>
+<tr><th>步骤</th><th>工具</th><th>结果</th></tr>
+<tr><td>生成</td><td>sapy <code>7ab49296</code>（G-45），
+<code>/media/vdb/psa-g45-target/release/psa</code> sha256
+<code>45ccbca72143a2a00d79060063f4188b78ecca301150fa270a519ae5d0257550</code></td><td><code>psa check</code> 退出码 0，
+<code>scores.sla</code> 105 行，sha256
+<code>d6e82dfac200600cee8ef22f6efe59e4457b32f4946049cc0fb54bafb32bfb5c</code></td></tr>
+<tr><td>构建</td><td>插件 sla <code>6af9c4bb</code>（D8），从 scratch 副本重编，
+<code>build.zig</code> 补了 2 行 shim（空的
+<code>sa_std_tree_digest</code> /
+<code>sa_std_tree_fingerprint</code> option；仓库本身未动），sha256
+<code>2e17105d86b00157141fc75a594790e00c54e8ebe5ff07366ef2b21dab2ce309</code>；
+<code>sa</code> 0.1.11-&#20248;&#21270;（sci 检出
+<code>6e1ad740</code>）</td><td><code>sla build-exe</code> 退出码 0</td></tr>
+<tr><td>运行</td><td><code>./scores.out</code></td><td>退出码 0</td></tr>
+</table>
+
+<p>为什么要 shim：插件 <code>6af9c4bb</code> 对当前 sci
+<code>f92eca56</code> 编不过——它的 <code>build.zig</code> 缺 sci 在
+SEG-89 新增的两个 <code>sa_std_tree_*</code> option。这处漂移已另行
+登记、不是在这里修；示例从 scratch 副本里把两个 option 补成空串后
+重编，代码仍是未改的 <code>6af9c4bb</code>。配对关系记在这里与构建
+日志里，没有藏着。</p>
+
+<h2>2. 程序</h2>
+
+<pre># scores.psa - a small complete program in the psa subset.
+# A five-score report: count, total, average, and a letter grade per score.
+
+def total(scores):
+    t = 0
+    for s in scores:
+        t = t + s
+    return t
+
+def average(scores):
+    return total(scores) / len(scores)
+
+def grade(score):
+    g = &quot;D&quot;
+    if score &gt;= 90:
+        g = &quot;A&quot;
+    elif score &gt;= 80:
+        g = &quot;B&quot;
+    elif score &gt;= 70:
+        g = &quot;C&quot;
+    return g
+
+def main():
+    scores = [88, 92, 76, 95, 81]
+    print(f&quot;count: {len(scores)}&quot;)
+    print(&quot;total: &quot; + str(total(scores)))
+    print(&quot;average: &quot; + str(average(scores)))
+    for s in scores:
+        print(str(s) + &quot;: &quot; + grade(s))
+
+main()</pre>
+
+<p>期望输出，按顺序：</p>
+
+<pre>count: 5
+total: 432
+average: 86.4
+88: B
+92: A
+76: C
+95: A
+81: B</pre>
+
+<h2>3. 生成的 .sla</h2>
+
+<pre>@import &quot;psa_runtime.sla&quot;
+fn __py_total(scores: &amp;Vec&lt;i64&gt;) -&gt; i64 {
+    let t: i64 = 0;
+    {
+        let __psa_i_6_1: i64 = 0;
+        let s: i64 = 0;
+        while __psa_i_6_1 &lt; (len(scores) as i64) {
+            s = scores[__psa_i_6_1];
+            __psa_i_6_1 = __psa_i_6_1 + 1;
+            let __psa_asn_2: i64 = __psa_iadd(t, s);
+            t = __psa_asn_2;
+        }
+    }
+    return t;
+}
+
+fn __py_average(scores: &amp;Vec&lt;i64&gt;) -&gt; f64 {
+    return ((__py_total(scores) as f64) / ((len(scores) as i64) as f64));
+}
+
+fn __py_grade(score: i64) -&gt; PsaVal {
+    let __psa_str_1 = __psa_str_new();
+    __psa_str_1 = __psa_str_push(__psa_str_1, 68);
+    let g: PsaVal = PsaVal { tag: 3, ipay: 0, fpay: 0.0 };
+    let __psa_stg_2: PsaStage = __psa_stage_of(__psa_str_1);
+    g.tag = __psa_stg_2.tag;
+    g.ipay = __psa_stg_2.ipay;
+    g.fpay = __psa_stg_2.fpay;
+    __psa_drop_stage(__psa_stg_2);
+    if (score &gt;= 90) {
+        let __psa_str_3 = __psa_str_new();
+        __psa_str_3 = __psa_str_push(__psa_str_3, 65);
+        let __psa_stg_4: PsaStage = __psa_stage_of(__psa_str_3);
+        g.tag = __psa_stg_4.tag;
+        g.ipay = __psa_stg_4.ipay;
+        g.fpay = __psa_stg_4.fpay;
+        __psa_drop_stage(__psa_stg_4);
+    } else if (score &gt;= 80) {
+        let __psa_str_5 = __psa_str_new();
+        __psa_str_5 = __psa_str_push(__psa_str_5, 66);
+        let __psa_stg_6: PsaStage = __psa_stage_of(__psa_str_5);
+        g.tag = __psa_stg_6.tag;
+        g.ipay = __psa_stg_6.ipay;
+        g.fpay = __psa_stg_6.fpay;
+        __psa_drop_stage(__psa_stg_6);
+    } else if (score &gt;= 70) {
+        let __psa_str_7 = __psa_str_new();
+        __psa_str_7 = __psa_str_push(__psa_str_7, 67);
+        let __psa_stg_8: PsaStage = __psa_stage_of(__psa_str_7);
+        g.tag = __psa_stg_8.tag;
+        g.ipay = __psa_stg_8.ipay;
+        g.fpay = __psa_stg_8.fpay;
+        __psa_drop_stage(__psa_stg_8);
+    };
+    return g;
+}
+
+fn __py_main() -&gt; i32 {
+    let scores: Vec&lt;i64&gt; = Vec::new();
+    scores.push(88);
+    scores.push(92);
+    scores.push(76);
+    scores.push(95);
+    scores.push(81);
+    println(&quot;count: {}&quot;, (len(scores) as i64)) ;
+    let __psa_str_1 = __psa_str_new();
+    __psa_str_1 = __psa_str_push(__psa_str_1, 116);
+    __psa_str_1 = __psa_str_push(__psa_str_1, 111);
+    __psa_str_1 = __psa_str_push(__psa_str_1, 116);
+    __psa_str_1 = __psa_str_push(__psa_str_1, 97);
+    __psa_str_1 = __psa_str_push(__psa_str_1, 108);
+    __psa_str_1 = __psa_str_push(__psa_str_1, 58);
+    __psa_str_1 = __psa_str_push(__psa_str_1, 32);
+    __psa_print_dyn(__psa_dyn_add(__psa_str_1, __psa_str_from_i64(__py_total(&amp;scores))));
+    let __psa_str_2 = __psa_str_new();
+    __psa_str_2 = __psa_str_push(__psa_str_2, 97);
+    __psa_str_2 = __psa_str_push(__psa_str_2, 118);
+    __psa_str_2 = __psa_str_push(__psa_str_2, 101);
+    __psa_str_2 = __psa_str_push(__psa_str_2, 114);
+    __psa_str_2 = __psa_str_push(__psa_str_2, 97);
+    __psa_str_2 = __psa_str_push(__psa_str_2, 103);
+    __psa_str_2 = __psa_str_push(__psa_str_2, 101);
+    __psa_str_2 = __psa_str_push(__psa_str_2, 58);
+    __psa_str_2 = __psa_str_push(__psa_str_2, 32);
+    __psa_print_dyn(__psa_dyn_add(__psa_str_2, __psa_fmt_float_text(__py_average(&amp;scores))));
+    {
+        let __psa_i_28_3: i64 = 0;
+        let s: i64 = 0;
+        while __psa_i_28_3 &lt; (len(scores) as i64) {
+            s = scores[__psa_i_28_3];
+            __psa_i_28_3 = __psa_i_28_3 + 1;
+            let __psa_str_4 = __psa_str_new();
+            __psa_str_4 = __psa_str_push(__psa_str_4, 58);
+            __psa_str_4 = __psa_str_push(__psa_str_4, 32);
+            __psa_print_dyn(__psa_dyn_add(__psa_dyn_add(__psa_str_from_i64(s), __psa_str_4), __py_grade(s)));
+        }
+    }
+    return 0;
+}
+
+fn main() -&gt; i32 {
+    __psa_class_attrs_seed();
+    __py_main();
+    return 0;
+}</pre>
+
+<p>插件接受了这份文件：
+<code>Sla Compiler: Successfully parsed and verified syntax and types
+of scores.sla.</code></p>
+
+<h2>4. 这个示例展示了什么</h2>
+
+<ul>
+<li><strong>函数：</strong><code>total</code>、
+<code>average</code>、<code>grade</code>、<code>main</code>，由顶层
+代码调用。</li>
+<li><strong>循环与列表：</strong><code>for</code> 循环遍历列表字面量
+累加总分；<code>len()</code> 计数。</li>
+<li><strong>浮点除法：</strong><code>total / len</code> 是
+<code>f64</code> 除法，平均分打印 <code>86.4</code> 而不是
+<code>86</code>（见生成的 <code>.sla</code>：
+<code>__py_average</code> 返回 <code>f64</code>）。</li>
+<li><strong>格式化：</strong>f-string 可插 <code>int</code> 值
+（<code>len(scores)</code>）；函数结果先用 <code>str(...)</code>
+转、再用 <code>+</code> 拼接——见下节边界。</li>
+<li><strong>条件分支：</strong><code>grade</code> 在各分支里赋值、
+最后统一 return 一次（当前插件能编的形状——见已登记的缺陷）。</li>
+</ul>
+
+<h2>5. 子集边界（本示例碰到的）</h2>
+
+<ul>
+<li><strong>f-string 只接受静态类型：</strong>插
+<code>dynamic</code> 值会被大声拒绝，报
+<code>PSA-E5047</code>（见负例）。循环变量与函数结果都是
+dynamic，示例先用 <code>str(...)</code> 转过再插。
+<code>int()</code> 转换没用：拒的是值的静态类型，
+<code>grade(s)</code> 仍是 dynamic。</li>
+<li><strong>没有注解：</strong><code>def grade(score: int) -&gt;
+str:</code> 是解析错误（<code>PSA-P001</code>）；psa 只接受不带
+注解的 Python 定义。</li>
+<li><strong>已登记的插件缺陷——各分支都 return 的 if/else：</strong>
+<code>if</code> / <code>elif</code> / <code>else</code> 每个分支都
+return 的函数，插件的 <code>sla</code>-to-<code>sa</code> 下降会报
+<code>FallthroughForbidden</code>（trap 1014），最小 2 分支的情形
+也会触发。<code>psa check</code> 能过，所以失败只在构建那步才
+露出来。12 月 4 日的标准插件复现同样红，说明是既存缺陷、与本
+示例的 shim 无关。本示例的 <code>grade()</code> 因此先赋值、最后
+统一 return。完整登记（最小复现、范围、对照、绕法）在包里：
+<code>DEF-FALLTHROUGH-BUILD.md</code>。</li>
+</ul>
+
+<h2>6. 负例：f-string 里插 dynamic 值</h2>
+
+<pre>def grade(score):
+    if score &gt;= 90:
+        return &quot;A&quot;
+    return &quot;B&quot;
+
+def main():
+    scores = [88, 92]
+    for s in scores:
+        print(f&quot;{s}: {grade(s)}&quot;)
+
+main()</pre>
+
+<p>生成器响亮拒绝，退出码 1：</p>
+
+<pre>error[PSA-E5047]: values of type dynamic cannot be interpolated in an f-string
+  --&gt; neg_fstring_dynamic.psa:9:9
+   |         print(f"{s}: {grade(s)}")
+   |         ^
+hint: convert the value to an int, bool or string before interpolating it in the f-string</pre>
+
+<h2>7. 示例包在哪里</h2>
+
+<p><code>/media/vdb/chouxiaoya-psa-example/</code>：
+<code>scores.psa</code>、<code>scores.sla</code>、
+<code>scores.psa-map.json</code>、<code>psa_runtime.sla</code>、
+<code>scores.out</code>、<code>build-run.log</code>、
+<code>run-build.sh</code>、<code>neg_fstring_dynamic.psa</code>、
+<code>neg.log</code>、<code>DEF-FALLTHROUGH-BUILD.md</code> 与
+<code>probes/</code>（缺陷最小化：m1&ndash;m4 与日志）。
+插件 scratch 副本是 <code>sa_plugin_sla-6af9c4bb/</code>（旁边是 sci
+干净检出 <code>sci-f92eca56/</code>）；插件仓库本身从未改动。</p>
+
+<div class="lang-switch" style="margin:16px 0 8px;font-size:13px;"><a href="../../../content/19_psa_intro/08_example.html">English version</a></div>
+<footer class="copyright">© 2026 layola13 · SA / SLA 帮助文档 · 转载请注明出处<br>SA 编译器（<a href="https://github.com/layola13/sci">sci</a>）为 Apache License 2.0 授权发布，版权归 NOTICE 所列作者所有；本文档提及的各插件与上游组件遵循各自原始许可证。</footer>
+</body>
+</html>

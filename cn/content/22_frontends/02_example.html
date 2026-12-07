@@ -1,0 +1,158 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>实战示例：值分类器</title>
+<link rel="stylesheet" href="../../assets/help.css">
+</head>
+<body class="topic">
+<div class="topic-header">四个新前端与统一扩展名 &gt; 实战示例：值分类器</div>
+<h1>实战示例：值分类器</h1>
+
+<p>一个完整小程序，全程走已落地的链路：
+<code>example.tsa</code> &rarr; translator &rarr; <code>example.sla</code>
+&rarr; <code>sa build</code> &rarr; 运行。用 <code>switch</code> on
+<code>any</code> 做值分类，用 union <code>===</code> 判对，用
+<code>Array.isArray</code> 数数组。下面每一步都是实跑过的，不是想当然：
+写本页之前已按落地头重跑构建脚本（2026-12-07 15:43 CST），日志随示例包
+留存。（英文标题：Worked Example: A Value Classifier，id：tsa-example）</p>
+
+<h2>1. 链路与钉死的工具</h2>
+
+<table>
+<tr><th>步骤</th><th>工具</th><th>结果</th></tr>
+<tr><td>翻译</td><td>tsgosa <code>c0d12fac0</code>，translator
+<code>translate.mjs</code> sha256
+<code>be9cef826c339649d3e6ec30cd18f1fd2fbca1b2fb0dc4b210bb3c1bc082dceb</code>
+（20463 行）</td><td>退出码 0，<code>example.sla</code> 9207 行，
+sha256 <code>0f82f13d1b1e6690d19d5066905cecd71467698dd9c8dc24387a7579c60a1af7</code></td></tr>
+<tr><td>构建</td><td><code>sa build</code>，sa 0.1.11-&#20248;&#21270;
+（sci 检出 <code>6e1ad740</code>），node v22.22.0，zig 0.17.1</td><td>退出码 0</td></tr>
+<tr><td>运行</td><td><code>./example.out</code></td><td>退出码 0，输出与
+<code>goldens/example.txt</code> 逐字节一致
+（<code>GOLDEN MATCH</code>）</td></tr>
+</table>
+
+<p>构建器消费的 <code>.out.sa</code> 文件是 <code>example.sla</code>
+的逐字节副本（同一 sha256，见日志）。直接
+<code>sa build example.sla</code> 会报 <code>no installed language
+frontend owns .sla files</code>——已装 sla 插件 0.1.8 是 skills
+插件，不声明 <code>.sla</code> 前端归属，<code>sa sla</code> 也不是已
+注册子命令。包里沿用 oracle 门禁的既定链路：translator 输出以
+<code>.sa</code> 之名由 <code>sa build</code> 消费。</p>
+
+<h2>2. 程序</h2>
+
+<pre>// tsa example: value classifier.
+// Exercises the landed head (tsgosa c0d12fac0):
+//   - switch on/case any (C4, DEF-TSA-SWITCH-UNBOX)
+//   - union === (cix, DEF-TSA-TAGGEDEQ-CONSUME-ASYM)
+//   - Array.isArray (J05)
+function kindOf(v: any): string {
+  switch (v) {
+    case 0: return &quot;zero&quot;;
+    case 1: return &quot;one&quot;;
+    case &quot;yes&quot;: return &quot;affirmative&quot;;
+    default: return &quot;other&quot;;
+  }
+}
+
+function isPair(v: number | string): boolean {
+  return v === 1 || v === &quot;a&quot;;
+}
+
+function countArrays(a: number[] | undefined, b: number[] | undefined, c: number[] | undefined): number {
+  let n = 0;
+  if (Array.isArray(a)) { n = n + 1; }
+  if (Array.isArray(b)) { n = n + 1; }
+  if (Array.isArray(c)) { n = n + 1; }
+  return n;
+}
+
+console.log(kindOf(1));
+console.log(kindOf(&quot;yes&quot;));
+console.log(kindOf(9));
+console.log(isPair(1));
+console.log(isPair(&quot;b&quot;));
+console.log(countArrays([1], undefined, [2, 3]));</pre>
+
+<p>期望输出，按顺序：</p>
+
+<pre>one
+affirmative
+other
+true
+false
+2</pre>
+
+<h2>3. 这个示例展示了什么</h2>
+
+<ul>
+<li><strong><code>switch</code> on any：</strong>
+<code>kindOf(v: any)</code> 按 <code>0</code>、<code>1</code>、
+<code>"yes"</code> 与 <code>default</code> 分派（C4，
+<code>DEF-TSA-SWITCH-UNBOX</code>，随 <code>c0d12fac0</code>
+落地）。</li>
+<li><strong>Union <code>===</code>：</strong>
+<code>isPair(v: number | string)</code> 测 <code>v === 1 ||
+v === "a"</code>（(cix)，
+<code>DEF-TSA-TAGGEDEQ-CONSUME-ASYM</code>）。</li>
+<li><strong><code>Array.isArray</code>：</strong>
+<code>countArrays</code> 数三个 <code>number[] | undefined</code>
+参数里有几个数组（J05，运行时 tag 检查）。调用时传
+<code>[1]</code>、<code>undefined</code>、<code>[2, 3]</code>，数出 2。</li>
+<li><strong>常规写法：</strong>函数、<code>for</code> 循环、
+<code>if</code>，以及只打 string / number / boolean 的
+<code>console.log</code>。</li>
+</ul>
+
+<h2>4. 子集边界（本示例碰到的）</h2>
+
+<ul>
+<li><strong>plain-any <code>===</code> 大声拒收：</strong>union
+<code>===</code> 可以，any <code>===</code> 不行——见下节负例。</li>
+<li><strong><code>in</code> / <code>delete</code> /
+<code>for-in</code> 在 any 上</strong>大声拒收（(cxi) 登记）。</li>
+<li><strong>类表达式</strong>大声拒收（(cxii) 登记，
+<code>UNSUPPORTED_CLASS_EXPRESSION</code>）。</li>
+<li><strong>没有整体值打印：</strong>没有 inspect 子系统（C7 登记），
+<code>console.log</code> 只打 string / number / boolean。</li>
+<li><strong><code>as</code> 得到的 dict 写入</strong>后从原对象读是
+静默旧值（(cvii) 已知代价，keep 关账）；示例里不写 <code>as</code>。</li>
+<li><strong>建包时新发现的边界</strong>
+（<code>probes/p2.ts</code>，已验证）：从
+<code>(number[] | undefined)[]</code> 的元素位读出
+<code>undefined</code> 再调 <code>Array.isArray</code> 会误报
+<code>true</code>（应为 <code>false</code>）；直接调
+<code>Array.isArray(undefined)</code> 是对的
+（<code>probes/p1.ts</code> OK）。示例因此用 union 类型参数而不用
+union 数组取元素。这是未登记的新静默形态，已报父级。</li>
+</ul>
+
+<h2>5. 负例：plain-any <code>===</code></h2>
+
+<pre>const a: any = 1;
+const b: any = 2;
+console.log(a === b);</pre>
+
+<p>translator 响亮拒绝：</p>
+
+<pre>neg tsa 3 REJECT UNSUPPORTED_ANY_ESCAPE binary === on any/unknown (6-7)</pre>
+
+<p>（<code>probes/neg.ts</code>，
+<code>rundir/results-sala-ex/neg.result</code>。）</p>
+
+<h2>6. 示例包在哪里</h2>
+
+<p><code>/media/vdb/sunny-tmp/sala-example/</code>：
+<code>example.tsa</code>、<code>example.sla</code>、
+<code>example.out.sa</code>、<code>example.out</code>、
+<code>build-run.log</code>、<code>run-build.sh</code>、
+<code>EXAMPLE.md</code>、<code>goldens/example.txt</code>、
+<code>got.txt</code>，另有 <code>probes/</code>（隔离探针 p1/p2/p3/neg
+与 goldens）与 <code>rundir/</code>（harness 全量结果）。
+translator 在
+<code>/media/vdb/tssla-next4/repo/tssla/translate.mjs</code>。</p>
+
+</body>
+</html>

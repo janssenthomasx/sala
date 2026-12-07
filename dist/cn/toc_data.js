@@ -382,6 +382,11 @@ var TOC = [
     "t": "结构化诊断",
     "f": "content/19_psa_intro/07_structured_diagnostics.html",
     "c": []
+   },
+   {
+    "t": "实战示例：成绩报告",
+    "f": "content/19_psa_intro/08_example.html",
+    "c": []
    }
   ]
  },
@@ -1109,6 +1114,11 @@ var TOC = [
     "t": "四个新前端与统一扩展名",
     "f": "content/22_frontends/01_four_frontends.html",
     "c": []
+   },
+   {
+    "t": "实战示例：值分类器",
+    "f": "content/22_frontends/02_example.html",
+    "c": []
    }
   ]
  },
@@ -1166,6 +1176,11 @@ var TOC = [
    {
     "t": "编译速度：锚点与预估",
     "f": "content/25_rust2asm/03_speed.html",
+    "c": []
+   },
+   {
+    "t": "实战示例：求和 CLI",
+    "f": "content/25_rust2asm/04_example.html",
     "c": []
    }
   ]

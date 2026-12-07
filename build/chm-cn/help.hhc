@@ -613,6 +613,14 @@
 <param name="Local" value="../../dist/cn/content/19_psa_intro/07_structured_diagnostics.html">
 </OBJECT>
 </UL>
+<UL>
+<LI> <OBJECT type="text/site properties">
+<param name="ImageNumber" value="11">
+</OBJECT>
+<LI> <OBJECT type="text/sitemap"><param name="Name" value="实战示例：成绩报告">
+<param name="Local" value="../../dist/cn/content/19_psa_intro/08_example.html">
+</OBJECT>
+</UL>
 </UL>
 <UL>
 <LI> <OBJECT type="text/site properties">
@@ -1733,6 +1741,14 @@
 <param name="Local" value="../../dist/cn/content/22_frontends/01_four_frontends.html">
 </OBJECT>
 </UL>
+<UL>
+<LI> <OBJECT type="text/site properties">
+<param name="ImageNumber" value="11">
+</OBJECT>
+<LI> <OBJECT type="text/sitemap"><param name="Name" value="实战示例：值分类器">
+<param name="Local" value="../../dist/cn/content/22_frontends/02_example.html">
+</OBJECT>
+</UL>
 </UL>
 <UL>
 <LI> <OBJECT type="text/site properties">
@@ -1819,6 +1835,14 @@
 </OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="编译速度：锚点与预估">
 <param name="Local" value="../../dist/cn/content/25_rust2asm/03_speed.html">
+</OBJECT>
+</UL>
+<UL>
+<LI> <OBJECT type="text/site properties">
+<param name="ImageNumber" value="11">
+</OBJECT>
+<LI> <OBJECT type="text/sitemap"><param name="Name" value="实战示例：求和 CLI">
+<param name="Local" value="../../dist/cn/content/25_rust2asm/04_example.html">
 </OBJECT>
 </UL>
 </UL>
