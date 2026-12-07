@@ -87,6 +87,18 @@
 </table>
 <p>结论：LLVM 路四项全部 ≥ sonic（2.37 / 2.80 / 1.28 / 1.05 倍），阶段一达成；strings 的 1.05 倍与 CB 自测的干净窗口比值（354.6 对 337.4）一致。本轮复测时盒上多线并行、负载偏高，四方绝对值普遍压低，故以同场比值为准。asm 路同期仅 objarr_1m 一项越过 sonic，其余三项仍负（0.89 / 0.59 / 0.37 倍）——阶段二（asm 追平）的杠杆不在解析算法而在发射器：CB seg-70 以活跃分析栈槽复用加冗余 load/store 消除攻之，进行中。</p>
 
+<h3>2026-12-07 续三：agy-json 落地，阶段二（asm 追平 sonic）达成</h3>
+<p>阶段二达成。实现为 agy-json 两提交：<code>df701c1e</code>（解码侧 LUT + 宏内联）与 <code>47b0d9d7</code>（发射侧 SSE2-first + RA + 微叶内联）。复现（2026-12-07 晚，27；同窗交错 5 轮，<code>taskset -c 0</code>，中位数；树 <code>47b0d9d7</code> + seg-100 变基、插件 <code>c21f585d</code>）：asm 路四项全部大幅胜过 sonic，四语料校验和 20/20 全对（5 轮 × 四语料，逐一与规范值一致）。</p>
+<table>
+<tr><th>语料</th><th>asm 路 (MB/s)</th><th>Go + sonic (MB/s)</th><th>asm / sonic</th><th>校验和一致</th></tr>
+<tr><td>objarr_1m</td><td>243.8</td><td>46.5</td><td>5.24×</td><td>是（336700958）</td></tr>
+<tr><td>objarr_10m</td><td>261.2</td><td>42.5</td><td>6.14×</td><td>是（31497251390）</td></tr>
+<tr><td>deep_1m</td><td>170.1</td><td>28.6</td><td>5.94×</td><td>是（802889824）</td></tr>
+<tr><td>strings_1m</td><td>1200.8</td><td>314.1</td><td>3.82×</td><td>是（10639211）</td></tr>
+</table>
+<p>第二台机器独立复核（SG，24 提供）：同四语料比值为 4.88 / 5.22 / 5.44 / 2.55 倍，与本轮同向（asm 路四项全胜），量级一致。</p>
+<p>结论口径：asm 路四项对 sonic 为 3.82–6.14 倍，阶段二（asm 追平）达成。验收线“先 LLVM 路四项追平 sonic，再 asm 路四项追平”至此全部达成。出处：本节数字出处为 muse 39321 派单原文（2026-12-07 晚复现，27；SG 复核数由 24 提供），比值按派单原文照录；四语料校验和与 2026-12-05 规范值逐一相同（见上文复测表）。</p>
+
 <h2>text/regex.sai</h2>
 <table>
 <tr><th>签名</th><th>说明</th></tr>

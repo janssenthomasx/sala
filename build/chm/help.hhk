@@ -69,6 +69,7 @@
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="admission test"><param name="Local" value="../dist/content/24_sa2/01_overview.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="affine"><param name="Local" value="../dist/content/03_sa_asm/01_sa_model.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="agent"><param name="Local" value="../dist/content/01_overview/06_scodex_mini.html"></OBJECT>
+<LI> <OBJECT type="text/sitemap"><param name="Name" value="agy-json"><param name="Local" value="../dist/content/06_stdlib/11_encoding.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="AI"><param name="Local" value="../dist/content/19_psa_intro/01_what_is_psa.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="airlock"><param name="Local" value="../dist/content/07_ui/01_overview.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="aliasing"><param name="Local" value="../dist/content/15_sa2c/03_semantics.html"></OBJECT>
@@ -717,6 +718,7 @@
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="permissions"><param name="Local" value="../dist/content/16_policy/01_overview.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="permissions.lock"><param name="Local" value="../dist/content/05_plugins/20_system_redesign.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="phase"><param name="Local" value="../dist/content/01_overview/09_nginx_rebuild_roadmap.html"></OBJECT>
+<LI> <OBJECT type="text/sitemap"><param name="Name" value="phase-2"><param name="Local" value="../dist/content/06_stdlib/11_encoding.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="phi"><param name="Local" value="../dist/content/09_rust_compare/07_rosetta_bc2sa.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="PhiStateConflict"><param name="Local" value="../dist/content/03_sa_asm/06_limitations.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="physics"><param name="Local" value="../dist/content/01_overview/20_biochem_education_language.html"></OBJECT>
@@ -906,6 +908,8 @@
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="seccomp"><param name="Local" value="../dist/content/23_playground_os/02_security.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="section"><param name="Local" value="../dist/content/03_sa_asm/03_sab_format.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="security"><param name="Local" value="../dist/content/23_playground_os/02_security.html"></OBJECT>
+<LI> <OBJECT type="text/sitemap"><param name="Name" value="seg-100"><param name="Local" value="../dist/content/06_stdlib/11_encoding.html"></OBJECT>
+<LI> <OBJECT type="text/sitemap"><param name="Name" value="seg-65"><param name="Local" value="../dist/content/06_stdlib/11_encoding.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="segfault"><param name="Local" value="../dist/content/21_escapes_overflows/01_any_escape.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="selection"><param name="Local" value="../dist/content/10_db/08_mysql_sqlite_compare.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="self-check checklist"><param name="Local" value="../dist/content/07_ui/07_getting_started.html"></OBJECT>
@@ -961,6 +965,7 @@
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="socket"><param name="Local" value="../dist/content/06_stdlib/24_python_net_census.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="Sockets"><param name="Local" value="../dist/content/06_stdlib/26_dotnet_net_census.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="Some None"><param name="Local" value="../dist/content/17_rust_beginners/05_errors_closures_macros.html"></OBJECT>
+<LI> <OBJECT type="text/sitemap"><param name="Name" value="sonic"><param name="Local" value="../dist/content/06_stdlib/11_encoding.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="source map"><param name="Local" value="../dist/content/19_psa_intro/05_source_map.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="spawn"><param name="Local" value="../dist/content/06_stdlib/09_process.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="spawn boundary"><param name="Local" value="../dist/content/09_rust_compare/11_mut_borrow_compare.html"></OBJECT>
@@ -1023,6 +1028,7 @@
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="supervision tree"><param name="Local" value="../dist/content/01_overview/16_erlang_verse.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="surface compatibility"><param name="Local" value="../dist/content/09_rust_compare/06_surface_compat.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="surface compatibility subset"><param name="Local" value="../dist/content/09_rust_compare/02_syntax_matrix.html"></OBJECT>
+<LI> <OBJECT type="text/sitemap"><param name="Name" value="swar"><param name="Local" value="../dist/content/06_stdlib/11_encoding.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="Swift"><param name="Local" value="../dist/content/01_overview/18_mobile_transpile.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="switch"><param name="Local" value="../dist/content/22_frontends/04_example.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="symbol_pool"><param name="Local" value="../dist/content/03_sa_asm/08_sab_whitepaper.html"></OBJECT>

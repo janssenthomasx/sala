@@ -177,7 +177,13 @@
         "regex",
         "regular expressions",
         "serialization",
-        "writer"
+        "writer",
+        "sonic",
+        "swar",
+        "seg-65",
+        "agy-json",
+        "phase-2",
+        "seg-100"
       ],
       "parent": "overview"
     },
