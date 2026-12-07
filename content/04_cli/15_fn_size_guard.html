@@ -14,7 +14,7 @@
 <h2>What is counted</h2>
 <p>The unit is <strong>expanded instructions per function</strong>, not source lines. After the flattener finishes, each <code>function_sigs</code> entry spans <code>[entry_inst_idx, next_entry_inst_idx)</code> (the last function runs to <code>instructions.len</code>), including its own <code>func_decl</code> instruction. Macros, including <code>EXPAND</code>, are already expanded at this point, so a function built by mechanical repetition counts every repeated instruction. The check sits after <code>flattenFileWithContextAndPackages</code> returns and before <code>proof_elim</code>, content hashing, referee verification, and any backend emission: plain-text path in <code>src/cli/compile_core.zig</code> and <code>src/cli/check.zig</code>, fragment path in <code>src/cli/encode.zig</code>, <code>.sab</code> load path after load/prune. A per-file total instruction count is also measured (<code>FlattenResult.instructions.len</code>) but has no limit.</p>
 
-<p>A source-line count is a different check and is not part of this guard: the 51e file lint scans physical lines of <code>.sla</code> sources and is not shipped in the current toolchain.</p>
+<p>A source-line count is a different check and is not part of this guard: the 51e file lint (<code>sa sla lint</code>, sa_plugin_sla <code>409378d4</code>) scans physical lines of <code>.sla</code> sources and is shipped in the current toolchain. The default limit is 10000 lines: above it the lint reports a severe warning and exits 0, and <code>--strict</code> turns an over-limit file into an error (exit code 1). A full-corpus scan takes about 13–21 seconds.</p>
 
 <h2>The three tiers</h2>
 <table>
