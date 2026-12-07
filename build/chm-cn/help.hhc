@@ -1765,6 +1765,14 @@
 <param name="Local" value="../../dist/cn/content/22_frontends/04_example.html">
 </OBJECT>
 </UL>
+<UL>
+<LI> <OBJECT type="text/site properties">
+<param name="ImageNumber" value="11">
+</OBJECT>
+<LI> <OBJECT type="text/sitemap"><param name="Name" value="实战示例：Erlang 计分板">
+<param name="Local" value="../../dist/cn/content/22_frontends/05_example.html">
+</OBJECT>
+</UL>
 </UL>
 <UL>
 <LI> <OBJECT type="text/site properties">

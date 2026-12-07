@@ -1134,6 +1134,11 @@ var TOC = [
     "t": "Comprehensive Example: The Full Syntax in One Program",
     "f": "content/22_frontends/04_example.html",
     "c": []
+   },
+   {
+    "t": "Worked Example: A Scoreboard in Erlang",
+    "f": "content/22_frontends/05_example.html",
+    "c": []
    }
   ]
  },

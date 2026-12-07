@@ -1129,6 +1129,11 @@ var TOC = [
     "t": "综合示例：完整语法一页通",
     "f": "content/22_frontends/04_example.html",
     "c": []
+   },
+   {
+    "t": "实战示例：Erlang 计分板",
+    "f": "content/22_frontends/05_example.html",
+    "c": []
    }
   ]
  },
