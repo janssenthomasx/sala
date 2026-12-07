@@ -1,0 +1,291 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Worked Example: A Scores Report</title>
+<link rel="stylesheet" href="../../assets/help.css">
+</head>
+<body class="topic">
+<div class="topic-header">psa: Python Subset to SLA &gt; Worked Example: A Scores Report</div>
+<h1>Worked Example: A Scores Report</h1>
+
+<p>A complete small program, end to end through the landed chain:
+<code>scores.psa</code> &rarr; sapy &rarr; <code>scores.sla</code>
+&rarr; <code>sla build-exe</code> &rarr; run. It takes five scores,
+prints the count, total and average, and a letter grade per score.
+Every step below was run, not assumed: the build script was re-run
+against the landed heads and its log is kept with the package.</p>
+
+<h2>1. The chain and the pinned tools</h2>
+
+<table>
+<tr><th>Step</th><th>Tool</th><th>Result</th></tr>
+<tr><td>Emit</td><td>sapy <code>7ab49296</code> (G-45),
+<code>/media/vdb/psa-g45-target/release/psa</code> sha256
+<code>45ccbca72143a2a00d79060063f4188b78ecca301150fa270a519ae5d0257550</code></td><td><code>psa check</code> rc=0,
+<code>scores.sla</code> 105 lines, sha256
+<code>d6e82dfac200600cee8ef22f6efe59e4457b32f4946049cc0fb54bafb32bfb5c</code></td></tr>
+<tr><td>Build</td><td>plugin sla <code>6af9c4bb</code> (D8), rebuilt from a
+scratch copy with a 2-line <code>build.zig</code> shim (empty
+<code>sa_std_tree_digest</code> / <code>sa_std_tree_fingerprint</code>
+options; the repository itself is untouched), sha256
+<code>2e17105d86b00157141fc75a594790e00c54e8ebe5ff07366ef2b21dab2ce309</code>;
+<code>sa</code> 0.1.11-&#20248;&#21270; (sci checkout
+<code>6e1ad740</code>)</td><td><code>sla build-exe</code> rc=0</td></tr>
+<tr><td>Run</td><td><code>./scores.out</code></td><td>rc=0</td></tr>
+</table>
+
+<p>Why the shim: plugin <code>6af9c4bb</code> does not build against
+current sci <code>f92eca56</code> &mdash; its <code>build.zig</code>
+is missing the two <code>sa_std_tree_*</code> options sci added in
+SEG-89. The drift is registered for a separate fix, not repaired here;
+the example builds the plugin from a scratch copy with those two
+options added as empty strings, and the code is still
+<code>6af9c4bb</code> unmodified. The pairing is recorded here and in
+the build log, not hidden.</p>
+
+<h2>2. The program</h2>
+
+<pre># scores.psa - a small complete program in the psa subset.
+# A five-score report: count, total, average, and a letter grade per score.
+
+def total(scores):
+    t = 0
+    for s in scores:
+        t = t + s
+    return t
+
+def average(scores):
+    return total(scores) / len(scores)
+
+def grade(score):
+    g = &quot;D&quot;
+    if score &gt;= 90:
+        g = &quot;A&quot;
+    elif score &gt;= 80:
+        g = &quot;B&quot;
+    elif score &gt;= 70:
+        g = &quot;C&quot;
+    return g
+
+def main():
+    scores = [88, 92, 76, 95, 81]
+    print(f&quot;count: {len(scores)}&quot;)
+    print(&quot;total: &quot; + str(total(scores)))
+    print(&quot;average: &quot; + str(average(scores)))
+    for s in scores:
+        print(str(s) + &quot;: &quot; + grade(s))
+
+main()</pre>
+
+<p>Expected output, in order:</p>
+
+<pre>count: 5
+total: 432
+average: 86.4
+88: B
+92: A
+76: C
+95: A
+81: B</pre>
+
+<h2>3. The generated .sla</h2>
+
+<pre>@import &quot;psa_runtime.sla&quot;
+fn __py_total(scores: &amp;Vec&lt;i64&gt;) -&gt; i64 {
+    let t: i64 = 0;
+    {
+        let __psa_i_6_1: i64 = 0;
+        let s: i64 = 0;
+        while __psa_i_6_1 &lt; (len(scores) as i64) {
+            s = scores[__psa_i_6_1];
+            __psa_i_6_1 = __psa_i_6_1 + 1;
+            let __psa_asn_2: i64 = __psa_iadd(t, s);
+            t = __psa_asn_2;
+        }
+    }
+    return t;
+}
+
+fn __py_average(scores: &amp;Vec&lt;i64&gt;) -&gt; f64 {
+    return ((__py_total(scores) as f64) / ((len(scores) as i64) as f64));
+}
+
+fn __py_grade(score: i64) -&gt; PsaVal {
+    let __psa_str_1 = __psa_str_new();
+    __psa_str_1 = __psa_str_push(__psa_str_1, 68);
+    let g: PsaVal = PsaVal { tag: 3, ipay: 0, fpay: 0.0 };
+    let __psa_stg_2: PsaStage = __psa_stage_of(__psa_str_1);
+    g.tag = __psa_stg_2.tag;
+    g.ipay = __psa_stg_2.ipay;
+    g.fpay = __psa_stg_2.fpay;
+    __psa_drop_stage(__psa_stg_2);
+    if (score &gt;= 90) {
+        let __psa_str_3 = __psa_str_new();
+        __psa_str_3 = __psa_str_push(__psa_str_3, 65);
+        let __psa_stg_4: PsaStage = __psa_stage_of(__psa_str_3);
+        g.tag = __psa_stg_4.tag;
+        g.ipay = __psa_stg_4.ipay;
+        g.fpay = __psa_stg_4.fpay;
+        __psa_drop_stage(__psa_stg_4);
+    } else if (score &gt;= 80) {
+        let __psa_str_5 = __psa_str_new();
+        __psa_str_5 = __psa_str_push(__psa_str_5, 66);
+        let __psa_stg_6: PsaStage = __psa_stage_of(__psa_str_5);
+        g.tag = __psa_stg_6.tag;
+        g.ipay = __psa_stg_6.ipay;
+        g.fpay = __psa_stg_6.fpay;
+        __psa_drop_stage(__psa_stg_6);
+    } else if (score &gt;= 70) {
+        let __psa_str_7 = __psa_str_new();
+        __psa_str_7 = __psa_str_push(__psa_str_7, 67);
+        let __psa_stg_8: PsaStage = __psa_stage_of(__psa_str_7);
+        g.tag = __psa_stg_8.tag;
+        g.ipay = __psa_stg_8.ipay;
+        g.fpay = __psa_stg_8.fpay;
+        __psa_drop_stage(__psa_stg_8);
+    };
+    return g;
+}
+
+fn __py_main() -&gt; i32 {
+    let scores: Vec&lt;i64&gt; = Vec::new();
+    scores.push(88);
+    scores.push(92);
+    scores.push(76);
+    scores.push(95);
+    scores.push(81);
+    println(&quot;count: {}&quot;, (len(scores) as i64)) ;
+    let __psa_str_1 = __psa_str_new();
+    __psa_str_1 = __psa_str_push(__psa_str_1, 116);
+    __psa_str_1 = __psa_str_push(__psa_str_1, 111);
+    __psa_str_1 = __psa_str_push(__psa_str_1, 116);
+    __psa_str_1 = __psa_str_push(__psa_str_1, 97);
+    __psa_str_1 = __psa_str_push(__psa_str_1, 108);
+    __psa_str_1 = __psa_str_push(__psa_str_1, 58);
+    __psa_str_1 = __psa_str_push(__psa_str_1, 32);
+    __psa_print_dyn(__psa_dyn_add(__psa_str_1, __psa_str_from_i64(__py_total(&amp;scores))));
+    let __psa_str_2 = __psa_str_new();
+    __psa_str_2 = __psa_str_push(__psa_str_2, 97);
+    __psa_str_2 = __psa_str_push(__psa_str_2, 118);
+    __psa_str_2 = __psa_str_push(__psa_str_2, 101);
+    __psa_str_2 = __psa_str_push(__psa_str_2, 114);
+    __psa_str_2 = __psa_str_push(__psa_str_2, 97);
+    __psa_str_2 = __psa_str_push(__psa_str_2, 103);
+    __psa_str_2 = __psa_str_push(__psa_str_2, 101);
+    __psa_str_2 = __psa_str_push(__psa_str_2, 58);
+    __psa_str_2 = __psa_str_push(__psa_str_2, 32);
+    __psa_print_dyn(__psa_dyn_add(__psa_str_2, __psa_fmt_float_text(__py_average(&amp;scores))));
+    {
+        let __psa_i_28_3: i64 = 0;
+        let s: i64 = 0;
+        while __psa_i_28_3 &lt; (len(scores) as i64) {
+            s = scores[__psa_i_28_3];
+            __psa_i_28_3 = __psa_i_28_3 + 1;
+            let __psa_str_4 = __psa_str_new();
+            __psa_str_4 = __psa_str_push(__psa_str_4, 58);
+            __psa_str_4 = __psa_str_push(__psa_str_4, 32);
+            __psa_print_dyn(__psa_dyn_add(__psa_dyn_add(__psa_str_from_i64(s), __psa_str_4), __py_grade(s)));
+        }
+    }
+    return 0;
+}
+
+fn main() -&gt; i32 {
+    __psa_class_attrs_seed();
+    __py_main();
+    return 0;
+}</pre>
+
+<p>The plugin accepted this file:
+<code>Sla Compiler: Successfully parsed and verified syntax and types
+of scores.sla.</code></p>
+
+<h2>4. What the example demonstrates</h2>
+
+<ul>
+<li><strong>Functions:</strong> <code>total</code>,
+<code>average</code>, <code>grade</code>, <code>main</code>, called
+from top-level code.</li>
+<li><strong>Loops and lists:</strong> a <code>for</code> loop over a
+list literal accumulates the total; <code>len()</code> counts it.</li>
+<li><strong>Float division:</strong> <code>total / len</code> is
+<code>f64</code> division, so the average prints <code>86.4</code>,
+not <code>86</code> (see the generated <code>.sla</code>:
+<code>__py_average</code> returns <code>f64</code>).</li>
+<li><strong>Formatting:</strong> an f-string works for an
+<code>int</code> value (<code>len(scores)</code>); function results
+are printed with <code>str(...)</code> plus <code>+</code>
+concatenation &mdash; see the boundary below.</li>
+<li><strong>Conditionals:</strong> <code>grade</code> assigns the
+letter in each branch and returns once at the end (the shape the
+current plugin can build &mdash; see the registered defect).</li>
+</ul>
+
+<h2>5. Subset boundaries this example touches</h2>
+
+<ul>
+<li><strong>F-strings take only static types:</strong> interpolating
+a <code>dynamic</code> value is loudly rejected with
+<code>PSA-E5047</code> (see the negative example). The loop variable
+and function results are dynamic, so the example converts them with
+<code>str(...)</code> first. An <code>int()</code> conversion does
+not help: the rejection is about the value&rsquo;s static type, and
+<code>grade(s)</code> stays dynamic.</li>
+<li><strong>No annotations:</strong> <code>def grade(score: int)
+-&gt; str:</code> is a parse error (<code>PSA-P001</code>); psa takes
+plain Python definitions only.</li>
+<li><strong>Registered plugin defect &mdash; all-returning
+if/else:</strong> a function in which every <code>if</code> /
+<code>elif</code> / <code>else</code> branch returns fails the
+plugin&rsquo;s <code>sla</code>-to-<code>sa</code> lowering with
+<code>FallthroughForbidden</code> (trap 1014), even in the minimal
+2-branch case. <code>psa check</code> passes, so the failure only
+shows at the build step. It reproduces with the Dec 4 standard
+plugin too, so it is pre-existing and not caused by this
+example&rsquo;s shim. The example&rsquo;s <code>grade()</code>
+therefore assigns and returns once. Full registration (minimal
+repro, scope, control, workaround) is in the package:
+<code>DEF-FALLTHROUGH-BUILD.md</code>.</li>
+</ul>
+
+<h2>6. Negative example: dynamic values in an f-string</h2>
+
+<pre>def grade(score):
+    if score &gt;= 90:
+        return &quot;A&quot;
+    return &quot;B&quot;
+
+def main():
+    scores = [88, 92]
+    for s in scores:
+        print(f&quot;{s}: {grade(s)}&quot;)
+
+main()</pre>
+
+<p>The emitter rejects it loudly, exit code 1:</p>
+
+<pre>error[PSA-E5047]: values of type dynamic cannot be interpolated in an f-string
+  --&gt; neg_fstring_dynamic.psa:9:9
+   |         print(f"{s}: {grade(s)}")
+   |         ^
+hint: convert the value to an int, bool or string before interpolating it in the f-string</pre>
+
+<h2>7. Where the package lives</h2>
+
+<p><code>/media/vdb/chouxiaoya-psa-example/</code>:
+<code>scores.psa</code>, <code>scores.sla</code>,
+<code>scores.psa-map.json</code>, <code>psa_runtime.sla</code>,
+<code>scores.out</code>, <code>build-run.log</code>,
+<code>run-build.sh</code>, <code>neg_fstring_dynamic.psa</code>,
+<code>neg.log</code>, <code>DEF-FALLTHROUGH-BUILD.md</code> and
+<code>probes/</code> (the defect minimisation: m1&ndash;m4 with logs).
+The plugin scratch copy is
+<code>sa_plugin_sla-6af9c4bb/</code> (sci clean checkout
+<code>sci-f92eca56/</code> beside it); the plugin repository itself
+was never modified.</p>
+
+<div class="lang-switch" style="margin:16px 0 8px;font-size:13px;"><a href="../../cn/content/19_psa_intro/08_example.html">中文版</a></div>
+<footer class="copyright">© 2026 layola13 · SA / SLA Help Documentation · Please credit the source when reposting<br>The SA compiler (<a href="https://github.com/layola13/sci">sci</a>) is released under the Apache License 2.0, with copyright held by the authors listed in NOTICE; the plugins and upstream components mentioned in this documentation remain under their respective original licenses.</footer>
+</body>
+</html>

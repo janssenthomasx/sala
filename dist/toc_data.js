@@ -382,6 +382,11 @@ var TOC = [
     "t": "Structured Diagnostics",
     "f": "content/19_psa_intro/07_structured_diagnostics.html",
     "c": []
+   },
+   {
+    "t": "Worked Example: A Scores Report",
+    "f": "content/19_psa_intro/08_example.html",
+    "c": []
    }
   ]
  },
