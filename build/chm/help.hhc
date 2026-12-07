@@ -1757,6 +1757,14 @@
 <param name="Local" value="../dist/content/22_frontends/02_example.html">
 </OBJECT>
 </UL>
+<UL>
+<LI> <OBJECT type="text/site properties">
+<param name="ImageNumber" value="11">
+</OBJECT>
+<LI> <OBJECT type="text/sitemap"><param name="Name" value="Worked Example: Fib, Loop, and a Vector">
+<param name="Local" value="../dist/content/22_frontends/03_example.html">
+</OBJECT>
+</UL>
 </UL>
 <UL>
 <LI> <OBJECT type="text/site properties">

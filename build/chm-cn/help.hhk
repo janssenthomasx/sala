@@ -229,7 +229,7 @@
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="fd"><param name="Local" value="../../dist/cn/content/15_sa2c/04_extern.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="fetch-binaries"><param name="Local" value="../../dist/cn/content/13_build/06_release_npm.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="FFI"><param name="Local" value="../../dist/cn/content/12_vm/04_ffi_bridge.html"></OBJECT>
-<LI> <OBJECT type="text/sitemap"><param name="Name" value="fib"><param name="Local" value="../../dist/cn/content/15_sa2c/06_perf.html"></OBJECT>
+<LI> <OBJECT type="text/sitemap"><param name="Name" value="fib"><param name="Local" value="../../dist/cn/content/22_frontends/03_example.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="fibonacci"><param name="Local" value="../../dist/cn/content/12_vm/06_examples.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="FileNotFound"><param name="Local" value="../../dist/cn/content/13_build/05_verify_troubleshoot.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="flattener"><param name="Local" value="../../dist/cn/content/03_sa_asm/04_pipeline.html"></OBJECT>
@@ -254,13 +254,14 @@
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="gltf"><param name="Local" value="../../dist/cn/content/05_plugins/08_3dengines.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="GNU as"><param name="Local" value="../../dist/cn/content/03_sa_asm/10_asm_backend.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="Go"><param name="Local" value="../../dist/cn/content/22_frontends/01_four_frontends.html"></OBJECT>
-<LI> <OBJECT type="text/sitemap"><param name="Name" value="go"><param name="Local" value="../../dist/cn/content/06_stdlib/22_go_net_census.html"></OBJECT>
+<LI> <OBJECT type="text/sitemap"><param name="Name" value="go"><param name="Local" value="../../dist/cn/content/22_frontends/03_example.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="go2sa"><param name="Local" value="../../dist/cn/content/01_overview/14_cpp2sa_go2sa.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="go:embed"><param name="Local" value="../../dist/cn/content/01_overview/15_go_feature_candidates.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="golang"><param name="Local" value="../../dist/cn/content/06_stdlib/22_go_net_census.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="goroutine"><param name="Local" value="../../dist/cn/content/01_overview/15_go_feature_candidates.html"></OBJECT>
-<LI> <OBJECT type="text/sitemap"><param name="Name" value="gosla"><param name="Local" value="../../dist/cn/content/22_frontends/01_four_frontends.html"></OBJECT>
-<LI> <OBJECT type="text/sitemap"><param name="Name" value="gsa"><param name="Local" value="../../dist/cn/content/22_frontends/01_four_frontends.html"></OBJECT>
+<LI> <OBJECT type="text/sitemap"><param name="Name" value="gosla"><param name="Local" value="../../dist/cn/content/22_frontends/03_example.html"></OBJECT>
+<LI> <OBJECT type="text/sitemap"><param name="Name" value="gsa"><param name="Local" value="../../dist/cn/content/22_frontends/03_example.html"></OBJECT>
+<LI> <OBJECT type="text/sitemap"><param name="Name" value="gsa-example"><param name="Local" value="../../dist/cn/content/22_frontends/03_example.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="handler"><param name="Local" value="../../dist/cn/content/07_ui/02_syntax.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="HashLink"><param name="Local" value="../../dist/cn/content/01_overview/12_haxe_backend.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="HashMap"><param name="Local" value="../../dist/cn/content/06_stdlib/05_collections.html"></OBJECT>
@@ -352,6 +353,7 @@
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="macro"><param name="Local" value="../../dist/cn/content/02_sla_lang/08_extensions.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="MACRO"><param name="Local" value="../../dist/cn/content/06_stdlib/17_api_macros.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="macro_rules"><param name="Local" value="../../dist/cn/content/09_rust_compare/04_macros.html"></OBJECT>
+<LI> <OBJECT type="text/sitemap"><param name="Name" value="make"><param name="Local" value="../../dist/cn/content/22_frontends/03_example.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="mask"><param name="Local" value="../../dist/cn/content/06_stdlib/20_ws_client.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="match"><param name="Local" value="../../dist/cn/content/17_rust_beginners/04_enums_traits_generics.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="Material UI"><param name="Local" value="../../dist/cn/content/05_plugins/04_mui.html"></OBJECT>
@@ -698,7 +700,7 @@
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="v1"><param name="Local" value="../../dist/cn/content/19_psa_intro/06_status_and_limits.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="v2 状态码"><param name="Local" value="../../dist/cn/content/05_plugins/14_http_client.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="v4"><param name="Local" value="../../dist/cn/content/03_sa_asm/03_sab_format.html"></OBJECT>
-<LI> <OBJECT type="text/sitemap"><param name="Name" value="Vec"><param name="Local" value="../../dist/cn/content/06_stdlib/05_collections.html"></OBJECT>
+<LI> <OBJECT type="text/sitemap"><param name="Name" value="Vec"><param name="Local" value="../../dist/cn/content/22_frontends/03_example.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="vec"><param name="Local" value="../../dist/cn/content/25_rust2asm/04_example.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="Vec 8 字节槽"><param name="Local" value="../../dist/cn/content/17_rust_beginners/08_engineering.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="Vec&lt;u8&gt;"><param name="Local" value="../../dist/cn/content/06_stdlib/27_bytes.html"></OBJECT>
@@ -836,6 +838,7 @@
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="可证接收者"><param name="Local" value="../../dist/cn/content/24_sa2/01_overview.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="后台服务"><param name="Local" value="../../dist/cn/content/01_overview/10_backend_coverage.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="后端"><param name="Local" value="../../dist/cn/content/03_sa_asm/10_asm_backend.html"></OBJECT>
+<LI> <OBJECT type="text/sitemap"><param name="Name" value="向量"><param name="Local" value="../../dist/cn/content/22_frontends/03_example.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="命令行"><param name="Local" value="../../dist/cn/content/16_policy/01_overview.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="命名约定"><param name="Local" value="../../dist/cn/content/07_ui/03_project_structure.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="响亮拒绝"><param name="Local" value="../../dist/cn/content/25_rust2asm/04_example.html"></OBJECT>
@@ -913,6 +916,7 @@
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="引擎"><param name="Local" value="../../dist/cn/content/05_plugins/08_3dengines.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="往返对称性"><param name="Local" value="../../dist/cn/content/03_sa_asm/08_sab_whitepaper.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="待审核"><param name="Local" value="../../dist/cn/content/01_overview/22_silent_surface.html"></OBJECT>
+<LI> <OBJECT type="text/sitemap"><param name="Name" value="循环"><param name="Local" value="../../dist/cn/content/22_frontends/03_example.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="微型系统"><param name="Local" value="../../dist/cn/content/23_playground_os/01_overview.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="快速上手"><param name="Local" value="../../dist/cn/content/15_sa2c/01_overview.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="性能"><param name="Local" value="../../dist/cn/content/15_sa2c/06_perf.html"></OBJECT>
@@ -1151,6 +1155,7 @@
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="配置文件"><param name="Local" value="../../dist/cn/content/16_policy/01_overview.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="配额"><param name="Local" value="../../dist/cn/content/23_playground_os/02_security.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="里程碑"><param name="Local" value="../../dist/cn/content/25_rust2asm/01_overview.html"></OBJECT>
+<LI> <OBJECT type="text/sitemap"><param name="Name" value="重声明"><param name="Local" value="../../dist/cn/content/22_frontends/03_example.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="重构"><param name="Local" value="../../dist/cn/content/01_overview/09_nginx_rebuild_roadmap.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="金丝雀"><param name="Local" value="../../dist/cn/content/04_cli/14_caches.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="钩子"><param name="Local" value="../../dist/cn/content/16_policy/01_overview.html"></OBJECT>

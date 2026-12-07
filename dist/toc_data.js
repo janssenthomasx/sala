@@ -1124,6 +1124,11 @@ var TOC = [
     "t": "Worked Example: A Value Classifier",
     "f": "content/22_frontends/02_example.html",
     "c": []
+   },
+   {
+    "t": "Worked Example: Fib, Loop, and a Vector",
+    "f": "content/22_frontends/03_example.html",
+    "c": []
    }
   ]
  },
