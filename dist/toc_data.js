@@ -1172,6 +1172,11 @@ var TOC = [
     "t": "Compile Speed: Anchors and Estimates",
     "f": "content/25_rust2asm/03_speed.html",
     "c": []
+   },
+   {
+    "t": "Worked Example: A Summing CLI",
+    "f": "content/25_rust2asm/04_example.html",
+    "c": []
    }
   ]
  }

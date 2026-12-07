@@ -1829,6 +1829,14 @@
 <param name="Local" value="../dist/content/25_rust2asm/03_speed.html">
 </OBJECT>
 </UL>
+<UL>
+<LI> <OBJECT type="text/site properties">
+<param name="ImageNumber" value="11">
+</OBJECT>
+<LI> <OBJECT type="text/sitemap"><param name="Name" value="Worked Example: A Summing CLI">
+<param name="Local" value="../dist/content/25_rust2asm/04_example.html">
+</OBJECT>
+</UL>
 </UL>
 </UL>
 </BODY>

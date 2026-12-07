@@ -1,0 +1,305 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Worked Example: A Summing CLI</title>
+<link rel="stylesheet" href="../../assets/help.css">
+</head>
+<body class="topic">
+<div class="topic-header">rust2asm: Rust Subset to Native Assembly &gt; Worked Example: A Summing CLI</div>
+<h1>Worked Example: A Summing CLI</h1>
+
+<p>A complete small program, end to end through the landed chain:
+<code>./example &lt;word&gt;...</code> takes <code>n = argc &minus; 1</code>
+words, builds a <code>Vec</code> holding <code>1..=n</code>, peeks at the
+first element through a last-use borrow, appends <code>n + 1</code>
+after the borrow dies, and prints the sum. With no arguments it
+prints a usage line and exits 1. Every step below was run, not
+assumed: the build script was re-run against the landed heads and
+its log is kept with the package.</p>
+
+<pre>// sala-example: a tiny CLI tool in the .rsa subset (sala ch25).
+// usage: ./example &lt;word&gt;... — n = number of words (argc - 1).
+// Builds Vec 1..=n, peeks at the first element through a last-use
+// borrow, appends n+1 after the borrow dies, and prints the sum.
+// No arguments -&gt; usage line, exit code 1.
+fn parse_count(argc: i32) -&gt; Result&lt;i32, i32&gt; {
+    if argc &lt;= 1 {
+        return Err(0);
+    }
+    return Ok(argc - 1);
+}
+
+fn sum_from(v: Vec&lt;i32&gt;, i: i32) -&gt; i32 {
+    if i &gt;= v.len() as i32 {
+        return 0;
+    }
+    let x = v[i];
+    return x + sum_from(v, i + 1);
+}
+
+fn banner(s: &amp;str) -&gt; i32 {
+    println!("{}", s);
+    return 0;
+}
+
+fn checked_sum(n: i32) -&gt; i32 {
+    let mut v: Vec&lt;i32&gt; = Vec::new();
+    let mut i = 1;
+    while i &lt;= n {
+        v.push(i);
+        i = i + 1;
+    }
+    // Last-use borrow: r is used exactly once (the println below);
+    // the push after it is legal because the borrow is dead by then
+    // (D6 l_c2 shape: release !r before v.push).
+    let r = &amp;v[0];
+    println!("first={}", *r);
+    v.push(n + 1);
+    println!("len={}", v.len());
+    return sum_from(v, 0);
+}
+
+fn run(argc: i32) -&gt; Result&lt;i32, i32&gt; {
+    let n = parse_count(argc)?;
+    let total = checked_sum(n);
+    return Ok(total);
+}
+
+fn main() -&gt; i32 {
+    let argc = std::env::args().count();
+    let total = match run(argc) { Ok(v) =&gt; v, Err(e) =&gt; e, };
+    if total == 0 {
+        let msg = format!("usage: example &lt;word&gt;...");
+        let _b = banner(msg);
+        return 1;
+    }
+    println!("sum={}", total);
+    return 0;
+}</pre>
+
+<h2>1. The chain, and what was actually run</h2>
+
+<p>Chain: <code>.rsa</code> &rarr; <code>rust2asm --emit-sla</code>
+&rarr; <code>.sla</code> &rarr; <code>sla check</code> (landed Zig
+plugin) &rarr; <code>sla build-exe</code> &rarr; native executable.
+Stable only, no rustc and no LLVM anywhere in the program chain.
+The whole chain plus the four runs is scripted in
+<code>build.sh</code> and its output kept in <code>build.log</code>;
+it was re-run before this page was written (2026-12-07 15:32 CST,
+<code>fail=0</code>).</p>
+
+<table>
+<tr><th>Tool</th><th>Pinned head</th><th>How verified</th></tr>
+<tr><td>sarust (<code>rust2asm</code>)</td><td><code>be8d443</code> (D8 landing head)</td><td>clean worktree, 0 dirty files</td></tr>
+<tr><td>SLA Zig plugin</td><td><code>6af9c4bb</code> (D8 landing head)</td><td>clean worktree, <code>zig build</code>, <code>sla check</code> passed</td></tr>
+<tr><td>SLA compiler binary</td><td>source <code>084709d</code>, md5 <code>fed4892d1d29311abe8f122be9826f27</code></td><td>see the honest registration below</td></tr>
+<tr><td>rustc / zig</td><td>rustc 1.75.0 stable, zig 0.17.1</td><td><code>rustc --version</code>, <code>zig version</code> in the log</td></tr>
+</table>
+
+<p>The in-flight D10 Step 1/2 changes (sarust <code>2e8a864</code>,
+plugin <code>70564775</code>) were <em>not</em> used anywhere in this
+chain.</p>
+
+<table>
+<tr><th>Command</th><th>Output</th><th>Exit code</th></tr>
+<tr><td><code>./example</code></td><td><code>usage: example &lt;word&gt;...</code></td><td>1</td></tr>
+<tr><td><code>./example hello</code></td><td><code>first=1</code> / <code>len=2</code> / <code>sum=3</code></td><td>0</td></tr>
+<tr><td><code>./example a b c</code></td><td><code>first=1</code> / <code>len=4</code> / <code>sum=10</code></td><td>0</td></tr>
+<tr><td><code>./example a b c d e</code></td><td><code>first=1</code> / <code>len=6</code> / <code>sum=21</code></td><td>0</td></tr>
+</table>
+
+<p>The sum is <code>1 + &hellip; + n</code> plus the appended
+<code>n + 1</code> (for <code>n = 3</code>: 1+2+3+4 = 10).</p>
+
+<h2>2. The generated .sla, verbatim</h2>
+
+<p>The lowering (<code>rust2asm --emit-sla</code>) produces this
+<code>.sla</code>, 1916 bytes. Two shapes are worth reading closely.
+In <code>checked_sum</code>, the last-use borrow lowers to an
+explicit guard and release — <code>let __ib_guard_0 = v[0];</code>,
+<code>let r = &amp;v[0];</code>, then <code>!r;</code> after the
+single use, and only then <code>v.push(n + 1)</code>. In
+<code>run</code>, the <code>?</code> operator expands to a
+<code>match</code> with an early <code>return Err(e)</code>, the
+same-error-type pass-through the subset page specifies. Note also
+that <code>main</code>'s <code>match</code> keeps the source shape
+while <code>run</code>'s <code>?</code> is expanded — the two are
+different constructs and lower differently.</p>
+
+<pre>// GENERATED by rust2asm --emit-sla (M3 first slice) -- do not edit by hand.
+// Chain: .rsa -&gt; .sla -&gt; SLA -&gt; SA -&gt; asm (stable only, no rustc/LLVM).
+
+@import "sa_std/io/print.sai"
+@import "sa_std/fmt.sai"
+@import "sla_std/str.sla"
+@import "sa_std/string.sa"
+@import "sla_std/wrap/env.sla"
+@import "sa_std/core/result.sa"
+@import "sa_std/vec.sa"
+
+fn rsa_args_count() -&gt; u64 {
+    let buf = sla_env_args_json();
+    let n = sla_env_buffer_len(buf);
+    let owner = EnvBuffer { raw: buf };
+    let view = sla_env_buffer_data(&amp;owner);
+    let i: u64 = 0;
+    let quotes: u64 = 0;
+    while i &lt; n {
+        if view[i] == 34 { quotes = quotes + 1; };
+        i = i + 1;
+    }
+    return quotes / 2;
+}
+
+fn parse_count(argc: i32) -&gt; Result&lt;i32, i32&gt; {
+    if (argc &lt;= 1) {
+        return Err(0);
+    };
+    return Ok((argc - 1));
+}
+
+fn sum_from(v: Vec&lt;i32&gt;, i: i32) -&gt; i32 {
+    if (i &gt;= (v.len() as i32)) {
+        return 0;
+    };
+    let x = v[i];
+    return (x + sum_from(v, (i + 1)));
+}
+
+fn banner(s: Str) -&gt; i32 {
+    println("{}", s);
+    return 0;
+}
+
+fn checked_sum(n: i32) -&gt; i32 {
+    let v: Vec&lt;i32&gt; = Vec::new();
+    let i = 1;
+    while (i &lt;= n) {
+        v.push(i);
+        i = (i + 1);
+    }
+    let __ib_guard_0 = v[0];
+    let r = &amp;v[0];
+    println("first={}", *r);
+    !r;
+    v.push((n + 1));
+    println("len={}", v.len());
+    return sum_from(v, 0);
+}
+
+fn run(argc: i32) -&gt; Result&lt;i32, i32&gt; {
+    let n = match parse_count(argc) {
+    Ok(v) =&gt; { v },
+    Err(e) =&gt; { return Err(e); },
+};
+    let total = checked_sum(n);
+    return Ok(total);
+}
+
+fn main() -&gt; i32 {
+    let argc = rsa_args_count();
+    let total = match run(argc) {
+    Ok(v) =&gt; { v },
+    Err(e) =&gt; { e },
+};
+    if (total == 0) {
+        let msg = format("usage: example &lt;word&gt;...");
+        let _b = banner(Str { ptr: STR_PTR(msg) as u64, len: STR_LEN(msg) });
+        return 1;
+    };
+    println("sum={}", total);
+    return 0;
+}</pre>
+
+<p>The landed plugin accepted this file:
+<code>Sla Compiler: Successfully parsed and verified syntax and
+types of example.sla.</code></p>
+
+<h2>3. What the example demonstrates</h2>
+
+<ul>
+<li><strong>Arguments:</strong> <code>std::env::args().count()</code>
+takes argc (<code>main</code>). Only the count is available — see
+the boundary below.</li>
+<li><strong>Strings:</strong> <code>format!</code> builds the usage
+string, a <code>&amp;str</code> parameter function
+(<code>banner</code>) receives it, and multi-placeholder
+<code>println!</code> prints it.</li>
+<li><strong>Vec:</strong> <code>Vec::new</code> / <code>push</code> /
+<code>len</code> / index read; recursive <code>sum_from(v, i)</code>
+takes the <code>Vec</code> by value.</li>
+<li><strong>Last-use borrow:</strong> in <code>checked_sum</code>,
+<code>let r = &amp;v[0];</code> is used exactly once (printing
+<code>first</code>), then released with <code>!r;</code> before
+<code>v.push(n + 1)</code> — the D6 l_c2 shape, a write after the
+borrow dies. The generated <code>.sla</code> shows the release point
+and the <code>__ib_guard_0</code>.</li>
+<li><strong>Result + <code>?</code>:</strong> in <code>run</code>,
+<code>let n = parse_count(argc)?;</code> (same error type,
+pass-through), and <code>main</code> takes the result with
+<code>match</code> over <code>Ok</code> / <code>Err</code>.</li>
+<li><strong>Control flow:</strong> a <code>while</code> loop with
+assignment statements (M4 surface) builds the vector.</li>
+</ul>
+
+<h2>4. Subset boundaries this example touches</h2>
+
+<ul>
+<li><strong>argv values are unreadable:</strong>
+<code>std::env::args()</code> has only the <code>.count()</code>
+value form; the argument text itself cannot be read — this example
+uses only the count <code>n</code> as input (see the negative
+example).</li>
+<li><strong>Macros are rejected across the board:</strong>
+<code>vec!</code> and every other macro are outside the subset;
+<code>Vec</code> is built only with <code>Vec::new</code> +
+<code>push</code> (see the negative example).</li>
+<li><code>String::new()</code> is not accepted; strings are produced
+by <code>format!</code> and passed as <code>&amp;str</code>.</li>
+<li>No function returns a <code>Vec</code>: this example never
+writes a <code>-&gt; Vec&lt;i32&gt;</code> function — the vector is built
+inside a function and passed by value to <code>sum_from</code>
+(no verified spelling for returning a <code>Vec</code> exists in
+the e2e corpus, so none is invented here).</li>
+</ul>
+
+<p>Both negative examples are rejected loudly, exit code 1
+(rejection text verbatim, kept in <code>neg.log</code>):</p>
+
+<pre>$ rust2asm --emit-sla neg_argv_value.rsa neg_argv_value.sla
+rust2asm: error: in fn 'main': std::env::args() has no value form in v1; use .count()
+[rc=1]
+$ rust2asm --emit-sla neg_vec_macro.rsa neg_vec_macro.sla
+rust2asm: error at 2:16: macro invocation 'vec!' is rejected: rust2asm supports no macros; use rsa_std function calls instead (builtin print!/println!/eprintln!/format! forms are the only exception)
+[rc=1]</pre>
+
+<h2>5. Honest registration</h2>
+
+<p>The SLA compiler binary used for <code>build-exe</code> comes from
+source <code>084709d</code>, which is 2 commits ahead of
+<code>origin/main</code> (<code>affce84</code>) and unpushed. Those
+2 commits are def-sla fixes (deref-assign, format-raw-ptr), unrelated
+to rust2asm D10. The link in this example does <em>not</em> depend on
+them: the generated <code>.sla</code> passed the landed plugin
+(<code>6af9c4bb</code>) type check, and the binary's md5 is
+<code>fed4892d1d29311abe8f122be9826f27</code> so any rebuild can be
+compared. This registration stays until the sla side lands those
+commits and the example is re-verified against the landed head.</p>
+
+<h2>6. Where the package lives</h2>
+
+<p><code>/media/vdb/rust2asm-work/sala-example/</code>:
+<code>example.rsa</code>, <code>example.sla</code>,
+<code>build.sh</code>, <code>build.log</code>,
+<code>neg_argv_value.rsa</code>, <code>neg_vec_macro.rsa</code>,
+<code>neg.log</code>, plus the build by-products kept for inspection
+of each pipeline step — <code>example.sa</code>,
+<code>example.sa.bc</code>, <code>example_cgu_*.o</code>,
+<code>.sa_cache/</code>. The clean worktree used for verification is
+<code>/media/vdb/rust2asm-work/sala-example-wt/</code>
+(<code>sarust</code> @ <code>be8d443</code>, <code>plugin</code> @
+<code>6af9c4bb</code>).</p>
+
+</body>
+</html>
