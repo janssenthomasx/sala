@@ -1129,11 +1129,6 @@ var TOC = [
     "t": "Worked Example: Fib, Loop, and a Vector",
     "f": "content/22_frontends/03_example.html",
     "c": []
-   },
-   {
-    "t": "Comprehensive Example: The Full Syntax in One Program",
-    "f": "content/22_frontends/04_example.html",
-    "c": []
    }
   ]
  },
