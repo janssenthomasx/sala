@@ -1124,6 +1124,11 @@ var TOC = [
     "t": "实战示例：fib、循环与向量",
     "f": "content/22_frontends/03_example.html",
     "c": []
+   },
+   {
+    "t": "综合示例：完整语法一页通",
+    "f": "content/22_frontends/04_example.html",
+    "c": []
    }
   ]
  },

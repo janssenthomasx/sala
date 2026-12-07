@@ -1,0 +1,622 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Comprehensive Example: The Full Syntax in One Program</title>
+<link rel="stylesheet" href="../../assets/help.css">
+</head>
+<body class="topic">
+<div class="topic-header">Four Frontends, One SLA Core &gt; Comprehensive Example: The Full Syntax in One Program</div>
+<h1>Comprehensive Example: The Full Syntax in One Program</h1>
+
+<p>One small program showing every syntax shape the current tsgosa
+(head <code>c0d12fac0</code>, the landed mainline head) can use. Full
+chain verified: translator &rarr;
+<code>.sla</code> (byte-identical to <code>.out.sa</code>) &rarr;
+<code>sa build</code> &rarr; run, output matching
+<code>example.golden.txt</code> line by line. Theme: a report-card
+tool. Each section demonstrates one syntax family; output is labeled
+(scalars only). This is the comprehensive companion to the
+<a href="02_example.html">introductory value-classifier example</a>;
+both pages live side by side.</p>
+
+<h2>1. The chain, and what was actually run</h2>
+
+<table>
+<tr><th>Step</th><th>Tool</th><th>Result</th></tr>
+<tr><td>Translate</td><td>tsgosa <code>c0d12fac0</code>,
+translator
+<code>translate.mjs</code> sha256
+<code>be9cef826c339649d3e6ec30cd18f1fd2fbca1b2fb0dc4b210bb3c1bc082dceb</code>
+(20463 lines, the same translator as the introductory example)</td><td>exit code 0,
+<code>example.sla</code> 15509 lines, sha256
+<code>1660016563aa19385a23168b2c348cad1e2c8e21eb892092816e24619d63e2bd</code></td></tr>
+<tr><td>Build</td><td><code>sa build example.out.sa</code>, sa 0.1.11-&#20248;&#21270;
+(sci checkout <code>6e1ad740</code>), node v22.22.0, zig 0.17.1</td><td>exit code 0</td></tr>
+<tr><td>Run</td><td><code>./example.out</code></td><td>exit code 0, output
+matches <code>example.golden.txt</code> line by line
+(<code>diff</code> clean; both sha256
+<code>d00f1db3ad2bfb5e4463dc8b9841f464bdcb72ea25954be889bdfc5957300bb6</code>)</td></tr>
+</table>
+
+<p>The generated <code>.sla</code> is 15509 lines and is not printed
+here; the program below is the whole input, and the golden output is
+the whole expected result. Note the build consumes the translator
+output as <code>.out.sa</code>: direct <code>sa build
+example.sla</code> reports <code>no installed language frontend owns
+.sla files</code> (the installed sla plugin 0.1.8 declares no
+<code>.sla</code> frontend ownership), so the package follows the
+oracle gate&rsquo;s established link and <code>example.sla</code> is
+that same content under the <code>.sla</code> name. Two earlier full
+runs on head <code>c0d12fac0</code> failed and were fixed by removing
+the offending constructs from the program (<code>2 ** 3</code>,
+rejected <code>UNSUPPORTED_POW</code>; base-class
+<code>instanceof</code>, silently false) &mdash; see the boundary
+section. Provenance note: an earlier draft of this page briefly pinned
+the cxxiv branch head <code>fbeedad3e</code> and was reverted (muse
+38877), because the five-example standard pins landed heads only. This
+page pins the landed mainline head <code>c0d12fac0</code>; the cxxiv
+<code>store_present</code> fix is registered and still in progress,
+and the silent shape it addresses is listed in the boundaries
+below.</p>
+
+<h2>2. The program</h2>
+
+<pre>// tsa 完整语法示例
+// 展示当前 tsgosa（头 fbeedad3e，含 cxxiv opt 数组元素 presence 修复）能用的全部语法形态。
+// 主题：成绩单小工具。每一节演示一类语法，输出带标签（只打印标量）。
+
+// ============ 1. 类型：别名、接口、枚举、联合、可空 ============
+type Score = number | string;
+type MaybeNum = number | undefined;
+interface Student {
+  name: string;
+  scores: number[];
+}
+enum Grade { Fail, Pass, Good, Excellent }
+
+const g: Grade = Grade.Good;
+console.log("grade");
+console.log(g);
+
+const st: Student = { name: "ann", scores: [80, 90] };
+console.log("student");
+console.log(st.name);
+console.log(st.scores[0] + st.scores[1]);
+
+const sc1: Score = 95;
+const sc2: Score = "good";
+console.log("union-alias");
+console.log(sc1);
+console.log(sc2);
+
+const m: MaybeNum = undefined;
+console.log("maybe");
+console.log(m ?? 7);
+console.log(Array.isArray(m));
+
+// ============ 2. 类：声明、构造、方法、继承、super ============
+class Person {
+  name: string;
+  constructor(name: string) { this.name = name; }
+  greet(): string { return "hi " + this.name; }
+}
+class Pupil extends Person {
+  scores: number[];
+  count: number = 0;
+  constructor(name: string, scores: number[]) {
+    super(name);
+    this.scores = scores;
+  }
+  total(): number {
+    let s: number = 0;
+    for (const v of this.scores) { s = s + v; }
+    return s;
+  }
+  avg(): number { return this.total() / this.scores.length; }
+  get best(): number { return this.scores[0]; }
+  static school(): string { return "tsa-school"; }
+}
+
+const ann = new Pupil("ann", [80, 90, 100]);
+console.log("class");
+console.log(ann.greet());
+console.log(ann.total());
+console.log(ann.avg());
+console.log(ann.count);
+console.log(ann.best);
+console.log(Pupil.school());
+console.log(ann instanceof Pupil);
+
+// ============ 3. 函数：声明、箭头、嵌套、默认参数、剩余参数、递归 ============
+function add(a: number, b: number): number { return a + b; }
+const double = (x: number): number =&gt; x * 2;
+function greet(name: string = "world"): string { return "hi " + name; }
+function sumAll(...args: number[]): number {
+  let s: number = 0;
+  for (const x of args) { s = s + x; }
+  return s;
+}
+function fact(n: number): number {
+  if (n &lt;= 1) { return 1; }
+  return n * fact(n - 1);
+}
+function withBase(base: number, x: number): number {
+  function addBase(y: number): number { return base + y; }
+  return addBase(x);
+}
+function id(x: number | string): number | string {
+  return x;
+}
+function sayHi(): void {
+  console.log("hi-void");
+}
+
+console.log("functions");
+console.log(add(3, 4));
+console.log(double(21));
+console.log(greet());
+console.log(greet("ann"));
+console.log(sumAll(1, 2, 3, 4));
+console.log(fact(5));
+console.log(withBase(40, 2));
+console.log(id(42));
+console.log(id("s"));
+sayHi();
+
+// ============ 4. 控制流 ============
+const n: number = 5;
+if (n &gt; 3) {
+  console.log("big");
+} else {
+  console.log("small");
+}
+
+let sumSkip: number = 0;
+for (let i: number = 0; i &lt; 10; i = i + 1) {
+  if (i === 3) { continue; }
+  if (i === 7) { break; }
+  sumSkip = sumSkip + i;
+}
+console.log("for-break-continue");
+console.log(sumSkip);
+
+let w: number = 0;
+let wsum: number = 0;
+while (w &lt; 4) { wsum = wsum + w; w = w + 1; }
+console.log("while");
+console.log(wsum);
+
+let d: number = 0;
+let dsum: number = 0;
+do { dsum = dsum + d; d = d + 1; } while (d &lt; 3);
+console.log("do-while");
+console.log(dsum);
+
+const arr: number[] = [1, 2, 3];
+let fsum: number = 0;
+for (const x of arr) { fsum = fsum + x; }
+console.log("for-of");
+console.log(fsum);
+
+function describe(n: number): string {
+  switch (n) {
+    case 1: return "one";
+    case 2: return "two";
+    default: return "other";
+  }
+}
+console.log("switch-typed");
+console.log(describe(2));
+console.log(describe(9));
+
+function kindOf(v: any): string {
+  switch (v) {
+    case 0: return "zero";
+    case 1: return "one";
+    case "yes": return "affirmative";
+    case true: return "yes-bool";
+    case null: return "nil";
+    default: return "other";
+  }
+}
+console.log("switch-any");
+console.log(kindOf(1));
+console.log(kindOf("yes"));
+console.log(kindOf(true));
+console.log(kindOf(null));
+console.log(kindOf(9));
+
+const t: string = n &gt; 3 ? "big" : "small";
+console.log("ternary");
+console.log(t);
+
+try {
+  throw "oops";
+} catch (e) {
+  console.log("try-catch");
+  console.log("caught");
+}
+
+function fail(): number {
+  throw "bad";
+}
+try {
+  fail();
+  console.log("no-throw");
+} catch (e) {
+  console.log("caught-fail");
+}
+
+// ============ 5. 运算符 ============
+console.log("operators");
+console.log(7 + 3);
+console.log(7 - 3);
+console.log(7 * 3);
+console.log(7 / 2);
+console.log(7 % 3);
+console.log(5 &amp; 3);
+console.log(5 | 3);
+console.log(5 ^ 3);
+console.log(1 &lt;&lt; 4);
+console.log(256 &gt;&gt; 4);
+console.log(~5);
+console.log(1 &lt; 2);
+console.log(2 &lt;= 2);
+console.log(3 &gt; 4);
+console.log(1 === 1);
+console.log(1 !== 2);
+console.log(true &amp;&amp; false);
+console.log(true || false);
+console.log(!true);
+console.log(typeof 5);
+console.log(-5);
+console.log(+5);
+void 0;
+
+let cx: number = 10;
+cx += 5;
+cx -= 3;
+cx *= 2;
+cx /= 4;
+console.log("compound");
+console.log(cx);
+
+let ix: number = 5;
+ix++;
+console.log(ix);
+ix--;
+console.log(ix);
+
+// ============ 6. 字符串 ============
+const first: string = "foo";
+const second: string = "bar";
+console.log("strings");
+console.log(first + second);
+console.log(`hello ${first}`);
+console.log(first.length);
+console.log(first.toUpperCase());
+console.log(first.slice(0, 2));
+console.log(first.charAt(1));
+
+// ============ 7. 数组 ============
+const nums: number[] = [1, 2, 3];
+console.log("arrays");
+console.log(nums.length);
+nums.push(4);
+console.log(nums.length);
+console.log(nums[3]);
+console.log(nums[0] + nums[1] + nums[2] + nums[3]);
+const doubled = nums.map((x: number): number =&gt; x * 2);
+console.log(doubled[0] + doubled[1] + doubled[2] + doubled[3]);
+const big = nums.filter((x: number): boolean =&gt; x &gt; 2);
+console.log(big.length);
+console.log(nums.indexOf(3));
+
+// ============ 8. 对象 ============
+const point = { x: 3, y: 4 };
+console.log("objects");
+console.log(point.x + point.y);
+const key: string = "y";
+console.log(point[key]);
+point[key] = 10;
+console.log(point.y);
+const point2 = { ...point, y: 20 };
+console.log(point2.x + point2.y);
+const { x, y } = point2;
+console.log(x + y);
+
+// ============ 9. 联合与 any 门 ============
+function isPair(v: number | string): boolean {
+  return v === 1 || v === "a";
+}
+function countArrays(a: number[] | undefined, b: number[] | undefined, c: number[] | undefined): number {
+  let n: number = 0;
+  if (Array.isArray(a)) { n = n + 1; }
+  if (Array.isArray(b)) { n = n + 1; }
+  if (Array.isArray(c)) { n = n + 1; }
+  return n;
+}
+console.log("union-any");
+console.log(isPair(1));
+console.log(isPair("b"));
+console.log(countArrays([1], undefined, [2, 3]));
+
+const av: any = 5;
+const narrowed: number = av as number;
+console.log("as-scalar");
+console.log(narrowed + 1);
+console.log(~narrowed);
+
+// ============ 10. 元组 ============
+function pair(): [number, string] {
+  return [42, "x"];
+}
+const tp = pair();
+console.log("tuple");
+console.log(tp[0]);
+console.log(tp[1]);
+
+// ============ 11. 转换 ============
+console.log("convert");
+console.log(Number("42"));
+console.log(String(42));
+console.log(String(true));
+console.log(JSON.stringify({a: 1}));</pre>
+
+<p>Expected output, in order (116 lines):</p>
+
+<pre>grade
+2
+student
+ann
+170
+union-alias
+95
+good
+maybe
+7
+false
+class
+hi ann
+270
+90
+0
+80
+tsa-school
+true
+functions
+7
+42
+hi world
+hi ann
+10
+120
+42
+42
+s
+hi-void
+big
+for-break-continue
+18
+while
+6
+do-while
+3
+for-of
+6
+switch-typed
+two
+other
+switch-any
+one
+affirmative
+yes-bool
+nil
+other
+ternary
+big
+try-catch
+caught
+caught-fail
+operators
+10
+4
+21
+3.5
+1
+1
+7
+6
+16
+16
+-6
+true
+true
+false
+true
+true
+false
+true
+false
+number
+-5
+5
+compound
+6
+6
+5
+strings
+foobar
+hello foo
+3
+FOO
+fo
+o
+arrays
+3
+4
+4
+10
+20
+2
+2
+objects
+7
+4
+10
+23
+23
+union-any
+true
+false
+2
+as-scalar
+6
+-6
+tuple
+42
+x
+convert
+42
+42
+true
+{"a":1}</pre>
+
+<h2>3. What it demonstrates, by section</h2>
+
+<table>
+<tr><th>Section</th><th>Contents</th><th>Key shapes</th></tr>
+<tr><td>1 Types</td><td>aliases, interfaces, enums, unions, nullable</td><td><code>type</code> / <code>interface</code> / <code>enum</code> / <code>number | string</code> / <code>T | undefined</code></td></tr>
+<tr><td>2 Classes</td><td>declaration, construction, methods, inheritance, super, field initializers, getters, statics, instanceof</td><td><code>class</code> / <code>extends</code> / <code>super()</code> / <code>get</code> / <code>static</code></td></tr>
+<tr><td>3 Functions</td><td>declarations, arrows, nesting (closures), default params, rest params, recursion, union params/returns</td><td><code>=&gt;</code> / <code>x = &quot;world&quot;</code> / <code>...args</code></td></tr>
+<tr><td>4 Control flow</td><td>if, for (break/continue), while, do-while, for-of, switch (typed and on any), ternary, try/catch/throw</td><td><code>switch (v: any)</code></td></tr>
+<tr><td>5 Operators</td><td>arithmetic, bitwise, comparison, logic, compound assignment, ++ / --, unary (<code>-</code> <code>+</code> <code>~</code> <code>!</code> <code>typeof</code> <code>void</code>)</td><td><code>~5</code> (<code>**</code> power is unsupported, see boundaries)</td></tr>
+<tr><td>6 Strings</td><td>concatenation, template literals, <code>.length</code>, <code>.toUpperCase()</code>, <code>.slice()</code>, <code>.charAt()</code></td><td><code>`hello ${x}`</code></td></tr>
+<tr><td>7 Arrays</td><td>literals, <code>.length</code>, <code>.push()</code>, indexing, <code>.map()</code>, <code>.filter()</code>, <code>.indexOf()</code></td><td>arrow callbacks</td></tr>
+<tr><td>8 Objects</td><td>literals, field access, dynamic-key read/write, spread, destructuring</td><td><code>o[k]</code> / <code>{...o}</code> / <code>const {x, y} = o</code></td></tr>
+<tr><td>9 Unions and the any gate</td><td>union <code>===</code> (cix), <code>Array.isArray</code> (J05), scalar <code>as</code> (read-only)</td><td><code>v === 1 || v === &quot;a&quot;</code></td></tr>
+<tr><td>10 Tuples</td><td>tuple returns, element access</td><td><code>[number, string]</code></td></tr>
+<tr><td>11 Conversions</td><td><code>Number()</code>, <code>String()</code>, <code>JSON.stringify()</code> (typed)</td><td></td></tr>
+</table>
+
+<p>Behind this example are 49 probes (p01&ndash;p48, each verified on
+tsgosa heads <code>c0d12fac0</code>/<code>fbeedad3e</code> through the
+oracle harness), covering every shape above.</p>
+
+<h2>4. Subset boundaries (do not use these shapes)</h2>
+
+<p>The positive program contains only the shapes above. What follows
+was verified unusable and is kept out of it.</p>
+
+<p><strong>Loud rejections (the translator refuses outright &mdash;
+safe):</strong></p>
+<ul>
+<li><code>**</code> power operator (<code>UNSUPPORTED_POW</code>).</li>
+<li><code>plain-any</code> <code>===</code> / <code>!==</code> /
+<code>==</code> / <code>!=</code>, and binary/unary/member/call/index
+operations on it (C1/C2/C3).</li>
+<li><code>in</code> / <code>delete</code> / <code>for-in</code> &mdash;
+rejected on any and on typed objects alike (A24/B07/K02).</li>
+<li>Class expressions <code>const C = class {}</code> (cxii,
+<code>UNSUPPORTED_CLASS_EXPRESSION</code>).</li>
+<li><code>async</code> functions (<code>UNSUPPORTED_ASYNC</code>).</li>
+<li>String indexing <code>s[1]</code> (p35, tr=3).</li>
+<li><code>as</code> dict read: <code>(o as Record&lt;string,
+number&gt;)[&quot;a&quot;]</code> (p42, tr=3).</li>
+<li>An interface holding both an array field and a union field:
+<code>interface S { scores: number[]; note: number | string; }</code>
+(p49, <code>UNSUPPORTED_MAPPED_TYPE union without
+constituents</code>) &mdash; put array fields and union fields in
+separate interfaces (or use a standalone variable instead of a union
+field).</li>
+<li>Non-empty <code>Record&lt;string, number&gt;</code> literals, any-typed
+dict keys, typed-struct <code>delete</code>.</li>
+<li><code>Map</code>: <code>import { Map } from &quot;./map&quot;</code>
+module missing (C6).</li>
+</ul>
+
+<p><strong>Silent errors (builds and runs, but the result is wrong
+&mdash; dangerous, do not use):</strong></p>
+<ul>
+<li><code>let _x = &lt;void call&gt;</code>: produces illegal LLVM IR
+(xcix) &mdash; void calls only as bare statements.</li>
+<li><code>as</code> write to an alias: reading back from the original
+object returns the old value (cvii, known cost).</li>
+<li>Array <code>as</code>: <code>(a as number[])</code> reads back 0
+(p43, xc legacy).</li>
+<li>Optional param + <code>=== undefined</code> test: a missing arg
+arrives as NaN, not undefined (p27).</li>
+<li><code>instanceof</code> on a base class: <code>ann instanceof
+Person</code> (<code>Pupil extends Person</code>) wrongly reports
+<code>false</code> (p37 verified only the own class) &mdash; use
+own-class <code>instanceof</code> only.</li>
+<li>Reading <code>undefined</code> out of a
+<code>(number[] | undefined)[]</code> element and calling
+<code>Array.isArray</code> wrongly reports <code>true</code> (simple
+example p2, registered (cxxiv), <code>store_present</code> fix in
+progress).</li>
+</ul>
+
+<p><strong>Whole-value printing (C7):</strong>
+<code>console.log</code> prints scalars only; printing a tuple, array,
+or object whole is rejected &mdash; print elements and fields.</p>
+
+<h2>5. Negative examples</h2>
+
+<pre>// ** 幂运算符：响亮拒绝 UNSUPPORTED_POW
+console.log(2 ** 3);
+
+// plain-any ===：响亮拒绝
+const a: any = 1;
+console.log(a === 1);
+
+// 类表达式：响亮拒绝 UNSUPPORTED_CLASS_EXPRESSION
+const C = class {};
+
+// async：响亮拒绝 UNSUPPORTED_ASYNC
+async function f(): Promise&lt;number&gt; { return 1; }
+
+// 字符串下标：响亮拒绝
+const s: string = "abc";
+console.log(s[1]);
+
+// as 读字典：响亮拒绝
+const o = { a: 1 };
+const d = o as Record&lt;string, number&gt;;
+console.log(d["a"]);
+
+// void-let：静默坏（非法 LLVM IR）
+function g(): void { console.log("x"); }
+let _x = g();
+
+// as 写别名：静默旧值
+const od = { a: 1 };
+const odDict = od as Record&lt;string, number&gt;;
+odDict["a"] = 2;
+console.log(od.a); // 仍为 1</pre>
+
+<p>Each was verified independently (rejected or silent as marked);
+do not fold them into the positive program.</p>
+
+<h2>6. Where the package lives</h2>
+
+<p><code>/media/vdb/sunny-tmp/sala-example/</code>:
+<code>example.tsa</code> (301 lines, sha256
+<code>f2ea50958aa45ca0da651a0d3647e6f3b7cb810c66b980987f96f72dcbc386e2</code>),
+<code>example.sla</code> (15509 lines, sha256
+<code>1660016563aa19385a23168b2c348cad1e2c8e21eb892092816e24619d63e2bd</code>),
+<code>example.golden.txt</code> (116 lines, sha256
+<code>d00f1db3ad2bfb5e4463dc8b9841f464bdcb72ea25954be889bdfc5957300bb6</code>),
+<code>build-run.log</code>, <code>EXAMPLE.md</code>. Translator at
+<code>/media/vdb/sunny-tmp/tssla-mainline/tssla/translate.mjs</code> (a
+clean mainline worktree at head <code>c0d12fac0</code>, sha256
+<code>be9cef826c339649d3e6ec30cd18f1fd2fbca1b2fb0dc4b210bb3c1bc082dceb</code>,
+20463 lines; the tssla-next4 worktree file has since moved on to
+further cxxiv commits). Note: this directory previously held the introductory
+value-classifier package; its on-disk originals were replaced by this
+comprehensive package, and the introductory example now lives on in the
+sala pages (<a href="02_example.html">tsa example</a>).</p>
+
+</body>
+</html>
