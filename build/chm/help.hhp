@@ -204,6 +204,7 @@ Default Font=Segoe UI,9,0
 ../dist/content/16_policy/01_overview.html
 ../dist/content/21_escapes_overflows/01_any_escape.html
 ../dist/content/22_frontends/01_four_frontends.html
+../dist/content/22_frontends/02_example.html
 ../dist/content/23_playground_os/01_overview.html
 ../dist/content/23_playground_os/02_security.html
 ../dist/content/24_sa2/01_overview.html

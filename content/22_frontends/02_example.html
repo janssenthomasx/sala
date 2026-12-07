@@ -1,0 +1,167 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Worked Example: A Value Classifier</title>
+<link rel="stylesheet" href="../../assets/help.css">
+</head>
+<body class="topic">
+<div class="topic-header">Frontends &gt; Worked Example: A Value Classifier</div>
+<h1>Worked Example: A Value Classifier</h1>
+
+<p>A complete small program, end to end through the landed chain:
+<code>example.tsa</code> &rarr; translator &rarr; <code>example.sla</code>
+&rarr; <code>sa build</code> &rarr; run. It classifies values with a
+<code>switch</code> on <code>any</code>, tests a pair with union
+<code>===</code>, and counts arrays with <code>Array.isArray</code>.
+Every step below was run, not assumed: the build script was re-run
+against the landed heads (2026-12-07 15:43 CST) and its log is kept
+with the package.</p>
+
+<h2>1. The chain and the pinned tools</h2>
+
+<table>
+<tr><th>Step</th><th>Tool</th><th>Result</th></tr>
+<tr><td>Translate</td><td>tsgosa <code>c0d12fac0</code>, translator
+<code>translate.mjs</code> sha256
+<code>be9cef826c339649d3e6ec30cd18f1fd2fbca1b2fb0dc4b210bb3c1bc082dceb</code>
+(20463 lines)</td><td>rc=0, <code>example.sla</code> 9207 lines,
+sha256 <code>0f82f13d1b1e6690d19d5066905cecd71467698dd9c8dc24387a7579c60a1af7</code></td></tr>
+<tr><td>Build</td><td><code>sa build</code>, sa 0.1.11-&#20248;&#21270;
+(sci checkout <code>6e1ad740</code>), node v22.22.0, zig 0.17.1</td><td>rc=0</td></tr>
+<tr><td>Run</td><td><code>./example.out</code></td><td>rc=0, output
+byte-identical to <code>goldens/example.txt</code>
+(<code>GOLDEN MATCH</code>)</td></tr>
+</table>
+
+<p>The <code>.out.sa</code> file the builder consumes is a byte-identical
+copy of <code>example.sla</code> (same sha256, see the log). Direct
+<code>sa build example.sla</code> reports <code>no installed language
+frontend owns .sla files</code> &mdash; the installed sla plugin 0.1.8
+is a skills plugin and declares no <code>.sla</code> frontend ownership,
+and <code>sa sla</code> is not a registered subcommand. The package
+keeps the oracle harness&rsquo;s established chain: translator output
+consumed as <code>.sa</code> source.</p>
+
+<h2>2. The program</h2>
+
+<pre>// tsa example: value classifier.
+// Exercises the landed head (tsgosa c0d12fac0):
+//   - switch on/case any (C4, DEF-TSA-SWITCH-UNBOX)
+//   - union === (cix, DEF-TSA-TAGGEDEQ-CONSUME-ASYM)
+//   - Array.isArray (J05)
+function kindOf(v: any): string {
+  switch (v) {
+    case 0: return &quot;zero&quot;;
+    case 1: return &quot;one&quot;;
+    case &quot;yes&quot;: return &quot;affirmative&quot;;
+    default: return &quot;other&quot;;
+  }
+}
+
+function isPair(v: number | string): boolean {
+  return v === 1 || v === &quot;a&quot;;
+}
+
+function countArrays(a: number[] | undefined, b: number[] | undefined, c: number[] | undefined): number {
+  let n = 0;
+  if (Array.isArray(a)) { n = n + 1; }
+  if (Array.isArray(b)) { n = n + 1; }
+  if (Array.isArray(c)) { n = n + 1; }
+  return n;
+}
+
+console.log(kindOf(1));
+console.log(kindOf(&quot;yes&quot;));
+console.log(kindOf(9));
+console.log(isPair(1));
+console.log(isPair(&quot;b&quot;));
+console.log(countArrays([1], undefined, [2, 3]));</pre>
+
+<p>Expected output, in order:</p>
+
+<pre>one
+affirmative
+other
+true
+false
+2</pre>
+
+<h2>3. What the example demonstrates</h2>
+
+<ul>
+<li><strong><code>switch</code> on any:</strong>
+<code>kindOf(v: any)</code> dispatches on <code>0</code>,
+<code>1</code>, <code>"yes"</code> and <code>default</code> (C4,
+<code>DEF-TSA-SWITCH-UNBOX</code>, landed with
+<code>c0d12fac0</code>).</li>
+<li><strong>Union <code>===</code>:</strong>
+<code>isPair(v: number | string)</code> tests <code>v === 1 ||
+v === "a"</code> ((cix),
+<code>DEF-TSA-TAGGEDEQ-CONSUME-ASYM</code>).</li>
+<li><strong><code>Array.isArray</code>:</strong>
+<code>countArrays</code> counts how many of its three
+<code>number[] | undefined</code> arguments are arrays (J05, runtime
+tag check). The call passes <code>[1]</code>, <code>undefined</code>,
+<code>[2, 3]</code> and counts 2.</li>
+<li><strong>Ordinary surface:</strong> functions, <code>for</code>
+loops, <code>if</code>, and <code>console.log</code> over string /
+number / boolean only.</li>
+</ul>
+
+<h2>4. Subset boundaries this example touches</h2>
+
+<ul>
+<li><strong>Plain-any <code>===</code> is loudly rejected:</strong>
+union <code>===</code> is fine, any <code>===</code> is not &mdash;
+see the negative example below.</li>
+<li><strong><code>in</code> / <code>delete</code> /
+<code>for-in</code> on any</strong> are loudly rejected ((cxi)
+registration).</li>
+<li><strong>Class expressions</strong> are loudly rejected ((cxii)
+registration, <code>UNSUPPORTED_CLASS_EXPRESSION</code>).</li>
+<li><strong>No whole-value printing:</strong> there is no inspect
+subsystem (C7 registration); only string / number / boolean go
+through <code>console.log</code>.</li>
+<li><strong><code>as</code> dict writes</strong> read back as the stale
+value from the original object ((cvii) known cost, keep closure);
+the example writes no <code>as</code>.</li>
+<li><strong>New boundary found while packaging</strong>
+(<code>probes/p2.ts</code>, verified): reading
+<code>undefined</code> out of an element of a
+<code>(number[] | undefined)[]</code> and then calling
+<code>Array.isArray</code> on it misreports <code>true</code> (should
+be <code>false</code>); calling <code>Array.isArray(undefined)</code>
+directly is correct (<code>probes/p1.ts</code> OK). The example
+therefore takes union-typed parameters instead of reading union
+array elements. This is an unregistered new silent shape, already
+reported to the parent.</li>
+</ul>
+
+<h2>5. Negative example: plain-any <code>===</code></h2>
+
+<pre>const a: any = 1;
+const b: any = 2;
+console.log(a === b);</pre>
+
+<p>The translator rejects it loudly:</p>
+
+<pre>neg tsa 3 REJECT UNSUPPORTED_ANY_ESCAPE binary === on any/unknown (6-7)</pre>
+
+<p>(<code>probes/neg.ts</code>,
+<code>rundir/results-sala-ex/neg.result</code>.)</p>
+
+<h2>6. Where the package lives</h2>
+
+<p><code>/media/vdb/sunny-tmp/sala-example/</code>:
+<code>example.tsa</code>, <code>example.sla</code>,
+<code>example.out.sa</code>, <code>example.out</code>,
+<code>build-run.log</code>, <code>run-build.sh</code>,
+<code>EXAMPLE.md</code>, <code>goldens/example.txt</code>,
+<code>got.txt</code>, plus <code>probes/</code> (isolation probes
+p1/p2/p3/neg with goldens) and <code>rundir/</code> (full harness
+results). The translator lives in
+<code>/media/vdb/tssla-next4/repo/tssla/translate.mjs</code>.</p>
+
+</body>
+</html>

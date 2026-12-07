@@ -1114,6 +1114,11 @@ var TOC = [
     "t": "Four Frontends, One SLA Core",
     "f": "content/22_frontends/01_four_frontends.html",
     "c": []
+   },
+   {
+    "t": "Worked Example: A Value Classifier",
+    "f": "content/22_frontends/02_example.html",
+    "c": []
    }
   ]
  },
