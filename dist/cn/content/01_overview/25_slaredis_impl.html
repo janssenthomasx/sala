@@ -1,0 +1,70 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>slaredis：SLA 版 Redis 的实现与性能瓶颈</title>
+<link rel="stylesheet" href="../../assets/help.css">
+</head>
+<body class="topic">
+<div class="topic-header">入门指南 &gt; slaredis：实现与性能</div>
+<h1>slaredis：SLA 版 Redis 的实现与性能瓶颈</h1>
+
+<div class="note"><span class="label">状态</span>已实现并交付至 M1（仓库 <code>slaredis</code>）。<a href="11_sardis_roadmap.html">sardis 规划页</a>记录的是开工前的方案；本页是实现记录：实际建成了什么、对原生 Redis 的实测性能如何、瓶颈在哪里。下文数字均引自项目自己的交付记录（<code>docs/M1_DELIVERY.md</code>、<code>docs/IMPROVE_DELIVERY.md</code>、<code>docs/GOROUTINE_DELIVERY.md</code>），不做任何粉饰。</div>
+
+<h2>它是什么</h2>
+<ul>
+<li>一个 SLA 原生的 Redis 级内存数据存储：RESP2 服务器，全部用 SLA 写成，跑在 sa_std 的 TCP 面上。没有 C、没有第二套运行时——构建 SA 生态其余部分的同一套工具链构建这个服务器（<code>SA_PLUGIN_DEV=1 sa build-exe src/main.sla</code>，默认监听 127.0.0.1:6379）。</li>
+<li>命令面：通用族（PING、ECHO、SET 带 EX/PX、GET、DEL、EXISTS、TYPE、INCR、DECR、EXPIRE、TTL、PTTL、PERSIST、PEXPIREAT）、哈希（HSET、HGET、HDEL、HGETALL）、列表（LPUSH、RPUSH、LPOP、RPOP、LRANGE、LLEN）、集合（SADD、SREM、SMEMBERS、SISMEMBER）、有序集合（ZADD、ZSCORE、ZRANGE 带 WITHSCORES、ZREM），外加 AUTH 与 BGREWRITEAOF。类型错误返回 Redis 的 WRONGTYPE 形式；未知命令与参数个数错误返回 Redis 的错误形式。</li>
+<li>验收是一个自包含的裸套接字 RESP2 驱动（不依赖 redis-py / redis-cli）：M0 共 137 项检查，逐字节覆盖每个命令族、WRONGTYPE 矩阵、内联命令、分片与流水线投递、过期时序与并行客户端，另有 M1 的 listpack、AUTH 与 AOF 套件。</li>
+</ul>
+
+<h2>架构</h2>
+<ul>
+<li><strong>两种服务模型、一个二进制。</strong><code>poll</code>：单线程就绪循环跑在非阻塞套接字上（<code>src/server.sla</code>）——与 Redis 本身同形；命令天然原子执行。<code>goroutine</code>（由 <code>SLAREDIS_LOOP_MODEL</code> 选择）：每连接一个 goroutine、单个执行者 goroutine 独占存储、专职的 AOF 写入与过期清扫 goroutine、一个监督者，全部套接字 IO 集中在主帧的驱动里（<code>src/gserver.sla</code>）。goroutine 模型实测更慢（见下），保留为可选；poll 是性能形态。</li>
+<li><strong>键空间。</strong>单个 <code>Vec&lt;Entry&gt;</code> 线性扫描，字节比较前先过 FNV-1a 哈希预筛，墓碑槽位，墓碑占优时做深拷贝压缩。目前没有哈希表。条目是「胖」的：全部载荷内联存在条目里。</li>
+<li><strong>紧凑编码。</strong>哈希 / 集合 / 有序集合的键以真正的 Redis listpack 字节格式起步（<code>src/listpack.sla</code>），当一次写入会超过 128 个逻辑元素、或插入长度超过 64 字节的元素时单向转换为普通向量——用的是 Redis 自己的阈值。<code>OBJECT ENCODING</code> 会报告表示形式，转换可观测、从不静默。intset / skiplist / rax 本体仍是未来工作；列表是普通向量；普通形态的哈希 / 集合 / 有序集合是插入序向量、成员查找线性扫描，ZRANGE 每次调用对一个临时索引按 (score, member) 排序。</li>
+<li><strong>过期。</strong>访问时惰性过期 + 循环内主动清扫（约 100 ms 节奏）；poll 模型下清扫截止时间界定就绪等待。</li>
+<li><strong>持久化只有 AOF</strong>（fsync 模式 always / everysec / no；BGREWRITEAOF 是同步的）。快照是预留接口、未实现：sa_std 进程面没有 fork 原语，Redis 式 fork+COW 快照不可得，且已明确不选。无 TLS；默认回环绑定是缓解手段。</li>
+</ul>
+
+<h2>性能记录（门 T50 对原生 Redis）</h2>
+<p>方法固定在 <code>scripts/bench/run_bench.sh</code>：同机、原生 Redis 7.0.15、<code>redis-benchmark -c 50 -n 100000 -d 3</code>、每次调用空数据集、1 轮热身 + 3 轮测量取中位数。门 T50：每场景吞吐至少为 Redis 的 50% <em>且</em> p99 至多为 Redis 的 2 倍。M1 那一跑（2026-10-28）<strong>全部场景、两个判据全败</strong>：</p>
+<table>
+<tr><th>场景</th><th>Redis ops/s</th><th>slaredis ops/s</th><th>比值</th><th>p99 比值</th></tr>
+<tr><td>SET P=1</td><td>94,607</td><td>18,556</td><td>0.196</td><td>6.1×</td></tr>
+<tr><td>GET P=1</td><td>97,276</td><td>16,675</td><td>0.171</td><td>8.7×</td></tr>
+<tr><td>INCR P=1</td><td>97,466</td><td>16,319</td><td>0.167</td><td>16.5×</td></tr>
+<tr><td>HSET P=1</td><td>95,785</td><td>12,069</td><td>0.126</td><td>8.8×</td></tr>
+<tr><td>LPUSH P=1（n=10000）</td><td>94,340</td><td>402</td><td>0.004</td><td>588.9×</td></tr>
+<tr><td>SADD P=1</td><td>94,429</td><td>15,088</td><td>0.160</td><td>10.3×</td></tr>
+<tr><td>ZADD P=1</td><td>98,814</td><td>13,841</td><td>0.140</td><td>9.1×</td></tr>
+<tr><td>SET P=16</td><td>961,538</td><td>54,348</td><td>0.057</td><td>14.9×</td></tr>
+<tr><td>GET P=16</td><td>1,030,928</td><td>83,264</td><td>0.081</td><td>11.3×</td></tr>
+<tr><td>INCR P=16</td><td>1,176,471</td><td>47,037</td><td>0.040</td><td>20.0×</td></tr>
+</table>
+<p>M1 时差距的净形状：简单命令约 ×5–6（轮次节奏 × 单命令成本，两者相乘），LPUSH 约 ×250，开 AOF 的写入再 ×2–3.5。各成因的修复与当前状态逐项列在下面；全部修复之后的 T50 完整复跑<strong>尚未入账</strong>——最近一次同窗 bench（goroutine 交付跑）显示 poll 模型 P=1 吞吐与 M1 大致同级（SET 15,615 / GET 16,163），LPUSH 已恢复到 15,949，所以单命令成本项（F-perf-2）是当前头条，端到端比值在引用前必须重测。</p>
+
+<h2>瓶颈（实测归因）</h2>
+<ul>
+<li><strong>F-perf-1 — 没有就绪 API（已修）。</strong>sa_std 起初没有 TCP 上的 poll/epoll 面，循环每轮扫描每个套接字、无事可做时睡 1 ms。这个量子直接落进延迟：单客户端 GET p50 0.095 ms 但 p99 1.239 ms（Redis 0.031 / 0.063），同步客户端的往返等于一整轮（50 连接时约 2.7 ms），单个流水线客户端每睡眠量子只能跑约 16 条命令。循环现在阻塞在 <code>sa_std_net_poll_wait</code> 上，直到就绪或下一个定时截止（过期清扫、AOF fsync），p99 量子与空转消失；但它本身没有抬动 P=1 吞吐。</li>
+<li><strong>F-perf-2 — 单命令用户态成本 ≈10–12 µs 对 Redis 的 ≈1 µs（未解；头条差距）。</strong>GET 突发期的 syscall 普查显示每命令 1 读 + 1 写、syscall 约占墙钟 4%；其余约 96% 是用户态。RESP 解析器克隆每一个参数，分发再在克隆上工作，回复靠 Vec 反复 append 拼装，连接缓冲以值线程方式整体克隆，分配器频繁扰动（brk 约每 6–12 条命令 1 次）。所有权形状把应用代码推成这些重克隆形态；没有借用切片的快路可走。GET P=16 的上限（83k/s）是在单键键空间下达到的，所以这是纯解析/执行/回复成本，不是存储成本。</li>
+<li><strong>F-perf-3 — LPUSH 曾是每次 push O(n) 深克隆（已修，应用侧）。</strong>实测曲线是二次的（1k 次 push 0.61 s、10k 次 20.4 s；bench 402/s）。<code>Entry.lhead</code> 头偏移让 LPUSH 成为摊还 O(1) 头插；同一 bench 形状现在跑约 16k/s。不是 SA/SLA 的缺口。</li>
+<li><strong>F-perf-4 — AOF 记账给每条写命令加 ≈50 µs（已缓解）。</strong>开 AOF 时 SET 从 18,556/s 跌到 8,883/s（P=1）。syscall 侧无辜（每记录恰好 1 次 writev；fdatasync 在 everysec 节奏下 42 µs）：构建记录——逐参数克隆 + 生成代码里的 RESP 序列化——才是成本，它骑在 F-perf-2 的常数上。记录现在按执行趟分块暂存、在该趟回复发出前刷出；把记录累进一个不断增长的字节缓冲<em>不是</em>选项——值线程写出器按累积长度收二次成本（那个形状在性能线里塌了约 10 倍、RSS 涨到 26 GB 卡死）。</li>
+<li><strong>F-perf-5 — 10k 键键空间下 SET 路径是 GET 路径的约 4 倍（未解）。</strong>诊断跑：SET 3,873/s（258 µs/op）对 GET 16,728/s，而 GET 与其单键速率一致——带 FNV 预筛的读扫描在这个规模上洗清了；穿过胖条目 Vec 的重克隆插入/替换路径没有。键空间哈希表是已知的后续项，但在这个规模上它不是头条差距。</li>
+<li><strong>goroutine 模型要付吞吐代价（已实测）。</strong>同窗同 bench：goroutine/poll 在 P=1 各基础场景为 0.38–0.48，P=16 为 0.72–0.80。协作式调度加 channel 交接在这个规模上比就绪循环更贵；这个模型保留是为它的结构（监督、专职写入/清扫），不是为速度。</li>
+<li><strong>RESP 解析不是瓶颈（2026-12 实测）。</strong>RESP 载荷由长度定界（<code>$len</code>）：解析器只扫 5–20 字节的头行、载荷按长度跳过。JSON 式结构索引预扫描（在 JSON 上取胜的那套设计——因为 JSON 字符串内容必须逐字节扫）为 RESP 做过原型，<em>四个负载全输</em>（0.89× / 0.69× / 0.04× / 0.89×；换成触碰载荷的消费端为 0.85× / 0.70×）：没有字节可省时预扫描是纯附加成本。不要把 JSON 的索引招数搬到这里。</li>
+<li><strong>本栈的常驻微成本（在修）。</strong>当前头上还有一串性能整合：输出汇集的逐字节循环换成块拷贝 memcpy；2048 字节的 poll 暂存缓冲提升为每循环持久存储（本栈里栈数组声明按全尺寸计价——每轮 IO 等待重填 2048 字节是真税）；IO 消息块与载荷跨读回收，不再每读新建 Vec+box。</li>
+</ul>
+
+<h2>留给评审的问题</h2>
+<ul>
+<li>F-perf-2 应在哪里收口：语言/所有权模型里的借用切片快路、codegen 的克隆消除，还是 std 容器经济学（append 增长、分配器行为）变便宜？上面的 bench 工具就是任何答案的验收。</li>
+<li>键空间哈希表是下一个存储步，还是 F-perf-2 一动、胖条目插入路径（F-perf-5）先倒？</li>
+<li>AOF 记录构建（F-perf-4）骑在同一套克隆经济学上——它需要自己的零拷贝序列化面吗？</li>
+<li>goroutine 模型的实测赤字：是协作式调度本身的成本，还是本实现选的 channel 交接形状？</li>
+</ul>
+
+<div class="lang-switch" style="margin:16px 0 8px;font-size:13px;"><a href="../../../content/01_overview/25_slaredis_impl.html">English version</a></div>
+<footer class="copyright">© 2026 layola13 · SA / SLA 帮助文档 · 转载请注明出处<br>SA 编译器（<a href="https://github.com/layola13/sci">sci</a>）为 Apache License 2.0 授权发布，版权归 NOTICE 所列作者所有；本文档提及的各插件与上游组件遵循各自原始许可证。</footer>
+</body>
+</html>

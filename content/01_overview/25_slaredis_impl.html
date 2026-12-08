@@ -1,0 +1,68 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>slaredis: the SLA Redis Implementation — Architecture and Performance Bottlenecks</title>
+<link rel="stylesheet" href="../../assets/help.css">
+</head>
+<body class="topic">
+<div class="topic-header">Getting Started &gt; slaredis: Implementation and Performance</div>
+<h1>slaredis: the SLA Redis Implementation — Architecture and Performance Bottlenecks</h1>
+
+<div class="note"><span class="label">Status</span>Implemented and delivered to M1 (repository <code>slaredis</code>). The <a href="11_sardis_roadmap.html">sardis roadmap page</a> records the plan made before the work started; this page is the implementation record: what was actually built, how it performs against native Redis, and where the measured bottlenecks are. Numbers below are quoted from the project's own delivery records (<code>docs/M1_DELIVERY.md</code>, <code>docs/IMPROVE_DELIVERY.md</code>, <code>docs/GOROUTINE_DELIVERY.md</code>) and are not softened.</div>
+
+<h2>What It Is</h2>
+<ul>
+<li>An SLA-native, Redis-class in-memory data store: a RESP2 server written entirely in SLA on top of the sa_std TCP surface. No C, no second runtime — the same toolchain that builds the rest of the SA ecosystem builds this server (<code>SA_PLUGIN_DEV=1 sa build-exe src/main.sla</code>, listens on 127.0.0.1:6379 by default).</li>
+<li>Command surface: the generic family (PING, ECHO, SET with EX/PX, GET, DEL, EXISTS, TYPE, INCR, DECR, EXPIRE, TTL, PTTL, PERSIST, PEXPIREAT), hash (HSET, HGET, HDEL, HGETALL), list (LPUSH, RPUSH, LPOP, RPOP, LRANGE, LLEN), set (SADD, SREM, SMEMBERS, SISMEMBER), sorted set (ZADD, ZSCORE, ZRANGE with WITHSCORES, ZREM), plus AUTH and BGREWRITEAOF. Type errors return the Redis WRONGTYPE form; unknown commands and arity errors return the Redis error forms.</li>
+<li>Acceptance is a self-contained raw-socket RESP2 driver (no redis-py / redis-cli dependency): 137 checks for M0 covering every command family byte-for-byte, the WRONGTYPE matrix, inline commands, fragmented and pipelined delivery, expiry timing and parallel clients, plus the M1 listpack, AUTH and AOF suites.</li>
+</ul>
+
+<h2>Architecture</h2>
+<ul>
+<li><strong>Two serving models, one binary.</strong> <code>poll</code>: a single-thread readiness loop over nonblocking sockets (<code>src/server.sla</code>) — the same shape as Redis itself; commands execute atomically by construction. <code>goroutine</code> (selected by <code>SLAREDIS_LOOP_MODEL</code>): one goroutine per connection, a single executor goroutine owning the store, dedicated AOF writer and expiry sweeper goroutines, a supervisor, and all socket IO concentrated in a driver on the main frame (<code>src/gserver.sla</code>). The goroutine model was measured <em>slower</em> (see below) and is kept selectable; poll is the performance shape.</li>
+<li><strong>Keyspace.</strong> One <code>Vec&lt;Entry&gt;</code> with a linear scan, an FNV-1a hash pre-filter before byte compares, tombstone slots, and a deep-copy compaction when tombstones dominate. There is no hash table yet. Entries are "fat": every payload is stored inline in the entry.</li>
+<li><strong>Compact encoding.</strong> Hash / set / zset keys start in the real Redis listpack byte format (<code>src/listpack.sla</code>) and convert one-way to plain vectors when a write would exceed 128 logical elements or insert an element longer than 64 bytes — Redis's own thresholds. <code>OBJECT ENCODING</code> reports the representation, so the conversion is observable, never silent. intset / skiplist / rax proper remain future work; lists are plain vectors; hash / set / zset in plain form are insertion-ordered vectors with linear member lookup, and ZRANGE sorts a scratch index by (score, member) on each call.</li>
+<li><strong>Expiry.</strong> Lazy on access plus an active sweep inside the loop (~100 ms cadence); in the poll model the sweep deadline bounds the readiness wait.</li>
+<li><strong>Persistence is AOF-only</strong> (fsync modes always / everysec / no; BGREWRITEAOF is synchronous). Snapshots are a reserved interface, not implemented: the sa_std process surface has no fork primitive, so Redis-style fork+COW snapshotting is not available and was explicitly not chosen. No TLS; the loopback default bind is the mitigation.</li>
+</ul>
+
+<h2>Performance Record (Gate T50 vs Native Redis)</h2>
+<p>Method, fixed in <code>scripts/bench/run_bench.sh</code>: same box, native Redis 7.0.15, <code>redis-benchmark -c 50 -n 100000 -d 3</code>, empty dataset per invocation, 1 warmup + 3 measured rounds, medians. Gate T50: per-scenario throughput at least 50% of Redis <em>and</em> p99 at most 2× Redis. The M1 run (2026-10-28) <strong>failed every scenario on both criteria</strong>:</p>
+<table>
+<tr><th>Scenario</th><th>Redis ops/s</th><th>slaredis ops/s</th><th>Ratio</th><th>p99 ratio</th></tr>
+<tr><td>SET P=1</td><td>94,607</td><td>18,556</td><td>0.196</td><td>6.1×</td></tr>
+<tr><td>GET P=1</td><td>97,276</td><td>16,675</td><td>0.171</td><td>8.7×</td></tr>
+<tr><td>INCR P=1</td><td>97,466</td><td>16,319</td><td>0.167</td><td>16.5×</td></tr>
+<tr><td>HSET P=1</td><td>95,785</td><td>12,069</td><td>0.126</td><td>8.8×</td></tr>
+<tr><td>LPUSH P=1 (n=10000)</td><td>94,340</td><td>402</td><td>0.004</td><td>588.9×</td></tr>
+<tr><td>SADD P=1</td><td>94,429</td><td>15,088</td><td>0.160</td><td>10.3×</td></tr>
+<tr><td>ZADD P=1</td><td>98,814</td><td>13,841</td><td>0.140</td><td>9.1×</td></tr>
+<tr><td>SET P=16</td><td>961,538</td><td>54,348</td><td>0.057</td><td>14.9×</td></tr>
+<tr><td>GET P=16</td><td>1,030,928</td><td>83,264</td><td>0.081</td><td>11.3×</td></tr>
+<tr><td>INCR P=16</td><td>1,176,471</td><td>47,037</td><td>0.040</td><td>20.0×</td></tr>
+</table>
+<p>Net shape of the gap at M1: roughly ×5–6 on simple commands (round cadence × per-command cost, which multiply), ×250 on LPUSH, and a further ×2–3.5 on writes with AOF on. The fixes and the current state of each cause are itemised below; a full T50 re-run after all of them has <strong>not</strong> been banked yet — the latest same-window bench (the goroutine delivery run) shows the poll model at roughly M1 levels for P=1 throughput (SET 15,615 / GET 16,163) with LPUSH recovered to 15,949, so the per-command cost item (F-perf-2) is the standing headline, and current end-to-end ratios must be re-measured before they are quoted.</p>
+
+<h2>The Bottlenecks (Measured Attribution)</h2>
+<ul>
+<li><strong>F-perf-1 — no readiness API (fixed).</strong> sa_std originally exposed no poll/epoll surface over TCP, so the loop scanned every socket each round and slept 1 ms when idle. That quantum landed directly in latency: single-client GET p50 0.095 ms but p99 1.239 ms (Redis 0.031 / 0.063), a synchronous client's round-trip was one full round (~2.7 ms at 50 connections), and a single pipelined client was capped at ~16 commands per sleep quantum. The loop now blocks in <code>sa_std_net_poll_wait</code> until readiness or the next timer deadline (expiry sweep, AOF fsync), which removes the p99 quantum and the idle spin; it did not by itself move P=1 throughput.</li>
+<li><strong>F-perf-2 — per-command userspace cost ≈10–12 µs vs Redis's ≈1 µs (open; the headline gap).</strong> A syscall census during a GET burst shows 1 read + 1 write per command and syscalls at ≈4% of wall time; the other ~96% is userspace. The RESP parser clones every argument, dispatch works on further clones, replies are built by repeated Vec appends, connection buffers are value-threaded with full clones, and the allocator churns (brk ≈ 1 call per 6–12 commands). The ownership shapes push application code into these clone-heavy forms; there is no borrowed-slice fast path to take instead. The GET P=16 ceiling (83k/s) is reached with a one-key keyspace, so this is pure parse/exec/reply cost, not store cost.</li>
+<li><strong>F-perf-3 — LPUSH was O(n) deep-clone per push (fixed, application side).</strong> The measured curve was quadratic (1k pushes 0.61 s, 10k pushes 20.4 s; 402/s at the bench). An <code>Entry.lhead</code> head offset makes LPUSH an amortised O(1) head insert; the same bench shape now runs at ~16k/s. Not an SA/SLA gap.</li>
+<li><strong>F-perf-4 — AOF journaling added ≈50 µs per write command (mitigated).</strong> SET fell 18,556/s → 8,883/s at P=1 with AOF on. The syscall side is innocent (exactly 1 writev per record; fdatasync 42 µs at the everysec cadence): building the record — per-argument clones plus RESP serialisation in generated code — is the cost, riding on F-perf-2's constants. Records are now staged per exec pass as chunk Vecs and flushed before the pass's replies; accumulating them into one growing byte buffer is <em>not</em> an option — the value-threaded writers cost quadratically in accumulated length (that shape collapsed ~10× and wedged at 26 GB RSS in the perf line).</li>
+<li><strong>F-perf-5 — the SET path costs ~4× the GET path at a 10k-key keyspace (open).</strong> Diagnostic run: SET 3,873/s (258 µs/op) vs GET 16,728/s, while GET matches its single-key rate — the read scan with its FNV pre-filter is exonerated at this scale; the clone-heavy insert/replace path through the fat-Entry Vec is not. A keyspace hash table remains a known follow-up, but it is not the headline gap at ≤10k keys.</li>
+<li><strong>The goroutine model costs throughput (measured).</strong> Same window, same bench: goroutine/poll = 0.38–0.48 at P=1 across the base scenarios, 0.72–0.80 at P=16. Cooperative scheduling plus channel hand-offs cost more than the readiness loop at this scale; the model is kept for its structure (supervision, dedicated writer/sweeper), not for speed.</li>
+<li><strong>RESP parsing is not a bottleneck (measured 2026-12).</strong> RESP payloads are length-delimited (<code>$len</code>): the parser scans only the 5–20-byte header lines and skips payloads by length. A JSON-style structural-index pre-scan (the design that won on JSON, where string contents must be scanned byte-by-byte) was prototyped for RESP and <em>lost on all four workloads</em> (0.89× / 0.69× / 0.04× / 0.89×; 0.85× / 0.70× with a payload-touching consumer): the pre-scan is pure added cost where there are no bytes to save. Do not port the JSON index trick here.</li>
+<li><strong>Standing micro-costs in this stack (being worked).</strong> The current head carries a further perf-integration series: output gather byte-loops replaced by block-copy memcpy; the 2048-byte poll staging buffers hoisted to persistent per-loop storage (a stack array declaration is priced by its full size on every entry in this stack — re-filling 2048 bytes per IO-wait round was a real per-round tax); IO message blocks and payloads recycled across reads instead of a fresh Vec+box per read.</li>
+</ul>
+
+<h2>Open Questions for Reviewers</h2>
+<ul>
+<li>Where should F-perf-2 be closed: a borrowed-slice fast path in the language/ownership model, clone elision in codegen, or cheaper std container economics (append growth, allocator behaviour)? The bench harness above is the acceptance test for any answer.</li>
+<li>Is a keyspace hash table the right next store step, or does the fat-Entry insert path (F-perf-5) fall first once F-perf-2 moves?</li>
+<li>AOF record construction (F-perf-4) rides on the same clone economics — does it need its own zero-copy serialisation surface?</li>
+<li>The goroutine model's measured deficit: is cooperative scheduling itself the cost, or the channel hand-off shapes this implementation chose?</li>
+</ul>
+
+</body>
+</html>

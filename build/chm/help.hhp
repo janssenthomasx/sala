@@ -20,6 +20,7 @@ Default Font=Segoe UI,9,0
 ../dist/content/01_overview/09_nginx_rebuild_roadmap.html
 ../dist/content/01_overview/10_backend_coverage.html
 ../dist/content/01_overview/11_sardis_roadmap.html
+../dist/content/01_overview/25_slaredis_impl.html
 ../dist/content/01_overview/12_haxe_backend.html
 ../dist/content/01_overview/13_goroutine_runtime.html
 ../dist/content/01_overview/14_cpp2sa_go2sa.html

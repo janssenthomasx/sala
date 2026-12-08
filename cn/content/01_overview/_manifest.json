@@ -176,6 +176,26 @@
       "parent": null
     },
     {
+      "id": "slaredis-impl",
+      "title": "slaredis：SLA 版 Redis 的实现与性能瓶颈",
+      "file": "25_slaredis_impl.html",
+      "keywords": [
+        "slaredis",
+        "Redis",
+        "RESP",
+        "性能",
+        "瓶颈",
+        "F-perf",
+        "poll",
+        "goroutine",
+        "listpack",
+        "AOF",
+        "克隆成本",
+        "T50"
+      ],
+      "parent": null
+    },
+    {
       "id": "haxe-backend",
       "title": "Haxe 编译后端：SA 作为 Haxe 的底层目标",
       "file": "12_haxe_backend.html",

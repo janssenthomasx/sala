@@ -59,6 +59,11 @@ var TOC = [
     "c": []
    },
    {
+    "t": "slaredis：SLA 版 Redis 的实现与性能瓶颈",
+    "f": "content/01_overview/25_slaredis_impl.html",
+    "c": []
+   },
+   {
     "t": "Haxe 编译后端：SA 作为 Haxe 的底层目标",
     "f": "content/01_overview/12_haxe_backend.html",
     "c": []

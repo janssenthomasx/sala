@@ -9,7 +9,7 @@
 <div class="topic-header">入门指南 &gt; sardis（暂名）：Redis 重构规划</div>
 <h1>sardis（暂名）：Redis 重构规划</h1>
 
-<div class="note"><span class="label">状态</span>讨论成案、未立项（2026-10-28 用户续议 Redis 后成案，本页为权威记录）。<strong>sardis 为候选名（sa + rdis 缩合），待用户定名。</strong>与 <a href="09_nginx_rebuild_roadmap.html">sangx</a> 同属自研后台服务系列；多节点形态依赖 <a href="10_backend_coverage.html">覆盖图</a>的第一缺口（Raft 共识）。</div>
+<div class="note"><span class="label">状态</span>讨论成案、未立项（2026-10-28 用户续议 Redis 后成案，本页为权威记录）。<strong>sardis 为候选名（sa + rdis 缩合），待用户定名。</strong>与 <a href="09_nginx_rebuild_roadmap.html">sangx</a> 同属自研后台服务系列；多节点形态依赖 <a href="10_backend_coverage.html">覆盖图</a>的第一缺口（Raft 共识）。实现已经建成并交付至 M1——见 <a href="25_slaredis_impl.html">slaredis：SLA 版 Redis 的实现与实测性能瓶颈</a>。</div>
 
 <h2>为什么 Redis 比 nginx 更适合这套地基</h2>
 <ul>

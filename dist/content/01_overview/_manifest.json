@@ -176,6 +176,26 @@
       "parent": null
     },
     {
+      "id": "slaredis-impl",
+      "title": "slaredis: the SLA Redis Implementation — Architecture and Performance Bottlenecks",
+      "file": "25_slaredis_impl.html",
+      "keywords": [
+        "slaredis",
+        "Redis",
+        "RESP",
+        "performance",
+        "bottleneck",
+        "F-perf",
+        "poll",
+        "goroutine",
+        "listpack",
+        "AOF",
+        "clone cost",
+        "T50"
+      ],
+      "parent": null
+    },
+    {
       "id": "haxe-backend",
       "title": "Haxe Compilation Backend: SA as a Low-Level Target for Haxe",
       "file": "12_haxe_backend.html",

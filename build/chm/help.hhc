@@ -105,6 +105,14 @@
 <LI> <OBJECT type="text/site properties">
 <param name="ImageNumber" value="11">
 </OBJECT>
+<LI> <OBJECT type="text/sitemap"><param name="Name" value="slaredis: the SLA Redis Implementation — Architecture and Performance Bottlenecks">
+<param name="Local" value="../dist/content/01_overview/25_slaredis_impl.html">
+</OBJECT>
+</UL>
+<UL>
+<LI> <OBJECT type="text/site properties">
+<param name="ImageNumber" value="11">
+</OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="Haxe Compilation Backend: SA as a Low-Level Target for Haxe">
 <param name="Local" value="../dist/content/01_overview/12_haxe_backend.html">
 </OBJECT>

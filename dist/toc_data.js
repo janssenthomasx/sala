@@ -59,6 +59,11 @@ var TOC = [
     "c": []
    },
    {
+    "t": "slaredis: the SLA Redis Implementation — Architecture and Performance Bottlenecks",
+    "f": "content/01_overview/25_slaredis_impl.html",
+    "c": []
+   },
+   {
     "t": "Haxe Compilation Backend: SA as a Low-Level Target for Haxe",
     "f": "content/01_overview/12_haxe_backend.html",
     "c": []

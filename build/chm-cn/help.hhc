@@ -105,6 +105,14 @@
 <LI> <OBJECT type="text/site properties">
 <param name="ImageNumber" value="11">
 </OBJECT>
+<LI> <OBJECT type="text/sitemap"><param name="Name" value="slaredis：SLA 版 Redis 的实现与性能瓶颈">
+<param name="Local" value="../../dist/cn/content/01_overview/25_slaredis_impl.html">
+</OBJECT>
+</UL>
+<UL>
+<LI> <OBJECT type="text/site properties">
+<param name="ImageNumber" value="11">
+</OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="Haxe 编译后端：SA 作为 Haxe 的底层目标">
 <param name="Local" value="../../dist/cn/content/01_overview/12_haxe_backend.html">
 </OBJECT>
