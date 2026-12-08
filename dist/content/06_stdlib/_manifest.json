@@ -187,7 +187,10 @@
         "yyjson",
         "simdjson",
         "world-benchmark",
-        "compile-time"
+        "compile-time",
+        "phase-3",
+        "ptr_json_index",
+        "structural-index"
       ],
       "parent": "overview"
     },

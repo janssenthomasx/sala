@@ -112,6 +112,17 @@
 <p>编译时间（同机实测，构建各自 bench 程序，3 次中位）：SA build-asm 约 0.045 秒；yyjson（gcc -O3 库全源）约 10.3 秒；simdjson（g++ -O3 库全源）约 14.7 秒。口径差异须注明：SA 链接预编译 sa_std，C/C++ 为库全源编译；按所给时间算，yyjson 约为 SA 的 229 倍、simdjson 约 327 倍。</p>
 <p>阶段三目标分工：A strings 守领先、防回退；B objarr 主攻 yyjson；C deep 主攻 simdjson。方向：两阶段 SIMD 结构索引 + DOM 节点批量分配 + 索引驱动二阶段。</p>
 <p>出处：本节数字出处为 muse 39476 派单原文（2026-12-07 晚 25024 同机对拍），未在盘上独立重跑；比值由派单原文数字算出。</p>
+<h3>2026-12-08 续五：阶段三 DOM 工作落地 sci main（4fb749c8）</h3>
+<p>落地内容：上文阶段三方向——AVX2 结构索引原语（<code>PTR_JSON_INDEX</code>）+ 4 倍展开的索引发射循环、其周边的 caller-saved 寄存器分配、<code>ptr_add</code>/load-ptr 的 <code>heap_vars</code> 跟踪——由 Gemini agy 蜂群实现，经独立复核（Seaglass，25024）后于 2026-12-08 合并入 sci main <code>4fb749c8</code>。正确性：sa-std-unit 316 全过、sa-std-runtime 15/15、emit_x86 单元测试 51/51；四语料校验和与规范值逐一相同；发射代码无 EVEX 指令（objdump 核验；仅 AVX2）。</p>
+<table>
+<tr><th>语料</th><th>SA asm (MB/s)</th><th>yyjson (MB/s)</th><th>simdjson (MB/s)</th></tr>
+<tr><td>objarr_1m</td><td>678</td><td>624</td><td>614</td></tr>
+<tr><td>objarr_10m</td><td>683</td><td>596</td><td>592</td></tr>
+<tr><td>deep_1m</td><td>531</td><td>531</td><td>463</td></tr>
+<tr><td>strings_1m</td><td>1647</td><td>969</td><td>1159</td></tr>
+</table>
+<p>测量口径：25024 核实窗口，5 轮交错，<code>taskset -c 0</code>，中位数；完整 DOM 解析 + 全遍历，语料与校验和同上文。定位口径：同窗下 SA 在 objarr_1m/objarr_10m 胜 yyjson（1.09 倍/1.15 倍）、deep_1m 打平（1.00 倍）、strings_1m 胜（1.70 倍）；对 simdjson 四项全胜（1.10–1.42 倍）。合并后在合并树上重跑复现同一图景（689/693/553/1656，校验和逐一对版）。一条如实注记：上文表中 2026-12-07 的 yyjson 参考值（867/864/789）在核实窗口内未能复现——该参考二进制的原始构建命令从未记录，-O2、-O3、-O3 -march=native 三种重建最好也只到 772/708/589，仍不及参考值。故对该参考值的绝对追平问题保持打开；本节同窗对拍为权威口径，本章不改参考基线。</p>
+
 
 <h2>text/regex.sai</h2>
 <table>

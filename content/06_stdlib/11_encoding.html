@@ -112,6 +112,17 @@ must go through the i64 / original-text path). stringify writes a <code>.number_
 <p>Build time (same machine, building each bench program, median of 3): SA build-asm about 0.045 s; yyjson (gcc -O3, full library sources) about 10.3 s; simdjson (g++ -O3, full library sources) about 14.7 s. Methodology differs and must be noted: SA links a prebuilt sa_std, while the C/C++ builds compile the full library sources; from the dispatched times, yyjson is about 229× and simdjson about 327× the SA figure.</p>
 <p>Phase 3 division of labour: A — strings, defend the lead and guard against regression; B — objarr, target yyjson; C — deep, target simdjson. Direction: two-phase SIMD structural indexing + batched DOM node allocation + index-driven two-phase.</p>
 <p>Sources: the figures in this section are transcribed from the muse 39476 dispatch (2026-12-07 evening shootout on 25024); they were not independently re-run on disk; ratios are computed from the dispatched figures.</p>
+<h3>2026-12-08, continued (5): Phase 3 DOM Work Lands in sci main (4fb749c8)</h3>
+<p>What landed: the Phase 3 direction set out above — an AVX2 structural-index primitive (<code>PTR_JSON_INDEX</code>) with a 4x-unrolled index-emit loop, caller-saved register allocation around it, and <code>heap_vars</code> tracking for <code>ptr_add</code>/load-ptr — implemented by the Gemini agy swarm and merged into sci main as <code>4fb749c8</code> (2026-12-08) after independent verification (Seaglass, 25024). Correctness: sa-std-unit 316 passed, sa-std-runtime 15/15, emit_x86 unit tests 51/51; all four corpus checksums match the canonical values; the emitted code contains no EVEX instructions (objdump-verified; AVX2 only).</p>
+<table>
+<tr><th>Corpus</th><th>SA asm (MB/s)</th><th>yyjson (MB/s)</th><th>simdjson (MB/s)</th></tr>
+<tr><td>objarr_1m</td><td>678</td><td>624</td><td>614</td></tr>
+<tr><td>objarr_10m</td><td>683</td><td>596</td><td>592</td></tr>
+<tr><td>deep_1m</td><td>531</td><td>531</td><td>463</td></tr>
+<tr><td>strings_1m</td><td>1647</td><td>969</td><td>1159</td></tr>
+</table>
+<p>Method: verification window on 25024, 5 interleaved rounds, <code>taskset -c 0</code>, medians; full DOM parse + traversal, same corpora and checksums as above. Reading: in the same window SA beats yyjson on objarr_1m/objarr_10m (1.09x/1.15x), ties it on deep_1m (1.00x), and beats it on strings_1m (1.70x); against simdjson SA wins all four (1.10-1.42x). A post-merge re-run on the merged tree reproduced the same picture (689/693/553/1656, checksums exact). One honest caveat: the 2026-12-07 yyjson reference figures in the table above (867/864/789) could not be reproduced in the verification window — the original build command for that reference binary was never recorded, and rebuilds at -O2, -O3 and -O3 -march=native reached at best 772/708/589, still short of the reference. The absolute-parity question against that reference therefore stays open; the same-window comparisons in this section are the authoritative figures, and this chapter does not rebaseline the reference.</p>
+
 
 <h2>text/regex.sai</h2>
 <table>
