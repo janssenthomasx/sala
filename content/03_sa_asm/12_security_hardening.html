@@ -22,68 +22,197 @@ assembly text, and the emitted text is the product: what a gate can inspect is e
 runs. Mitigations that other languages can only request through optimiser flags become emission
 shapes that SA can name, emit, and verify. This page records the measured status today and the
 hardening package that turns today's accidental safety into guaranteed behaviour.</p>
+<p><strong>Scope.</strong> The guarantees in this package cover the asm backend (x86-64) only.
+SAB is sealed and out of scope. The LLVM backend carries the obligations stated below, but no
+claim is made for it until its own disassembly gate runs green. SLA inherits the guarantees
+through the SA it emits; SA2's frozen feature set is untouched.</p>
+
+<h2>Threat model</h2>
+<p><strong>Protected assets</strong> are data the programme marks or handles as secret: keys,
+passwords, tokens, and the buffers and copies derived from them. <strong>In scope:</strong> a
+co-resident unprivileged attacker on the same machine, including a sibling hyperthread on the
+same core, measuring timing or microarchitectural state; compiler optimisation silently removing
+or weakening a protection the programmer wrote; and control-flow or privilege surface that a
+user-target binary should never have contained. <strong>Explicitly out of scope:</strong>
+physical side channels (power analysis, electromagnetic or acoustic leakage); an attacker who
+already controls the kernel, a debugger, or direct memory access (<code>ptrace</code>, DMA);
+physical memory attacks such as Rowhammer; and full Spectre immunity — speculative-load
+hardening (SLH) is a separate, larger item, and without it no general Spectre v1 claim is made.
+Anything not listed as covered is not promised.</p>
+<table>
+<tr><th>Measure</th><th>Same-process reader</th><th>Co-resident / same-core</th><th>Remote timing</th><th>Physical</th></tr>
+<tr><td>Secure wipe + exit scrubbing</td><td>covered</td><td>covered</td><td>—</td><td>not covered</td></tr>
+<tr><td>Constant-time primitives</td><td>covered</td><td>covered</td><td>partially (whole-chain test)</td><td>not covered</td></tr>
+<tr><td>Fences, retpoline, CET, SLS</td><td>—</td><td>covered</td><td>—</td><td>not covered</td></tr>
+<tr><td>Privilege deny list + syscall whitelist</td><td>covered</td><td>—</td><td>—</td><td>not covered</td></tr>
+</table>
 
 <h2>Measured status (2026-12-08)</h2>
-<p>A probe in exactly the MSC06-C shape — a 32-byte key filled with a marker byte, read once, then
-wiped byte by byte and never read again — was compiled through both stages. The wipe survives
-SLA → SA intact, and the emitted x86-64 assembly keeps the wipe loop verbatim: a byte store of 0 in
-a loop with its back-edge, next to the array initialisation through <code>sa_mem_set</code>. The asm
-target does not have this vulnerability today.</p>
+<p>Probe <code>probe.sla</code> — exactly the MSC06-C shape: a 32-byte key filled with a marker
+byte, read once, then wiped byte by byte and never read again — was compiled with sci
+<code>6e1ad740</code>. The wipe survives SLA → SA intact, and the emitted x86-64 assembly keeps
+the wipe loop verbatim: a byte store of 0 in a loop with its back-edge, next to the array
+initialisation through <code>sa_mem_set</code>. On that probe, at that commit, the asm backend
+does not exhibit the MSC06-C deletion.</p>
 <p>The honest caveats matter more than the pass. The wipe survives because the emitter is a literal
 emitter with no optimisation passes — an accident of youth, not a language guarantee. Dead-store
 elimination is on the emitter roadmap, and the day it lands, an unprotected wipe is exactly what it
 would eat. Two further gaps are open: SA's release marker (<code>!</code>) frees a value without
 wiping it, and the standard library has no non-elidable wipe primitive comparable to C23
 <code>memset_explicit</code>. On the LLVM backend the probe binary runs with the correct result,
-but its disassembly has not yet been verified, so no claim is made for that path.</p>
+but its disassembly has not been verified, so no claim is made for that path.</p>
 
 <h2>The hardening package</h2>
 <p>The fix is packaged in three layers, under one standing rule: <strong>a backend that cannot
 honour a security primitive's semantics must reject the programme loudly; silent weakening is
-forbidden</strong>. That rule is the exact opposite of the MSC06-C failure mode.</p>
+forbidden</strong>. That rule is the exact opposite of the MSC06-C failure mode. "Loudly" is
+pinned to a mechanism, not left as a slogan: source-shape violations (a secret-dependent division
+in a constant-time body, mutually exclusive flags) are rejected at check time; a backend that
+cannot emit a primitive's shape fails at build time; a CPU-feature gap discovered only at runtime
+(the <code>verw</code> case below) fails loudly at start-up or first use. Every rejection is a
+structured diagnostic in the house style — a stable code from the SA-SEC block of the diagnostics
+registry, a source location, a plain-language reason, and an actionable fix hint.</p>
 <p><strong>Primitives, in two tiers.</strong> Two guarantees become SA core operations whose
-semantics the checker pins down: a secure wipe (an observable store that no pass may eliminate) and
-a speculation fence of the <code>lfence</code> class. The rest become standard-library intrinsics
-with pinned emission shapes: <code>ct_eq</code> and <code>ct_select</code> (constant-time compare
-and select, emitted with <code>cmov</code>, never a secret-dependent branch), an <code>rdtsc</code>
-cycle-counter read, and a <code>verw</code> microarchitectural-buffer clear for the exit points of
-secret-handling routines. SLA receives thin wrappers; SA2's frozen feature set is untouched.</p>
+semantics the checker pins down: a secure wipe and a speculation fence of the <code>lfence</code>
+class. The secure wipe is defined with compiler-barrier ordering semantics: it is an observable
+store that no pass may eliminate, and it may not be moved above the last read of the buffer nor
+below the buffer's release. "Observable" is pinned formally, not left as a slogan: the wipe is a
+store through an address treated as may-escape, with volatile semantics, and it travels through
+the IR as an explicit marker on the operation — not as a call sequence a pass might mistake for
+ordinary code. Every optimisation pass carries its own conformance test proving it preserves
+marked stores; the emitted-shape gate below is the second line of defence, not the only one. It covers more than the named buffer: the copies a secret leaves
+behind — register-resident values, stack spill slots, and whole-block clones produced by field
+moves and by-value moves (all measured in production code) — are in scope of the exit-scrubbing
+rules below. The rest become standard-library intrinsics with pinned emission shapes:
+<code>ct_eq</code> and <code>ct_select</code> (constant-time compare and select, emitted with
+<code>cmov</code>, never a secret-dependent branch; condition inputs are restricted to mask
+integers, and the front end may not rewrite an input expression into a short-circuit branch), an
+<code>rdtsc</code>/<code>rdtscp</code> cycle-counter read, and a <code>verw</code>
+microarchitectural-buffer clear for the exit points of secret-handling routines. <code>verw</code>
+only clears buffers on microcode with the MD_CLEAR capability; where that is absent the wrapper
+fails loudly rather than silently doing nothing. SLA receives thin wrappers; SA2 is untouched.</p>
+<p><strong>Backend coverage obligations.</strong> The primitives are emitted directly by the
+backend, never implemented as ordinary library code: sa_std itself is built by zig/LLVM at
+<code>-Ofast</code>, and a wipe written as a normal library call (for example through
+<code>sa_mem_set</code>) would be exactly what that optimiser deletes. Where a runtime-library
+form is unavoidable it must resolve to an <code>explicit_bzero</code>/<code>memset_explicit</code>-class
+call, and the gate includes a shape check over <code>libsa_std.a</code>. On the LLVM backend the
+core primitives must lower to volatile stores plus a compiler barrier; a backend that cannot
+provide even that rejects the programme at build time under the standing rule. The canary corpus
+runs against the LLVM product's disassembly as well; until it passes there, the scope statement
+above stands and no LLVM claim is made.</p>
+<p><strong>Exits, traps, and implicit copies (language-level spec).</strong> Wiping on the normal
+return path is not enough. The wipe obligation binds every exit the language controls — normal
+return, early return, error propagation, and unwinding through language frames — and a
+secret-handling function scrubs its dirty registers and spill slots, including vector registers,
+before it exits. A fatal trap that terminates the process cannot run programme code; there the
+protection is the process layer below (secret pages excluded from core dumps), and that boundary
+is stated, not hidden. The scrubbing claim itself has an ABI boundary: it covers the registers and
+spill slots the compiler itself allocated; caller-saved registers at a call boundary and copies
+made inside libc or the kernel cannot be guaranteed and are outside the claim. A wipe interrupted
+by a signal or preemption leaves a partial window; that transient window is likewise out of scope
+— the process layer governs what remains after death, not the instant of interruption. Two items are specified as a second phase because they are language
+features, not emitter shapes: a <code>Secret&lt;T&gt;</code> wrapper whose drop erases the value,
+with the checker forbidding implicit clones of secret values — in an affine system a consumed
+value cannot be touched again, so "wipe before release" needs a checker-sanctioned drop hook,
+which is a genuine language gap and is specified as one; and wipe-before-grow, so a Vec
+reallocation erases the old block before it is freed.</p>
 <p><strong>An emitted-shape gate.</strong> The probe becomes a permanent corpus case in the
-pre-push canary, and the gate asserts on emitted assembly: wipe stores are present; constant-time
-primitive bodies contain no secret-dependent branches; with hardening flags on, no bare indirect
-<code>call</code>/<code>jmp</code> survives outside retpoline thunks and every indirect entry
-carries <code>endbr64</code>; user-target output contains zero privileged instructions (a
-deny-list covering <code>swapgs</code>, control/debug register moves, <code>rdmsr</code>/
-<code>wrmsr</code>, the VMX family, <code>invlpg</code>, <code>hlt</code> and the
-<code>lgdt</code>/<code>lidt</code> class); and a linear-sweep disassembly of the output matches the
-emitted text, so the full syscall surface stays listable and auditable. A red gate blocks the
-push.</p>
+pre-push canary, and the gate asserts on emitted assembly: wipe stores are present on every exit
+path; constant-time primitive bodies contain no secret-dependent branches and no
+operand-dependent-latency arithmetic (<code>div</code>/<code>idiv</code> on secrets is the
+KyberSlash lesson); with hardening flags on, no bare indirect <code>call</code>/<code>jmp</code>
+survives outside retpoline thunks and every indirect entry carries <code>endbr64</code>;
+user-target output contains zero privileged or dangerous low-level instructions — a deny list
+covering <code>swapgs</code>, <code>sysret</code>/<code>iretq</code>, control/debug register
+moves, <code>rdmsr</code>/<code>wrmsr</code>, the VMX family, <code>invlpg</code>,
+<code>hlt</code>, the <code>lgdt</code>/<code>lidt</code> class, <code>in</code>/<code>out</code>
+port I/O, <code>cli</code>/<code>sti</code>, <code>wbinvd</code>/<code>invd</code>,
+<code>xsetbv</code>, and the legacy trap entries <code>int 0x80</code>/<code>sysenter</code> —
+and bare <code>syscall</code> is confined to a whitelist of audited standard-library stubs, so
+the full syscall surface stays listable. One whitelist exception is the package's own:
+<code>verw</code> is user-mode executable and appears only inside its pinned wrapper shape. The
+gate runs over a flag matrix — all hardening flags off, and each flag on in turn (the mutually
+exclusive pair is never combined) — so no legal combination goes unexamined. The linear-sweep check is only meaningful because the
+emitter contract makes it sound: <code>.text</code> carries no embedded data — no inline constant
+pools, no jump tables, no alignment padding bytes inside code (read-only data lives in
+<code>.rodata</code>) — so a linear-sweep disassembly of the output must match the emitted text
+exactly. The gate pins its disassembler by name and version (recorded with the gate), because
+disassembler output varies between versions. Assertions are part of the contract: any change to a
+gate assertion must land together with an independent verification record, so a failing check
+cannot be quietly edited green. A red gate blocks the push.</p>
 <p><strong>Emitter flags.</strong> Retpoline (indirect branches lowered to a return trampoline,
-covering Spectre v2) and CET indirect-branch tracking (<code>endbr64</code>) become compile
-parameters in the usual house style — selectable, loudly rejected when misspelled, and off by
-default because the asm backend's product value is compile speed. Each flag's runtime cost on
-indirect-call-heavy code must be reported from a same-window benchmark when the flag ships.</p>
+covering Spectre v2), a return thunk plus RSB stuffing for the Retbleed/SRSO class, straight-line
+speculation hardening (<code>int3</code> after <code>ret</code> and indirect <code>jmp</code>, the
+<code>-mharden-sls</code> counterpart), and CET indirect-branch tracking (<code>endbr64</code>)
+become compile parameters in the usual house style — selectable, loudly rejected when misspelled,
+and off by default because the asm backend's product value is compile speed. Where the CPU offers
+eIBRS, retpoline is not the preferred v2 mitigation and the documentation says so. Retpoline and
+CET are mutually exclusive: retpoline rewrites return addresses, which breaks shadow-stack
+matching and raises control-protection faults on CET hardware, so enabling both is rejected at
+check time — retpoline for older hardware, <code>endbr64</code> for CET hardware. CET itself is
+specified completely: <code>endbr64</code> alone does not switch IBT on — the product must carry
+<code>.note.gnu.property</code> marking IBT, and every linked object, sa_std and libc included,
+must carry the marking or the loader silently leaves IBT off; the link step checks this. The
+shadow stack (SHSTK) is a separate listed item: the compiler emits its property note, but
+enablement depends on kernel and loader cooperation, so SHSTK is specified as note-marking plus
+honest status reporting, not a compiler-side guarantee. Each flag's runtime cost must be reported
+from a same-window benchmark when the flag ships, against an acceptance line: a flag whose
+measured tax on the designated indirect-call-heavy reference bench exceeds 15% is documented as
+costly and barred from every default profile.</p>
 <p><strong>The hardware layer.</strong> Four microarchitectural battlegrounds — the L1 cache line,
 the branch predictor, the out-of-order/speculation engine, and the <code>rdtsc</code> stopwatch —
 are handled as a census plus targeted primitives rather than a promise of full Spectre immunity.
 The census hunts secret-dependent branches, secret-dependent memory accesses, secret-indexed table
-lookups, and early-exit comparisons in the standard library (byte-wise <code>memcmp</code>-style
-compares are the classic timing leak when used on tokens). Constant-time primitives additionally
-face an <code>rdtsc</code>-based statistical timing check, so "constant time" is measured in cycles,
-not asserted by shape alone. Full-programme speculative-load hardening remains a separate, larger
-item; this package claims only what it verifies.</p>
+lookups, secret-dependent <code>div</code>/<code>idiv</code> and variable-amount shifts, and
+early-exit comparisons in the standard library (byte-wise <code>memcmp</code>-style compares are
+the classic timing leak when used on tokens). Shape is not a hardware guarantee: data-operand
+independent timing needs Intel DOIT mode (DOITM) or ARM PSTATE.DIT (FEAT_DIT), and the
+constant-time contract states that requirement instead of pretending <code>cmov</code> alone
+settles it. On a microarchitecture where <code>cmov</code> still shows measurable
+operand-dependent timing, the statistical check is the backstop: if the shape passes but the
+timing test fails, the primitive falls back to a mask-arithmetic implementation for that target
+and the failure stays on record. Constant-time claims are verified statistically, dudect-style: fixed-input versus
+random-input cycle distributions compared with Welch's t-test over a stated sample size and pass
+threshold, measured over the whole call chain — caller branches, allocator behaviour, and early
+exits are inside the measurement, not just the primitive bodies. Reads use <code>rdtscp</code> or
+an <code>lfence</code>-serialised <code>rdtsc</code>. Formal verdicts are issued only on bare
+metal: inside a VM the counter may be virtualised or trapped, and frequency scaling pollutes the
+measurement either way. A statistical gate is noisy on shared CI machines by nature, so a red
+timing gate triggers a fixed re-verification protocol — isolated re-runs on a quiet machine over
+repeated rounds — and only a confirmed, repeated failure blocks; thresholds may never be widened
+to make a red result go away. Full-programme speculative-load hardening remains a separate, larger item;
+this package claims only what it verifies.</p>
+<p><strong>The process layer.</strong> Compiler shapes do not keep secrets out of swap or core
+dumps; the runtime side of the package specifies <code>mlock</code> plus
+<code>MADV_DONTDUMP</code> and <code>MADV_WIPEONFORK</code> for secret pages, and SSBD via
+<code>prctl</code> as a runtime option for the Spectre v4 class.</p>
 <p><strong>Other targets.</strong> The mitigations are specified per target so future backends
-inherit them by name: the ARM64 counterparts are the <code>csdb</code> speculation barrier and
-return-address signing (<code>PACIASP</code>/<code>AUTIASP</code>), recorded now and implemented
-when an ARM emitter lands. Privileged instructions, if a freestanding or kernel target is ever
-opened, enter only through named intrinsics behind that target's flag — never as a silent extension
-of the user target.</p>
+inherit them by name: the ARM64 counterparts are the BTI landing pad (<code>bti c</code>, the
+CET-IBT counterpart), the <code>csdb</code> speculation barrier plus SB (FEAT_SB) and SSBB, and
+return-address signing (<code>PACIASP</code>/<code>AUTIASP</code>), with GNU property notes
+required on that target too — recorded now and implemented when an ARM emitter lands. The
+ARM-side secure-wipe and constant-time counterparts beyond the barriers — cache maintenance and
+the DIT-gated instruction subset — are registered as open slots, to be specified with that
+emitter. Privileged
+instructions, if a freestanding or kernel target is ever opened, enter only through named
+intrinsics behind that target's flag — never as a silent extension of the user target.</p>
+
+<h2>For SLA programmes</h2>
+<p>The SLA wrappers are the only supported route for secret data; an ordinary fill or
+<code>memset</code>-style wipe over a secret buffer is exactly the MSC06-C trap, however correct
+it looks in source. The checklist is short: route every wipe of secret material through the secure
+wrapper, never open-code one with plain stores; compare secrets only with the constant-time
+wrappers, never with an early-exit compare; and treat "the wipe is followed by no read" as the
+danger sign it is — that is precisely the shape an optimiser deletes when the wipe is unprotected.</p>
 
 <h2>Status</h2>
-<p>The package is registered in the defect ledger and its layering was settled on 2026-12-08;
-implementation is scheduled as a dedicated segment (censuses first, then primitives, flags, and
-gates), with independent verification before landing. This page describes the contract the
-implementation must meet and will be updated as each piece lands.</p>
+<p>The package is registered in the defect ledger and its layering was settled on 2026-12-08; an
+external review round the same evening added the threat model, the backend-coverage obligations,
+the exit/trap and implicit-copy spec, the statistical acceptance method, and the flag acceptance
+lines folded into this page. Implementation is scheduled as a dedicated segment (censuses first,
+then primitives, flags, and gates), with independent verification before landing. This page
+describes the contract the implementation must meet and will be updated as each piece lands.</p>
 
 </body>
 </html>
