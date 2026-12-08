@@ -1,425 +1,428 @@
 {
-  "topics": [
-    {
-      "id": "overview",
-      "title": "Standard Library Overview",
-      "file": "01_overview.html",
-      "keywords": [
-        "standard library",
-        "sa_std",
-        "SA_STD_DIR",
-        "@import",
-        "contract",
-        "sai",
-        "sal"
-      ],
-      "parent": null
-    },
-    {
-      "id": "usage-guide",
-      "title": "Using sa_std: The Import Mechanism and Contract System",
-      "file": "13_usage_guide.html",
-      "keywords": [
-        "imports",
-        "@import",
-        "contract",
-        "sai",
-        "sal",
-        "buffer trio",
-        "std_surface.sla_meta",
-        "prelude"
-      ],
-      "parent": "overview"
-    },
-    {
-      "id": "recipes",
-      "title": "Common Recipes: Complete Examples from Printing to HTTP",
-      "file": "14_recipes.html",
-      "keywords": [
-        "recipes",
-        "examples",
-        "println",
-        "file reading",
-        "child process",
-        "tcp",
-        "json",
-        "assert"
-      ],
-      "parent": "overview"
-    },
-    {
-      "id": "io-print",
-      "title": "io and print: Standard Input/Output",
-      "file": "02_io_print.html",
-      "keywords": [
-        "io",
-        "print",
-        "println",
-        "stdout",
-        "stdin",
-        "stderr"
-      ],
-      "parent": "overview"
-    },
-    {
-      "id": "fmt",
-      "title": "fmt: Number and Byte Formatting",
-      "file": "03_fmt.html",
-      "keywords": [
-        "fmt",
-        "formatting",
-        "i64",
-        "f64",
-        "buffers"
-      ],
-      "parent": "overview"
-    },
-    {
-      "id": "string",
-      "title": "string: ASCII / UTF-8 Strings",
-      "file": "04_string.html",
-      "keywords": [
-        "string",
-        "str",
-        "utf8",
-        "ascii",
-        "trim"
-      ],
-      "parent": "overview"
-    },
-    {
-      "id": "collections",
-      "title": "collections: Vec / HashMap / Option and More",
-      "file": "05_collections.html",
-      "keywords": [
-        "Vec",
-        "HashMap",
-        "HashSet",
-        "Option",
-        "Result",
-        "Box",
-        "Arc"
-      ],
-      "parent": "overview"
-    },
-    {
-      "id": "fs",
-      "title": "fs: Files and Directories",
-      "file": "06_fs.html",
-      "keywords": [
-        "fs",
-        "files",
-        "directory",
-        "metadata",
-        "read_to_string"
-      ],
-      "parent": "overview"
-    },
-    {
-      "id": "env",
-      "title": "env: Environment Variables and Directories",
-      "file": "07_env.html",
-      "keywords": [
-        "env",
-        "environment variables",
-        "home",
-        "XDG",
-        "args"
-      ],
-      "parent": "overview"
-    },
-    {
-      "id": "time",
-      "title": "time: Clocks, Time, and Sleep",
-      "file": "08_time.html",
-      "keywords": [
-        "time",
-        "Instant",
-        "Duration",
-        "SystemTime",
-        "sleep"
-      ],
-      "parent": "overview"
-    },
-    {
-      "id": "process",
-      "title": "process: Child Processes",
-      "file": "09_process.html",
-      "keywords": [
-        "process",
-        "child process",
-        "spawn",
-        "wait",
-        "signal"
-      ],
-      "parent": "overview"
-    },
-    {
-      "id": "net",
-      "title": "net: TCP / UDP / Unix Sockets and HTTP/2",
-      "file": "10_net.html",
-      "keywords": [
-        "net",
-        "tcp",
-        "udp",
-        "http2",
-        "websocket",
-        "url"
-      ],
-      "parent": "overview"
-    },
-    {
-      "id": "encoding-text",
-      "title": "encoding and text: JSON and Regular Expressions",
-      "file": "11_encoding.html",
-      "keywords": [
-        "json",
-        "regex",
-        "regular expressions",
-        "serialization",
-        "writer",
-        "sonic",
-        "swar",
-        "seg-65",
-        "agy-json",
-        "phase-2",
-        "seg-100",
-        "yyjson",
-        "simdjson",
-        "world-benchmark",
-        "compile-time",
-        "phase-3",
-        "ptr_json_index",
-        "structural-index"
-      ],
-      "parent": "overview"
-    },
-    {
-      "id": "term-fd-thread-testing",
-      "title": "term / fd / thread / testing",
-      "file": "12_term_fd_thread.html",
-      "keywords": [
-        "term",
-        "epoll",
-        "fd",
-        "thread",
-        "assert",
-        "test"
-      ],
-      "parent": "overview"
-    },
-    {
-      "id": "api-index",
-      "title": "API Index",
-      "file": "15_api_index.html",
-      "keywords": [
-        "API",
-        "master index",
-        "module map",
-        "sa_std",
-        "statistics",
-        "coverage"
-      ],
-      "parent": null
-    },
-    {
-      "id": "api-externs",
-      "title": "Complete extern Function Contract Table",
-      "file": "16_api_externs.html",
-      "keywords": [
-        "extern",
-        "sai",
-        "functions",
-        "signatures",
-        "contract",
-        "API"
-      ],
-      "parent": "api-index"
-    },
-    {
-      "id": "api-macros",
-      "title": "Assembly Macro Catalog",
-      "file": "17_api_macros.html",
-      "keywords": [
-        "macros",
-        "MACRO",
-        "sa",
-        "manifest",
-        "STR_LEN"
-      ],
-      "parent": "api-index"
-    },
-    {
-      "id": "api-layout",
-      "title": "Layout Constant Catalog",
-      "file": "18_api_layout.html",
-      "keywords": [
-        "layout",
-        "#def",
-        "sal",
-        "offset",
-        "constants"
-      ],
-      "parent": "api-index"
-    },
-    {
-      "id": "tls-client",
-      "title": "tls_client: TLS Client",
-      "file": "19_tls_client.html",
-      "keywords": [
-        "TLS",
-        "tls_client",
-        "HTTPS",
-        "certificate verification",
-        "SNI",
-        "CA"
-      ],
-      "parent": null
-    },
-    {
-      "id": "ws-client",
-      "title": "ws_client: WebSocket Client",
-      "file": "20_ws_client.html",
-      "keywords": [
-        "WebSocket",
-        "ws_client",
-        "RFC 6455",
-        "wss",
-        "mask",
-        "ping",
-        "pong"
-      ],
-      "parent": null
-    },
-    {
-      "id": "android-net-census",
-      "title": "Android net Surface × sa_std Gap Census",
-      "file": "21_android_net_census.html",
-      "keywords": [
-        "Android",
-        "android.net",
-        "API 36",
-        "DnsResolver",
-        "NetworkCapabilities",
-        "libcore",
-        "census"
-      ],
-      "parent": null
-    },
-    {
-      "id": "java-net-census",
-      "title": "Cross-Language std Census: Java (OpenJDK) net × sa_std",
-      "file": "21_java_net_census.html",
-      "keywords": [
-        "java",
-        "openjdk",
-        "jdk",
-        "census",
-        "net",
-        "nio",
-        "httpclient",
-        "ssl",
-        "gaps"
-      ],
-      "parent": "net"
-    },
-    {
-      "id": "go-net-census",
-      "title": "Go net Standard Library × sa_std Gap Census",
-      "file": "22_go_net_census.html",
-      "keywords": [
-        "go",
-        "golang",
-        "net",
-        "http",
-        "tls",
-        "dns",
-        "census",
-        "gaps"
-      ],
-      "parent": "net"
-    },
-    {
-      "id": "unreal-net-census",
-      "title": "Unreal Engine Networking × sa_std Network Surface Census and Gap Table",
-      "file": "23_unreal_net_census.html",
-      "keywords": [
-        "Unreal Engine",
-        "UE5",
-        "network census",
-        "Replication",
-        "Iris",
-        "NetDriver",
-        "Sockets",
-        "PacketHandler",
-        "NetQuantize",
-        "bit-level packing",
-        "sa_std",
-        "gap table"
-      ],
-      "parent": null
-    },
-    {
-      "id": "python-net-census",
-      "title": "Cross-Language Census: Python (CPython) net Standard Library × sa_std Gaps",
-      "file": "24_python_net_census.html",
-      "keywords": [
-        "Python",
-        "CPython",
-        "net",
-        "socket",
-        "ssl",
-        "asyncio",
-        "urllib",
-        "cross-language census",
-        "gaps"
-      ],
-      "parent": null
-    },
-    {
-      "id": "ios-net-census",
-      "title": "iOS net Surface × sa_std Gap Census",
-      "file": "25_ios_net_census.html",
-      "keywords": [
-        "iOS",
-        "Network.framework",
-        "URLSession",
-        "NWConnection",
-        "NWPath",
-        "ATS",
-        "census"
-      ],
-      "parent": null
-    },
-    {
-      "id": "dotnet-net-census",
-      "title": ".NET net Surface × sa_std Gap Census",
-      "file": "26_dotnet_net_census.html",
-      "keywords": [
-        ".NET",
-        "System.Net",
-        "HttpClient",
-        "Sockets",
-        "QUIC",
-        "census",
-        "gaps"
-      ],
-      "parent": null
-    },
-    {
-      "id": "bytes",
-      "title": "bytes: Byte Sequences (sla_std)",
-      "file": "27_bytes.html",
-      "keywords": [
-        "bytes",
-        "sla_std",
-        "Vec<u8>",
-        "hex",
-        "base64",
-        "CPython bytes",
-        "value semantics"
-      ],
-      "parent": null
-    }
-  ]
+ "topics": [
+  {
+   "id": "overview",
+   "title": "Standard Library Overview",
+   "file": "01_overview.html",
+   "keywords": [
+    "standard library",
+    "sa_std",
+    "SA_STD_DIR",
+    "@import",
+    "contract",
+    "sai",
+    "sal"
+   ],
+   "parent": null
+  },
+  {
+   "id": "usage-guide",
+   "title": "Using sa_std: The Import Mechanism and Contract System",
+   "file": "13_usage_guide.html",
+   "keywords": [
+    "imports",
+    "@import",
+    "contract",
+    "sai",
+    "sal",
+    "buffer trio",
+    "std_surface.sla_meta",
+    "prelude"
+   ],
+   "parent": "overview"
+  },
+  {
+   "id": "recipes",
+   "title": "Common Recipes: Complete Examples from Printing to HTTP",
+   "file": "14_recipes.html",
+   "keywords": [
+    "recipes",
+    "examples",
+    "println",
+    "file reading",
+    "child process",
+    "tcp",
+    "json",
+    "assert"
+   ],
+   "parent": "overview"
+  },
+  {
+   "id": "io-print",
+   "title": "io and print: Standard Input/Output",
+   "file": "02_io_print.html",
+   "keywords": [
+    "io",
+    "print",
+    "println",
+    "stdout",
+    "stdin",
+    "stderr"
+   ],
+   "parent": "overview"
+  },
+  {
+   "id": "fmt",
+   "title": "fmt: Number and Byte Formatting",
+   "file": "03_fmt.html",
+   "keywords": [
+    "fmt",
+    "formatting",
+    "i64",
+    "f64",
+    "buffers"
+   ],
+   "parent": "overview"
+  },
+  {
+   "id": "string",
+   "title": "string: ASCII / UTF-8 Strings",
+   "file": "04_string.html",
+   "keywords": [
+    "string",
+    "str",
+    "utf8",
+    "ascii",
+    "trim"
+   ],
+   "parent": "overview"
+  },
+  {
+   "id": "collections",
+   "title": "collections: Vec / HashMap / Option and More",
+   "file": "05_collections.html",
+   "keywords": [
+    "Vec",
+    "HashMap",
+    "HashSet",
+    "Option",
+    "Result",
+    "Box",
+    "Arc"
+   ],
+   "parent": "overview"
+  },
+  {
+   "id": "fs",
+   "title": "fs: Files and Directories",
+   "file": "06_fs.html",
+   "keywords": [
+    "fs",
+    "files",
+    "directory",
+    "metadata",
+    "read_to_string"
+   ],
+   "parent": "overview"
+  },
+  {
+   "id": "env",
+   "title": "env: Environment Variables and Directories",
+   "file": "07_env.html",
+   "keywords": [
+    "env",
+    "environment variables",
+    "home",
+    "XDG",
+    "args"
+   ],
+   "parent": "overview"
+  },
+  {
+   "id": "time",
+   "title": "time: Clocks, Time, and Sleep",
+   "file": "08_time.html",
+   "keywords": [
+    "time",
+    "Instant",
+    "Duration",
+    "SystemTime",
+    "sleep"
+   ],
+   "parent": "overview"
+  },
+  {
+   "id": "process",
+   "title": "process: Child Processes",
+   "file": "09_process.html",
+   "keywords": [
+    "process",
+    "child process",
+    "spawn",
+    "wait",
+    "signal"
+   ],
+   "parent": "overview"
+  },
+  {
+   "id": "net",
+   "title": "net: TCP / UDP / Unix Sockets and HTTP/2",
+   "file": "10_net.html",
+   "keywords": [
+    "net",
+    "tcp",
+    "udp",
+    "http2",
+    "websocket",
+    "url"
+   ],
+   "parent": "overview"
+  },
+  {
+   "id": "encoding-text",
+   "title": "encoding and text: JSON and Regular Expressions",
+   "file": "11_encoding.html",
+   "keywords": [
+    "json",
+    "regex",
+    "regular expressions",
+    "serialization",
+    "writer",
+    "sonic",
+    "swar",
+    "seg-65",
+    "agy-json",
+    "phase-2",
+    "seg-100",
+    "yyjson",
+    "simdjson",
+    "world-benchmark",
+    "compile-time",
+    "phase-3",
+    "ptr_json_index",
+    "structural-index",
+    "100mb-tier",
+    "64mib-read-fix",
+    "streaming-checksum"
+   ],
+   "parent": "overview"
+  },
+  {
+   "id": "term-fd-thread-testing",
+   "title": "term / fd / thread / testing",
+   "file": "12_term_fd_thread.html",
+   "keywords": [
+    "term",
+    "epoll",
+    "fd",
+    "thread",
+    "assert",
+    "test"
+   ],
+   "parent": "overview"
+  },
+  {
+   "id": "api-index",
+   "title": "API Index",
+   "file": "15_api_index.html",
+   "keywords": [
+    "API",
+    "master index",
+    "module map",
+    "sa_std",
+    "statistics",
+    "coverage"
+   ],
+   "parent": null
+  },
+  {
+   "id": "api-externs",
+   "title": "Complete extern Function Contract Table",
+   "file": "16_api_externs.html",
+   "keywords": [
+    "extern",
+    "sai",
+    "functions",
+    "signatures",
+    "contract",
+    "API"
+   ],
+   "parent": "api-index"
+  },
+  {
+   "id": "api-macros",
+   "title": "Assembly Macro Catalog",
+   "file": "17_api_macros.html",
+   "keywords": [
+    "macros",
+    "MACRO",
+    "sa",
+    "manifest",
+    "STR_LEN"
+   ],
+   "parent": "api-index"
+  },
+  {
+   "id": "api-layout",
+   "title": "Layout Constant Catalog",
+   "file": "18_api_layout.html",
+   "keywords": [
+    "layout",
+    "#def",
+    "sal",
+    "offset",
+    "constants"
+   ],
+   "parent": "api-index"
+  },
+  {
+   "id": "tls-client",
+   "title": "tls_client: TLS Client",
+   "file": "19_tls_client.html",
+   "keywords": [
+    "TLS",
+    "tls_client",
+    "HTTPS",
+    "certificate verification",
+    "SNI",
+    "CA"
+   ],
+   "parent": null
+  },
+  {
+   "id": "ws-client",
+   "title": "ws_client: WebSocket Client",
+   "file": "20_ws_client.html",
+   "keywords": [
+    "WebSocket",
+    "ws_client",
+    "RFC 6455",
+    "wss",
+    "mask",
+    "ping",
+    "pong"
+   ],
+   "parent": null
+  },
+  {
+   "id": "android-net-census",
+   "title": "Android net Surface × sa_std Gap Census",
+   "file": "21_android_net_census.html",
+   "keywords": [
+    "Android",
+    "android.net",
+    "API 36",
+    "DnsResolver",
+    "NetworkCapabilities",
+    "libcore",
+    "census"
+   ],
+   "parent": null
+  },
+  {
+   "id": "java-net-census",
+   "title": "Cross-Language std Census: Java (OpenJDK) net × sa_std",
+   "file": "21_java_net_census.html",
+   "keywords": [
+    "java",
+    "openjdk",
+    "jdk",
+    "census",
+    "net",
+    "nio",
+    "httpclient",
+    "ssl",
+    "gaps"
+   ],
+   "parent": "net"
+  },
+  {
+   "id": "go-net-census",
+   "title": "Go net Standard Library × sa_std Gap Census",
+   "file": "22_go_net_census.html",
+   "keywords": [
+    "go",
+    "golang",
+    "net",
+    "http",
+    "tls",
+    "dns",
+    "census",
+    "gaps"
+   ],
+   "parent": "net"
+  },
+  {
+   "id": "unreal-net-census",
+   "title": "Unreal Engine Networking × sa_std Network Surface Census and Gap Table",
+   "file": "23_unreal_net_census.html",
+   "keywords": [
+    "Unreal Engine",
+    "UE5",
+    "network census",
+    "Replication",
+    "Iris",
+    "NetDriver",
+    "Sockets",
+    "PacketHandler",
+    "NetQuantize",
+    "bit-level packing",
+    "sa_std",
+    "gap table"
+   ],
+   "parent": null
+  },
+  {
+   "id": "python-net-census",
+   "title": "Cross-Language Census: Python (CPython) net Standard Library × sa_std Gaps",
+   "file": "24_python_net_census.html",
+   "keywords": [
+    "Python",
+    "CPython",
+    "net",
+    "socket",
+    "ssl",
+    "asyncio",
+    "urllib",
+    "cross-language census",
+    "gaps"
+   ],
+   "parent": null
+  },
+  {
+   "id": "ios-net-census",
+   "title": "iOS net Surface × sa_std Gap Census",
+   "file": "25_ios_net_census.html",
+   "keywords": [
+    "iOS",
+    "Network.framework",
+    "URLSession",
+    "NWConnection",
+    "NWPath",
+    "ATS",
+    "census"
+   ],
+   "parent": null
+  },
+  {
+   "id": "dotnet-net-census",
+   "title": ".NET net Surface × sa_std Gap Census",
+   "file": "26_dotnet_net_census.html",
+   "keywords": [
+    ".NET",
+    "System.Net",
+    "HttpClient",
+    "Sockets",
+    "QUIC",
+    "census",
+    "gaps"
+   ],
+   "parent": null
+  },
+  {
+   "id": "bytes",
+   "title": "bytes: Byte Sequences (sla_std)",
+   "file": "27_bytes.html",
+   "keywords": [
+    "bytes",
+    "sla_std",
+    "Vec<u8>",
+    "hex",
+    "base64",
+    "CPython bytes",
+    "value semantics"
+   ],
+   "parent": null
+  }
+ ]
 }

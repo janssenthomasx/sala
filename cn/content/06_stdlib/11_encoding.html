@@ -100,7 +100,7 @@
 <p>结论口径：asm 路四项对 sonic 为 3.82–6.14 倍，阶段二（asm 追平）达成。验收线“先 LLVM 路四项追平 sonic，再 asm 路四项追平”至此全部达成。出处：本节数字出处为 muse 39321 派单原文（2026-12-07 晚复现，27；SG 复核数由 24 提供），比值按派单原文照录；四语料校验和与 2026-12-05 规范值逐一相同（见上文复测表）。</p>
 
 <h3>2026-12-07 续四：世界对拍入章，阶段三目标分工</h3>
-<p>世界对拍。测量口径（2026-12-07 晚，25024 同机对拍；完整 DOM 解析 + 全遍历，MB/s，AVX2 机器；simdjson 为 haswell 内核 DOM 模式）：SA asm 路、Go + sonic、yyjson、simdjson 四家同场。</p>
+<p>世界对拍。测量口径（2026-12-07 晚，25024 同机对拍；MB/s，AVX2 机器；simdjson 为 haswell 内核 DOM 模式；yyjson/simdjson 侧为完整 DOM 解析 + 全遍历，SA 侧为逐顶层元素流式解析进复用扁平 arena、边走边累加校验和——口径注记见续六）：SA asm 路、Go + sonic、yyjson、simdjson 四家同场。</p>
 <table>
 <tr><th>语料</th><th>SA asm (MB/s)</th><th>Go + sonic (MB/s)</th><th>yyjson (MB/s)</th><th>simdjson (MB/s)</th></tr>
 <tr><td>objarr_1m</td><td>314</td><td>64</td><td>867</td><td>655</td></tr>
@@ -121,7 +121,12 @@
 <tr><td>deep_1m</td><td>531</td><td>531</td><td>463</td></tr>
 <tr><td>strings_1m</td><td>1647</td><td>969</td><td>1159</td></tr>
 </table>
-<p>测量口径：25024 核实窗口，5 轮交错，<code>taskset -c 0</code>，中位数；完整 DOM 解析 + 全遍历，语料与校验和同上文。定位口径：同窗下 SA 在 objarr_1m/objarr_10m 胜 yyjson（1.09 倍/1.15 倍）、deep_1m 打平（1.00 倍）、strings_1m 胜（1.70 倍）；对 simdjson 四项全胜（1.10–1.42 倍）。合并后在合并树上重跑复现同一图景（689/693/553/1656，校验和逐一对版）。一条如实注记：上文表中 2026-12-07 的 yyjson 参考值（867/864/789）在核实窗口内未能复现——该参考二进制的原始构建命令从未记录，-O2、-O3、-O3 -march=native 三种重建最好也只到 772/708/589，仍不及参考值。故对该参考值的绝对追平问题保持打开；本节同窗对拍为权威口径，本章不改参考基线。</p>
+<p>测量口径：25024 核实窗口，5 轮交错，<code>taskset -c 0</code>，中位数；语料与校验和同上文；SA 侧逐元素流式进复用 arena、对手为完整文档 DOM（口径注记见续六）。定位口径：同窗下 SA 在 objarr_1m/objarr_10m 胜 yyjson（1.09 倍/1.15 倍）、deep_1m 打平（1.00 倍）、strings_1m 胜（1.70 倍）；对 simdjson 四项全胜（1.10–1.42 倍）。合并后在合并树上重跑复现同一图景（689/693/553/1656，校验和逐一对版）。一条如实注记：上文表中 2026-12-07 的 yyjson 参考值（867/864/789）在核实窗口内未能复现——该参考二进制的原始构建命令从未记录，-O2、-O3、-O3 -march=native 三种重建最好也只到 772/708/589，仍不及参考值。故对该参考值的绝对追平问题保持打开；本节同窗对拍为权威口径，本章不改参考基线。</p>
+
+<h3>2026-12-08 续六：口径注记、64MiB 读修复与 100MB 档</h3>
+<p>口径注记（独立评审 hark，2026-12-08）：（4）（5）两节对拍中，SA 侧并不构建整份文档 DOM——它逐个顶层元素解析进一个复用的小型扁平 arena（节点 40 字节，v1 最大元素 69 个节点），边解析边累加校验和；<code>scan_string</code> 只量解码长度、不落地反转义字符串，<code>scan_number</code> 不求值小数/指数部分。yyjson 与 simdjson 则是整份建 DOM 后遍历。（5）的同窗胜负按实测成立，但性质是流式逐元素校验和对完整 DOM 解析器，本章自此按此口径表述。</p>
+<p>读修复（sci main <code>65eded2c</code>，2026-12-08）：asm 路的读文件桩此前把文件在 64MiB 处静默截断、且把路径当 NUL 结尾 C 串处理，两处均已修复：≤64MiB 保持旧静态缓冲路；大文件以 fstat 定尺寸、mmap + 读循环读满；超调用方上限的读改为响亮失败、不再截断。</p>
+<p>100MB 档（多样化 v2 语料；参考校验和由 yyjson 完整 DOM 定、simdjson full-double 复算；此档为 JSON 主张的验收档）。修复后构建单轮跑（5 轮协议待补）：objarr（100MB）SA 729 MB/s 对 yyjson 328 / simdjson 633，校验和对版；escapes（100MB）SA 3540 对 609 / 1658，对版；mixed（147MB）SA 704 对 294 / 632，对版。另三份属解析器限制、与读无关：bigobj（bench DOM 路只接受顶层数组）、deepwide（深度 800 超 MAX_DEPTH 64）、numbers（<code>scan_number</code> 无完整 double 语义）。harness 的 verified 戳只在 5 轮协议下发放；此处为单轮成果。</p>
 
 
 <h2>text/regex.sai</h2>
