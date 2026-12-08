@@ -453,6 +453,11 @@ var TOC = [
     "t": "memcpy：整块拷贝原语",
     "f": "content/03_sa_asm/11_memcpy.html",
     "c": []
+   },
+   {
+    "t": "安全硬化：安全清零、恒定时间与硬件缓解",
+    "f": "content/03_sa_asm/12_security_hardening.html",
+    "c": []
    }
   ]
  },

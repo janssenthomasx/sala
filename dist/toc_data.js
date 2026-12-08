@@ -453,6 +453,11 @@ var TOC = [
     "t": "memcpy: The Bulk-Copy Primitive",
     "f": "content/03_sa_asm/11_memcpy.html",
     "c": []
+   },
+   {
+    "t": "Security Hardening: Secure Wipe, Constant Time, and Hardware Mitigations",
+    "f": "content/03_sa_asm/12_security_hardening.html",
+    "c": []
    }
   ]
  },

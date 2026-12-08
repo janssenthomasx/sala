@@ -725,6 +725,14 @@
 <param name="Local" value="../../dist/cn/content/03_sa_asm/11_memcpy.html">
 </OBJECT>
 </UL>
+<UL>
+<LI> <OBJECT type="text/site properties">
+<param name="ImageNumber" value="11">
+</OBJECT>
+<LI> <OBJECT type="text/sitemap"><param name="Name" value="安全硬化：安全清零、恒定时间与硬件缓解">
+<param name="Local" value="../../dist/cn/content/03_sa_asm/12_security_hardening.html">
+</OBJECT>
+</UL>
 </UL>
 <UL>
 <LI> <OBJECT type="text/site properties">

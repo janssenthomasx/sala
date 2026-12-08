@@ -1,0 +1,68 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>安全硬化：安全清零、恒定时间与硬件缓解</title>
+<link rel="stylesheet" href="../../assets/help.css">
+</head>
+<body class="topic">
+<div class="topic-header">SA 汇编与 SAB &gt; 安全硬化：安全清零、恒定时间与硬件缓解</div>
+<h1>安全硬化：安全清零、恒定时间与硬件缓解</h1>
+
+<p>高级语言工具链有一类反复出现的失败：编译器悄悄背叛程序员的安全意图。SEI CERT MSC06-C 记录了
+最经典的一例：装着口令的缓冲用完后用 <code>memset</code> 清零，优化器却把这次清零当作死存储删掉——
+因为缓冲之后再没人读——秘密就这样留在内存里。镜像的另一面砸在恒定时间密码学上：为让执行时间与
+秘密无关而写的无分支掩码运算，会被编译回条件跳转，代码本来要堵的时间通道又被捅开。两种失败在
+源码里都看不见，在发射出的汇编里都看得见。</p>
+<p>SA 的直出汇编（asm）后端在结构上正对这类问题。它发射的就是汇编文本，而发射文本就是产品本身：
+门禁能查的正是 CPU 要跑的。别的语言只能用优化旗标请求的缓解手段，在 SA 这里可以做成能命名、
+能发射、能验证的发射形状。本页记录今天的实测状态，以及把「今天碰巧安全」变成「有保证的安全」
+的硬化包。</p>
+
+<h2>实测状态（2026-12-08）</h2>
+<p>一个与 MSC06-C 完全同形的探针——32 字节密钥填入标记字节、读一次、然后逐字节清零、之后再不
+读——走完了两段编译。清零在 SLA → SA 一层原样保留，发射出的 x86-64 汇编里清零循环也逐字在场：
+循环里逐字节存 0、回边俱全，旁边是经 <code>sa_mem_set</code> 的数组初始化。asm 目标今天没有这个
+漏洞。</p>
+<p>但诚实的保留比通过本身更重要。清零能活下来，是因为发射器是逐行直译、还没有任何优化 pass——
+这是年轻带来的碰巧，不是语言给的保证。死存储消除就在发射器的路线图上，它落地的那天，无保护的
+清零正是它第一个会吃掉的东西。另外两个缺口也还开着：SA 的释放标记（<code>!</code>）只释放不擦除；
+标准库里没有 C23 <code>memset_explicit</code> 对位的不可消除清零原语。LLVM 后端上探针二进制运行
+结果正确，但其反汇编尚未核查，那条路不作任何 claim。</p>
+
+<h2>硬化包</h2>
+<p>修复按三层打包，共用一条铁规：<strong>任何后端兑现不了安全原语的语义，就必须响亮拒绝程序；
+不许静默降级</strong>。这条规矩正是 MSC06-C 失败模式的反面。</p>
+<p><strong>原语分两层。</strong>两项保证做成 SA 核心 op、语义由检查器钉死：安全清零（可观测存储，
+任何 pass 不许消除）与推测屏障（<code>lfence</code> 一类）。其余做成标准库内建原语、发射形状钉死：
+<code>ct_eq</code> 与 <code>ct_select</code>（恒定时间比较与选择，用 <code>cmov</code> 发射，绝不
+产生秘密依赖分支）、<code>rdtsc</code> 周期计数读取、以及在处理秘密的函数出口点清微架构缓冲的
+<code>verw</code> 包装。SLA 只给薄包装；SA2 的冻结特性面不动。</p>
+<p><strong>发射形状门禁。</strong>探针固化为推送前金丝雀的永久语料，门禁对发射汇编断言：清零存储
+必须在场；恒定时间原语体内不许有秘密依赖分支；硬化开关打开时，retpoline 蹦床之外不许剩裸间接
+<code>call</code>/<code>jmp</code>、每个间接入口必带 <code>endbr64</code>；用户态目标的产物里特权
+指令必须为零（禁单覆盖 <code>swapgs</code>、控制/调试寄存器传送、<code>rdmsr</code>/<code>wrmsr</code>、
+VMX 家族、<code>invlpg</code>、<code>hlt</code> 与 <code>lgdt</code>/<code>lidt</code> 一类）；产物经
+线性扫描反汇编须与发射文本一致，系统调用面因此完整可列、可审计。门红即禁推。</p>
+<p><strong>发射器开关。</strong>Retpoline（间接分支降为返回蹦床，治 Spectre v2）与 CET 间接分支
+追踪（<code>endbr64</code>）做成编译参数，照本项目的规矩：可选、写错响亮报错、默认关——因为 asm
+后端卖的是编译速度。每个开关对间接调用密集代码的运行税，必须在开关交付时以同窗 bench 报明。</p>
+<p><strong>硬件层。</strong>四大微架构战场——一级缓存行、分支预测器、乱序/推测执行引擎、以及
+<code>rdtsc</code> 秒表——以普查加定向原语的方式处理，不承诺全量 Spectre 免疫。普查猎的是标准库
+里的秘密依赖分支、秘密依赖访存、秘密索引查表与提前退出比较（逐字节 <code>memcmp</code> 式比较拿去
+比 token 就是经典的时间泄漏）。恒定时间原语除形状检查外，还要过一道基于 <code>rdtsc</code> 的统计
+计时检查——「恒定时间」按周期数验，不只按形状宣称。全程序级的推测加载硬化是独立的更大事项，本包
+只 claim 它验过的部分。</p>
+<p><strong>其他目标。</strong>缓解手段按目标分别写进规格，让将来的后端照名继承：ARM64 的对位是
+<code>csdb</code> 推测屏障与返回地址签名（<code>PACIASP</code>/<code>AUTIASP</code>），现在登记、
+ARM 发射器落地时实现。若将来开 freestanding 或内核目标，特权指令只许经具名内建加该目标旗标进入，
+绝不许悄悄扩进用户态目标。</p>
+
+<h2>状态</h2>
+<p>本包已登记入缺陷总账，分层方案已于 2026-12-08 定案；实现排为专门段（先普查、再原语、开关、
+门禁），落地前经独立复验。本页描述的是实现必须兑现的契约，各件落地后逐项更新。</p>
+
+<div class="lang-switch" style="margin:16px 0 8px;font-size:13px;"><a href="../../../content/03_sa_asm/12_security_hardening.html">English version</a></div>
+<footer class="copyright">© 2026 layola13 · SA / SLA 帮助文档 · 转载请注明出处<br>SA 编译器（<a href="https://github.com/layola13/sci">sci</a>）为 Apache License 2.0 授权发布，版权归 NOTICE 所列作者所有；本文档提及的各插件与上游组件遵循各自原始许可证。</footer>
+</body>
+</html>

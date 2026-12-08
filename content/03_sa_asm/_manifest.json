@@ -177,6 +177,30 @@
         "block copy"
       ],
       "parent": null
+    },
+    {
+      "id": "security-hardening",
+      "title": "Security Hardening: Secure Wipe, Constant Time, and Hardware Mitigations",
+      "file": "12_security_hardening.html",
+      "keywords": [
+        "security",
+        "hardening",
+        "secure wipe",
+        "memset_explicit",
+        "MSC06-C",
+        "dead store elimination",
+        "constant time",
+        "cmov",
+        "retpoline",
+        "CET",
+        "endbr64",
+        "Spectre",
+        "rdtsc",
+        "verw",
+        "privileged instructions",
+        "side channel"
+      ],
+      "parent": null
     }
   ]
 }

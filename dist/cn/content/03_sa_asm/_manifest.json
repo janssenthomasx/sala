@@ -177,6 +177,33 @@
         "block copy"
       ],
       "parent": null
+    },
+    {
+      "id": "security-hardening",
+      "title": "安全硬化：安全清零、恒定时间与硬件缓解",
+      "file": "12_security_hardening.html",
+      "keywords": [
+        "security",
+        "hardening",
+        "安全清零",
+        "secure wipe",
+        "memset_explicit",
+        "MSC06-C",
+        "dead store elimination",
+        "恒定时间",
+        "constant time",
+        "cmov",
+        "retpoline",
+        "CET",
+        "endbr64",
+        "Spectre",
+        "推测执行",
+        "rdtsc",
+        "verw",
+        "特权指令",
+        "侧信道"
+      ],
+      "parent": null
     }
   ]
 }

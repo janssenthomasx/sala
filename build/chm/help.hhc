@@ -725,6 +725,14 @@
 <param name="Local" value="../dist/content/03_sa_asm/11_memcpy.html">
 </OBJECT>
 </UL>
+<UL>
+<LI> <OBJECT type="text/site properties">
+<param name="ImageNumber" value="11">
+</OBJECT>
+<LI> <OBJECT type="text/sitemap"><param name="Name" value="Security Hardening: Secure Wipe, Constant Time, and Hardware Mitigations">
+<param name="Local" value="../dist/content/03_sa_asm/12_security_hardening.html">
+</OBJECT>
+</UL>
 </UL>
 <UL>
 <LI> <OBJECT type="text/site properties">
