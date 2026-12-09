@@ -225,4 +225,5 @@ Default Font=Segoe UI,9,0
 ../dist/content/26_security_audit/03_sci_runtime.html
 ../dist/content/26_security_audit/04_sla.html
 ../dist/content/26_security_audit/05_slaredis_slanginx.html
+../dist/content/26_security_audit/06_sarust_rust2asm.html
 ../dist/assets/help.css

@@ -1238,6 +1238,11 @@ var TOC = [
     "t": "slaredis 与 slanginx",
     "f": "content/26_security_audit/05_slaredis_slanginx.html",
     "c": []
+   },
+   {
+    "t": "sarust / rust2asm 复测（abe7983）",
+    "f": "content/26_security_audit/06_sarust_rust2asm.html",
+    "c": []
    }
   ]
  }

@@ -224,4 +224,5 @@ Default Font=微软雅黑,9,0
 ../../dist/cn/content/26_security_audit/03_sci_runtime.html
 ../../dist/cn/content/26_security_audit/04_sla.html
 ../../dist/cn/content/26_security_audit/05_slaredis_slanginx.html
+../../dist/cn/content/26_security_audit/06_sarust_rust2asm.html
 ../../dist/cn/assets/help.css

@@ -9,7 +9,7 @@
 <div class="topic-header">Security and Performance Audit (2026-12) &gt; Audit Overview and Top Findings</div>
 <h1>Audit Overview and Top Findings</h1>
 
-<p><strong>This chapter records the security and performance audit of four repositories in the SA/SLA ecosystem carried out on 2026-12-09: sci (compiler, Referee, toolchain, runtime and standard library), sla (the SLA compiler), slaredis and slanginx.</strong> It contains 77 entries; each gives the repository, file and line numbers (checked against the current source), an excerpt of the offending code, a minimal repro with its observed output, the root cause, and a fix pointing at the line to change. The audit was read-only: none of the four repositories was modified, and the repro material stays in the audit workspace rather than in this repository.</p>
+<p><strong>This chapter records the security and performance audit of four repositories in the SA/SLA ecosystem carried out on 2026-12-09: sci (compiler, Referee, toolchain, runtime and standard library), sla (the SLA compiler), slaredis and slanginx.</strong> The same evening, following a retest brief from the layola13 team, an independent retest of sarust's rust2asm translator (pinned at abe7983) was added as page 6. The chapter contains 95 entries; each gives the repository, file and line numbers (checked against the current source), an excerpt of the offending code, a minimal repro with its observed output, the root cause, and a fix pointing at the line to change. The audit was read-only: none of the audited repositories was modified, and the repro material stays in the audit workspace rather than in this repository.</p>
 
 <h2>1. Scope and audited commits</h2>
 
@@ -19,9 +19,10 @@
 <tr><td>sla</td><td><code>5a26bb9008aaf60c3396dd83b26050186cc1408f</code></td><td>2026-12-07 19:26 +0800</td><td>lexer/parser, checker, lowering, text SA codegen, CLI, plugin FFI</td></tr>
 <tr><td>slaredis</td><td><code>378e6361fa0b9472a5a10bc12f948d5757b5532c</code></td><td>2026-12-05 19:57 +0800</td><td>RESP parsing, poll and goroutine server models, storage, AUTH</td></tr>
 <tr><td>slanginx</td><td><code>141339e67b294e75fa4f662bc3450e9ea2ad3344</code></td><td>2026-11-22 07:43 +0000</td><td>path resolution and traversal defence, reverse proxy, ACL, shared_dict, logging, status endpoint</td></tr>
+<tr><td>sarust（rust2asm 分支）</td><td><code>abe7983df23e013eb50b50b9661ef8bfda095e40</code></td><td>2026-12-09</td><td>the <code>rust2asm/</code> translator: syntax, borrow checking and lowering, with a full-chain behaviour differential against rustc (retest)</td></tr>
 </table>
 
-<p>Each is the current commit of the janssenthomasx fork.</p>
+<p>The first four are the current commits of the janssenthomasx forks; sarust is the rust2asm branch of layola13/sarust (the commit pinned by the brief).</p>
 
 <h2>2. Environment and method</h2>
 
@@ -78,6 +79,15 @@
 <tr><td>23</td><td><a href="05_slaredis_slanginx.html#r2">R2</a></td><td><strong>High</strong></td><td>slaredis</td><td>B perf</td><td>Confirmed</td><td>Large multi-argument commands are re-parsed and re-copied from the start every round: O(n²) CPU and memory</td><td><code>slaredis@378e636 src/resp.sla:115-118</code></td></tr>
 <tr><td>24</td><td><a href="05_slaredis_slanginx.html#r3">R3</a></td><td><strong>High</strong></td><td>slaredis</td><td>B perf</td><td>Confirmed</td><td>About 0.9–1 KB of memory per command, growing linearly and never released</td><td><code>slaredis@378e636 src/resp.sla:28-30</code></td></tr>
 <tr><td>25</td><td><a href="05_slaredis_slanginx.html#r4">R4</a></td><td><strong>High</strong></td><td>slaredis</td><td>B perf</td><td>Confirmed</td><td>Popping a list head only advances <code>lhead</code> and never reclaims slots: queue workloads keep growing</td><td><code>slaredis@378e636 src/store.sla:877-883</code></td></tr>
+<tr><td>26</td><td><a href="06_sarust_rust2asm.html#rs-01">RS-01</a></td><td><strong>Critical</strong></td><td>sarust (rust2asm)</td><td>A vuln</td><td>Confirmed</td><td>Reassigning a String while it is shared-borrowed is accepted; the old buffer is freed and the borrow prints garbage bytes</td><td><code>sarust@abe7983 rust2asm/src/lower.rs:6820-6833</code></td></tr>
+<tr><td>27</td><td><a href="06_sarust_rust2asm.html#rs-02">RS-02</a></td><td><strong>Critical</strong></td><td>sarust (rust2asm)</td><td>A vuln</td><td>Confirmed (chain)</td><td><code>&amp;&amp;</code> / <code>||</code> do not short-circuit: the right side is always evaluated, so the guard <code>v.len() &gt; 0 &amp;&amp; v[0] &gt; 0</code> goes out of bounds on an empty Vec</td><td><code>sarust@abe7983 rust2asm/src/lower.rs:12077-12082</code></td></tr>
+<tr><td>28</td><td><a href="06_sarust_rust2asm.html#rs-03">RS-03</a></td><td><strong>High</strong></td><td>sarust (rust2asm)</td><td>A vuln</td><td>Confirmed</td><td>Six use-after-move shapes are accepted: use after passing by value, move in only one branch, field move, repeated move in a loop</td><td><code>sarust@abe7983 rust2asm/tests/e2e/tuple_mixed.rsa:1-9</code></td></tr>
+<tr><td>29</td><td><a href="06_sarust_rust2asm.html#rs-04">RS-04</a></td><td><strong>High</strong></td><td>sarust (rust2asm)</td><td>A vuln</td><td>Confirmed</td><td>Contradicts the G3 claim: moving the source string or passing it to a function while a split cursor lives is accepted; push_str inside a for-split loop, after collect, or after a derived value is accepted too</td><td><code>sarust@abe7983 rust2asm/src/lower.rs:5366-5372</code></td></tr>
+<tr><td>30</td><td><a href="06_sarust_rust2asm.html#rs-05">RS-05</a></td><td><strong>High</strong></td><td>sarust (rust2asm)</td><td>A vuln</td><td>Confirmed (chain)</td><td><code>println!</code> / <code>format!</code> arguments are not evaluated before printing, so side-effecting arguments interleave with output; three in-repo positive cases encode the interleaving as their expected output</td><td><code>sarust@abe7983 rust2asm/src/lower.rs:12413-12421</code></td></tr>
+<tr><td>31</td><td><a href="06_sarust_rust2asm.html#rs-06">RS-06</a></td><td><strong>High</strong></td><td>sarust (rust2asm)</td><td>A vuln</td><td>Confirmed</td><td>Format specifiers are not validated: <code>{:?}</code> <code>{:x}</code> <code>{:&gt;5}</code> <code>{{}}</code> <code>{n}</code> <code>{1}</code> are printed literally</td><td><code>sarust@abe7983 rust2asm/src/lower.rs:12470-12482</code></td></tr>
+<tr><td>32</td><td><a href="06_sarust_rust2asm.html#rs-07">RS-07</a></td><td><strong>High</strong></td><td>sarust (rust2asm)</td><td>A vuln</td><td>Confirmed (chain)</td><td>Run-time division or remainder by zero returns 0 and execution continues (Rust panics with exit 101)</td><td><code>sarust@abe7983 rust2asm/src/lower.rs:12077-12082</code></td></tr>
+<tr><td>33</td><td><a href="06_sarust_rust2asm.html#rs-08">RS-08</a></td><td><strong>High</strong></td><td>sarust (rust2asm)</td><td>A vuln</td><td>Confirmed (chain)</td><td>i32 locals are not computed in 32 bits: <code>2147483647 + 1</code> gives 2147483648, and <code>(-1i32) as u32</code> gives 18446744073709551615</td><td><code>sarust@abe7983 rust2asm/src/lower.rs:11336-11338</code></td></tr>
+<tr><td>34</td><td><a href="06_sarust_rust2asm.html#rs-p1">RS-P1</a></td><td><strong>High</strong></td><td>sarust (rust2asm)</td><td>B perf</td><td>Confirmed</td><td><code>push_str</code> lowers to a whole-string rebuild <code>s = format("{}{}", s, x)</code>, which is O(n²): 20k appends take 3.33 s (rustc about 1 ms)</td><td><code>sarust@abe7983 rust2asm/src/lower.rs:11068-11071</code></td></tr>
 </table>
 
 <h2>5. Counts per page</h2>
@@ -88,7 +98,8 @@
 <tr><td><a href="03_sci_runtime.html">sci: Runtime and Standard Library</a></td><td>13</td><td>4</td><td>1</td><td>4</td><td>7</td><td>5</td><td>0</td></tr>
 <tr><td><a href="04_sla.html">sla Compiler</a></td><td>14</td><td>1</td><td>1</td><td>5</td><td>4</td><td>2</td><td>3</td></tr>
 <tr><td><a href="05_slaredis_slanginx.html">slaredis and slanginx</a></td><td>21</td><td>6</td><td>1</td><td>5</td><td>8</td><td>11</td><td>2</td></tr>
-<tr><td><strong>Total</strong></td><td><strong>65</strong></td><td><strong>12</strong></td><td><strong>6</strong></td><td><strong>19</strong></td><td><strong>25</strong></td><td><strong>22</strong></td><td><strong>5</strong></td></tr>
+<tr><td><a href="06_sarust_rust2asm.html">sarust / rust2asm retest (abe7983)</a></td><td>16</td><td>2</td><td>2</td><td>7</td><td>6</td><td>1</td><td>2</td></tr>
+<tr><td><strong>Total</strong></td><td><strong>81</strong></td><td><strong>14</strong></td><td><strong>8</strong></td><td><strong>26</strong></td><td><strong>31</strong></td><td><strong>23</strong></td><td><strong>7</strong></td></tr>
 </table>
 
 <h2>6. Cross-repository patterns</h2>
@@ -108,6 +119,7 @@
 <li>sci runtime: about 40 minutes; large modules such as TLS/QUIC/SSH/PG/MySQL/HTTP2/YAML/TOML were not audited; the concurrency findings (RT-04/05/09) were not exercised with a real race.</li>
 <li>sla: no nightly/cargo-fuzz, subprocess fuzzing only; no dedicated capability-mask bypass cases; no soundness probes on the SAB backend; SLA-05's run-time corruption was not reproduced on this platform.</li>
 <li>slaredis/slanginx: the goroutine model (the default) never ran; N1 and N13 need end-to-end confirmation on x86_64; SIGPIPE exposure unverified; slanginx F1 (per-request RSS slope) not re-checked.</li>
+<li>sarust: translator surface only (rsc/mir2sa out of scope); the sweep / D0 / minim harnesses that live outside the repo could not be reproduced; the behaviour reference is rustc stable <code>-O</code> (release wrap-around semantics for overflow).</li>
 <li>This was a single time-boxed audit; issues not listed here may still exist.</li>
 </ul>
 
@@ -118,6 +130,7 @@
 <li><a href="03_sci_runtime.html">sci: Runtime and Standard Library</a> — 17 entries</li>
 <li><a href="04_sla.html">sla Compiler</a> — 15 entries</li>
 <li><a href="05_slaredis_slanginx.html">slaredis and slanginx</a> — 27 entries</li>
+<li><a href="06_sarust_rust2asm.html">sarust / rust2asm retest (abe7983)</a> — 18 entries</li>
 </ul>
 
 </body>

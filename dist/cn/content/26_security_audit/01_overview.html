@@ -9,7 +9,7 @@
 <div class="topic-header">安全与性能审计（2026-12） &gt; 审计概览与重点发现</div>
 <h1>审计概览与重点发现</h1>
 
-<p><strong>本章记录 2026-12-09 对 SA/SLA 生态四个仓库所做的安全与性能审计：sci（编译器、Referee、工具链、运行时与标准库）、sla（SLA 编译器）、slaredis 与 slanginx。</strong>共 77 条记录，每条都给出仓库、文件与行号（已对照当前源码核实）、问题代码摘录、最小复现与实测输出、根因和指向具体行的修复建议。审计只读：四个仓库本身未做任何修改，复现材料保存在审计工作区，未放入本仓库。</p>
+<p><strong>本章记录 2026-12-09 对 SA/SLA 生态四个仓库所做的安全与性能审计：sci（编译器、Referee、工具链、运行时与标准库）、sla（SLA 编译器）、slaredis 与 slanginx。</strong>同日晚间又按 layola13 团队的复测 brief 对 sarust 的 rust2asm 转译器（钉版 abe7983）做了独立复测，结果收在第 6 页。全章共 95 条记录，每条都给出仓库、文件与行号（已对照当前源码核实）、问题代码摘录、最小复现与实测输出、根因和指向具体行的修复建议。审计只读：被审仓库本身未做任何修改，复现材料保存在审计工作区，未放入本仓库。</p>
 
 <h2>1. 范围与被审提交</h2>
 
@@ -19,9 +19,10 @@
 <tr><td>sla</td><td><code>5a26bb9008aaf60c3396dd83b26050186cc1408f</code></td><td>2026-12-07 19:26 +0800</td><td>词法/语法、检查器、lowering、文本 SA codegen、CLI、插件 FFI</td></tr>
 <tr><td>slaredis</td><td><code>378e6361fa0b9472a5a10bc12f948d5757b5532c</code></td><td>2026-12-05 19:57 +0800</td><td>RESP 解析、poll 与 goroutine 服务模型、存储、AUTH</td></tr>
 <tr><td>slanginx</td><td><code>141339e67b294e75fa4f662bc3450e9ea2ad3344</code></td><td>2026-11-22 07:43 +0000</td><td>路径解析与穿越防护、反向代理、ACL、shared_dict、日志、状态端点</td></tr>
+<tr><td>sarust（rust2asm 分支）</td><td><code>abe7983df23e013eb50b50b9661ef8bfda095e40</code></td><td>2026-12-09</td><td><code>rust2asm/</code> 转译器：语法 / 借用检查 / 下降，对照 rustc 的全链行为差分（复测）</td></tr>
 </table>
 
-<p>各仓库均为 janssenthomasx 的 fork 当前提交。</p>
+<p>前四个为 janssenthomasx 的 fork 当前提交；sarust 为 layola13/sarust 的 rust2asm 分支（brief 指定的钉版）。</p>
 
 <h2>2. 环境与方法</h2>
 
@@ -78,6 +79,15 @@
 <tr><td>23</td><td><a href="05_slaredis_slanginx.html#r2">R2</a></td><td><strong>High</strong></td><td>slaredis</td><td>B 性能</td><td>已确认</td><td>大多参数命令每轮从头重新解析并复制参数：CPU 与内存 O(n²)</td><td><code>slaredis@378e636 src/resp.sla:115-118</code></td></tr>
 <tr><td>24</td><td><a href="05_slaredis_slanginx.html#r3">R3</a></td><td><strong>High</strong></td><td>slaredis</td><td>B 性能</td><td>已确认</td><td>每条命令约 0.9–1 KB 线性内存增长，不回落</td><td><code>slaredis@378e636 src/resp.sla:28-30</code></td></tr>
 <tr><td>25</td><td><a href="05_slaredis_slanginx.html#r4">R4</a></td><td><strong>High</strong></td><td>slaredis</td><td>B 性能</td><td>已确认</td><td>list 头部弹出只推进 <code>lhead</code>，槽位永不回收：队列场景内存持续增长</td><td><code>slaredis@378e636 src/store.sla:877-883</code></td></tr>
+<tr><td>26</td><td><a href="06_sarust_rust2asm.html#rs-01">RS-01</a></td><td><strong>Critical</strong></td><td>sarust (rust2asm)</td><td>A 漏洞</td><td>已确认</td><td>String 被共享借用期间整体再赋值未被拒绝，旧缓冲被释放，借用打印出垃圾字节</td><td><code>sarust@abe7983 rust2asm/src/lower.rs:6820-6833</code></td></tr>
+<tr><td>27</td><td><a href="06_sarust_rust2asm.html#rs-02">RS-02</a></td><td><strong>Critical</strong></td><td>sarust (rust2asm)</td><td>A 漏洞</td><td>已确认（链路）</td><td><code>&amp;&amp;</code> / <code>||</code> 不短路：右侧总被求值，守卫写法 <code>v.len() &gt; 0 &amp;&amp; v[0] &gt; 0</code> 在空 Vec 上越界崩溃</td><td><code>sarust@abe7983 rust2asm/src/lower.rs:12077-12082</code></td></tr>
+<tr><td>28</td><td><a href="06_sarust_rust2asm.html#rs-03">RS-03</a></td><td><strong>High</strong></td><td>sarust (rust2asm)</td><td>A 漏洞</td><td>已确认</td><td>6 种 use-after-move 形状被放行：按值传参后再用、仅在一个分支内 move、字段 move、循环内重复 move</td><td><code>sarust@abe7983 rust2asm/tests/e2e/tuple_mixed.rsa:1-9</code></td></tr>
+<tr><td>29</td><td><a href="06_sarust_rust2asm.html#rs-04">RS-04</a></td><td><strong>High</strong></td><td>sarust (rust2asm)</td><td>A 漏洞</td><td>已确认</td><td>与 G3 声称矛盾：split 游标存活时移动源串、把源串传入函数被放行；for-split 循环中 push_str、collect 后 push_str、派生值后 push_str 也被放行</td><td><code>sarust@abe7983 rust2asm/src/lower.rs:5366-5372</code></td></tr>
+<tr><td>30</td><td><a href="06_sarust_rust2asm.html#rs-05">RS-05</a></td><td><strong>High</strong></td><td>sarust (rust2asm)</td><td>A 漏洞</td><td>已确认（链路）</td><td><code>println!</code> / <code>format!</code> 的参数没有先求值再输出，带副作用的参数与输出交错；仓内 3 个正例的期望值把这种交错写成了基线</td><td><code>sarust@abe7983 rust2asm/src/lower.rs:12413-12421</code></td></tr>
+<tr><td>31</td><td><a href="06_sarust_rust2asm.html#rs-06">RS-06</a></td><td><strong>High</strong></td><td>sarust (rust2asm)</td><td>A 漏洞</td><td>已确认</td><td>格式说明不校验，<code>{:?}</code> <code>{:x}</code> <code>{:&gt;5}</code> <code>{{}}</code> <code>{n}</code> <code>{1}</code> 被原样打印</td><td><code>sarust@abe7983 rust2asm/src/lower.rs:12470-12482</code></td></tr>
+<tr><td>32</td><td><a href="06_sarust_rust2asm.html#rs-07">RS-07</a></td><td><strong>High</strong></td><td>sarust (rust2asm)</td><td>A 漏洞</td><td>已确认（链路）</td><td>运行期除零、对零取模返回 0 并继续执行（Rust 会 panic，exit 101）</td><td><code>sarust@abe7983 rust2asm/src/lower.rs:12077-12082</code></td></tr>
+<tr><td>33</td><td><a href="06_sarust_rust2asm.html#rs-08">RS-08</a></td><td><strong>High</strong></td><td>sarust (rust2asm)</td><td>A 漏洞</td><td>已确认（链路）</td><td>i32 局部变量不按 32 位运算：<code>2147483647 + 1</code> 得 2147483648；<code>(-1i32) as u32</code> 得 18446744073709551615</td><td><code>sarust@abe7983 rust2asm/src/lower.rs:11336-11338</code></td></tr>
+<tr><td>34</td><td><a href="06_sarust_rust2asm.html#rs-p1">RS-P1</a></td><td><strong>High</strong></td><td>sarust (rust2asm)</td><td>B 性能</td><td>已确认</td><td><code>push_str</code> 降成整串重建 <code>s = format("{}{}", s, x)</code>，复杂度 O(n²)：2 万次追加 3.33 s（rustc 约 1 ms）</td><td><code>sarust@abe7983 rust2asm/src/lower.rs:11068-11071</code></td></tr>
 </table>
 
 <h2>5. 各页统计</h2>
@@ -88,7 +98,8 @@
 <tr><td><a href="03_sci_runtime.html">sci：运行时与标准库</a></td><td>13</td><td>4</td><td>1</td><td>4</td><td>7</td><td>5</td><td>0</td></tr>
 <tr><td><a href="04_sla.html">sla 编译器</a></td><td>14</td><td>1</td><td>1</td><td>5</td><td>4</td><td>2</td><td>3</td></tr>
 <tr><td><a href="05_slaredis_slanginx.html">slaredis 与 slanginx</a></td><td>21</td><td>6</td><td>1</td><td>5</td><td>8</td><td>11</td><td>2</td></tr>
-<tr><td><strong>合计</strong></td><td><strong>65</strong></td><td><strong>12</strong></td><td><strong>6</strong></td><td><strong>19</strong></td><td><strong>25</strong></td><td><strong>22</strong></td><td><strong>5</strong></td></tr>
+<tr><td><a href="06_sarust_rust2asm.html">sarust / rust2asm 复测（abe7983）</a></td><td>16</td><td>2</td><td>2</td><td>7</td><td>6</td><td>1</td><td>2</td></tr>
+<tr><td><strong>合计</strong></td><td><strong>81</strong></td><td><strong>14</strong></td><td><strong>8</strong></td><td><strong>26</strong></td><td><strong>31</strong></td><td><strong>23</strong></td><td><strong>7</strong></td></tr>
 </table>
 
 <h2>6. 跨仓库的共同模式</h2>
@@ -108,6 +119,7 @@
 <li>sci 运行时：约 40 分钟，TLS/QUIC/SSH/PG/MySQL/HTTP2/YAML/TOML 等大模块未审；并发类问题（RT-04/05/09）未构造实际竞态。</li>
 <li>sla：无 nightly/cargo-fuzz，只有子进程方式 fuzz；未专门构造 capability mask 绕过用例；SAB 后端未做健全性探针；SLA-05 的运行时破坏未在本平台复现。</li>
 <li>slaredis/slanginx：goroutine 模型（默认）未实机运行；N1 与 N13 需在 x86_64 端到端确认；SIGPIPE 暴露未验证；slanginx F1（每请求 RSS 斜率）未复核。</li>
+<li>sarust：只验转译器面（rsc/mir2sa 不在范围）；仓外的 sweep / D0 / minim harness 无法复现；行为参照为 rustc stable <code>-O</code>（溢出按 release 回绕口径）。</li>
 <li>仅为一次时间受限的审计，未发现的问题不代表不存在。</li>
 </ul>
 
@@ -118,6 +130,7 @@
 <li><a href="03_sci_runtime.html">sci：运行时与标准库</a> — 17 条</li>
 <li><a href="04_sla.html">sla 编译器</a> — 15 条</li>
 <li><a href="05_slaredis_slanginx.html">slaredis 与 slanginx</a> — 27 条</li>
+<li><a href="06_sarust_rust2asm.html">sarust / rust2asm 复测（abe7983）</a> — 18 条</li>
 </ul>
 
 <div class="lang-switch" style="margin:16px 0 8px;font-size:13px;"><a href="../../../content/26_security_audit/01_overview.html">English version</a></div>

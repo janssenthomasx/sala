@@ -1,0 +1,1215 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>sarust / rust2asm retest (abe7983)</title>
+<link rel="stylesheet" href="../../assets/help.css">
+</head>
+<body class="topic">
+<div class="topic-header">Security and Performance Audit (2026-12) &gt; sarust / rust2asm retest (abe7983)</div>
+<h1>sarust / rust2asm retest (abe7983)</h1>
+
+<p>Subject: the <code>rust2asm/</code> crate in <code>layola13/sarust</code>, branch <code>rust2asm</code>, at <code>abe7983df23e013eb50b50b9661ef8bfda095e40</code> (2026-12-09, <code>D-IMPL-4-G3: split iterator value position via cursor form</code>). The retest followed the publisher's brief: only the translator surface was tested, and <code>rsc/mir2sa/</code> was out of scope. Not a single line of the repository was changed.</p>
+<div class="warning"><span class="label">Warning</span>Method: each <code>.rsa</code> goes through the full chain <code>rust2asm --emit-sla</code> → <code>sla build</code> (sla <code>5a26bb9</code>) → <code>sa build</code> (sci <code>f28c808</code>) → native run; the reference is the same source compiled and run with rustc stable (cargo 1.100.1, <code>-O</code>), with <code>fn main() -&gt; i32</code> wrapped as <code>exit(code)</code>. Stdout and exit code are compared byte for byte. 235 probes in total, plus the in-repo <code>tests/e2e</code> (180) and <code>examples/rsa</code> (36). For entries marked “chain”, the root cause may sit in SLA/SA (the local sci is slightly behind upstream HEAD <code>89be776</code>), but because the translator maps Rust semantics onto constructs with different semantics, they still count as translator defects under the brief's rule that “semantics follow original Rust”.</div>
+
+<h2>1. Summary</h2>
+
+<p><strong>Verdict: the claim that “at abe7983 all basic Rust syntax except macros is complete, with no silent mistranslation” does not hold.</strong>
+- Silent acceptance: at least 29 programs rustc must reject are accepted and run; RS-01 is a use after free.
+- Mistranslation: <code>&amp;&amp;</code>/<code>||</code> do not short-circuit (RS-02), format arguments interleave with output (RS-05), format specifiers are printed literally (RS-06), division by zero returns 0 (RS-07), i32 width (RS-08).
+- Over-rejection: ordinary forms such as <code>impl</code> blocks, tail expressions and integer match are rejected (RS-15).
+- Positives: macros (12 kinds including <code>assert!</code>, <code>vec!</code>, <code>panic!</code> and custom macros), <code>unsafe</code>, <code>static mut</code>, <code>extern</code> and external crates are all rejected with diagnostics, and 35 negative probes — two live <code>&amp;mut</code>, writes during a shared borrow, dangling returns, uninitialised reads and others — are correctly rejected.
+- Fix first: RS-01, RS-02, RS-03/04, RS-05/06.</p>
+
+<p><strong>A. Low-level vulnerabilities</strong></p>
+
+<table>
+<tr><th>ID</th><th>Severity</th><th>Status</th><th>Category</th><th>Summary</th></tr>
+<tr><td><a href="#rs-01">RS-01</a></td><td>Critical</td><td>Confirmed</td><td>borrow check · use after free</td><td>Reassigning a String while it is shared-borrowed is accepted; the old buffer is freed and the borrow prints garbage bytes</td></tr>
+<tr><td><a href="#rs-02">RS-02</a></td><td>Critical</td><td>Confirmed (chain)</td><td>mistranslation · control flow</td><td><code>&amp;&amp;</code> / <code>||</code> do not short-circuit: the right side is always evaluated, so the guard <code>v.len() &gt; 0 &amp;&amp; v[0] &gt; 0</code> goes out of bounds on an empty Vec</td></tr>
+<tr><td><a href="#rs-03">RS-03</a></td><td>High</td><td>Confirmed</td><td>borrow check · use after move</td><td>Six use-after-move shapes are accepted: use after passing by value, move in only one branch, field move, repeated move in a loop</td></tr>
+<tr><td><a href="#rs-04">RS-04</a></td><td>High</td><td>Confirmed</td><td>borrow check · split cursor (G3 claim)</td><td>Contradicts the G3 claim: moving the source string or passing it to a function while a split cursor lives is accepted; push_str inside a for-split loop, after collect, or after a derived value is accepted too</td></tr>
+<tr><td><a href="#rs-05">RS-05</a></td><td>High</td><td>Confirmed (chain)</td><td>mistranslation · evaluation order</td><td><code>println!</code> / <code>format!</code> arguments are not evaluated before printing, so side-effecting arguments interleave with output; three in-repo positive cases encode the interleaving as their expected output</td></tr>
+<tr><td><a href="#rs-06">RS-06</a></td><td>High</td><td>Confirmed</td><td>mistranslation · formatting (should be loudly rejected)</td><td>Format specifiers are not validated: <code>{:?}</code> <code>{:x}</code> <code>{:&gt;5}</code> <code>{{}}</code> <code>{n}</code> <code>{1}</code> are printed literally</td></tr>
+<tr><td><a href="#rs-07">RS-07</a></td><td>High</td><td>Confirmed (chain)</td><td>mistranslation · arithmetic</td><td>Run-time division or remainder by zero returns 0 and execution continues (Rust panics with exit 101)</td></tr>
+<tr><td><a href="#rs-08">RS-08</a></td><td>High</td><td>Confirmed (chain)</td><td>mistranslation · integer width</td><td>i32 locals are not computed in 32 bits: <code>2147483647 + 1</code> gives 2147483648, and <code>(-1i32) as u32</code> gives 18446744073709551615</td></tr>
+<tr><td><a href="#rs-09">RS-09</a></td><td>Medium</td><td>Confirmed</td><td>type / mutability checks</td><td>Mutability and type checks are missing: <code>push</code>/<code>next</code> on non-mut bindings, mixed i32/i64 arithmetic, i32 indices, passing <code>String</code> as <code>&amp;str</code>, negating u32, and out-of-range literals are all accepted (10 in-repo positive cases are of this kind)</td></tr>
+<tr><td><a href="#rs-10">RS-10</a></td><td>Medium</td><td>Confirmed</td><td>exhaustiveness / return paths</td><td>A non-exhaustive match on Option is accepted (silently skipped when no arm matches); a function missing a return value because of an <code>if</code> without <code>else</code> is accepted and returns 0</td></tr>
+<tr><td><a href="#rs-11">RS-11</a></td><td>Medium</td><td>Confirmed</td><td>mistranslation · chars and strings</td><td>char lowers to an integer and prints as its code point (<code>'x'</code> → 120); <code>.len()</code> on <code>&amp;str</code> silently returns a wrong value (<code>"abc"</code> and <code>""</code> both give 2)</td></tr>
+<tr><td><a href="#rs-12">RS-12</a></td><td>Medium</td><td>Confirmed (chain)</td><td>mistranslation · write through <code>&amp;mut String</code> (known G4-F1)</td><td>Confirmed at the pinned commit: writing <code>*r = format!(..)</code> through the borrow yields garbage, and <code>*r = String::from(..)</code> fails the same way (wider than registered)</td></tr>
+<tr><td><a href="#rs-13">RS-13</a></td><td>Medium</td><td>Confirmed</td><td>fails only downstream · identifiers and literals</td><td>Rust identifiers that clash with SLA keywords (<code>go</code>, <code>select</code> as local or function names) are not renamed, and literals are not normalised (<code>0xff_u32</code>, <code>1_000</code>, u64 max, <code>\u{..}</code> inside strings), so the output only fails in SLA/SA</td></tr>
+<tr><td><a href="#rs-14">RS-14</a></td><td>Low</td><td>Confirmed</td><td>visibility / lifetimes</td><td>Reading a private field from outside its module is accepted (private functions are rejected); returning a reference from two reference parameters (needs an explicit lifetime, E0106) is accepted; a child module reaching a parent's private item through <code>super::</code> is wrongly rejected</td></tr>
+<tr><td><a href="#rs-15">RS-15</a></td><td>Info</td><td>Confirmed</td><td>coverage · over-rejection (refutes “basic syntax complete”)</td><td>Many ordinary forms inside the claimed surface are rejected: every <code>impl</code> block reports <code>lands in M2</code>; tail expressions, <code>if</code>/<code>match</code> as values, integer match patterns, <code>usize</code>/<code>u8</code>, tuple destructuring, <code>if let</code>/<code>while let</code>, arrays, <code>const</code> and more are rejected</td></tr>
+<tr><td><a href="#rs-16">RS-16</a></td><td>Info</td><td>Confirmed</td><td>test infrastructure</td><td><code>cargo test</code> does not check behaviour: the e2e test only checks parsing; the behaviour harnesses (sweep 180, D0 32/0, minim 23) are not in the repo; 13 of the 180 positive cases are programs rustc rejects</td></tr>
+</table>
+
+<p><strong>B. Performance issues</strong></p>
+
+<table>
+<tr><th>ID</th><th>Severity</th><th>Status</th><th>Category</th><th>Summary</th></tr>
+<tr><td><a href="#rs-p1">RS-P1</a></td><td>High</td><td>Confirmed</td><td>performance · string append</td><td><code>push_str</code> lowers to a whole-string rebuild <code>s = format("{}{}", s, x)</code>, which is O(n²): 20k appends take 3.33 s (rustc about 1 ms)</td></tr>
+<tr><td><a href="#rs-p2">RS-P2</a></td><td>Medium</td><td>Confirmed</td><td>performance · split (known clvii)</td><td>Superlinear split is still present; the known measurement includes RS-P1's string-building cost</td></tr>
+</table>
+
+<h2>2. Part A: Low-level vulnerabilities (memory safety, soundness, injection, DoS, permission bypass)</h2>
+
+<h3 id="rs-01">RS-01 — Reassigning a String while it is shared-borrowed is accepted; the old buffer is freed and the borrow prints garbage bytes</h3>
+<table>
+<tr><th>Severity</th><td><strong>Critical</strong></td><th>Category</th><td>Low-level vulnerability · borrow check · use after free</td></tr>
+<tr><th>Status</th><td colspan="3">Confirmed (full chain run 2026-12-09, against rustc)</td></tr>
+<tr><th>Location</th><td colspan="3"><code>sarust@abe7983 rust2asm/src/lower.rs:6820-6833</code><br><code>sarust@abe7983 rust2asm/src/lower.rs:6858-6862</code></td></tr>
+</table>
+<p><strong>Offending code</strong></p>
+<p><code>sarust@abe7983 rust2asm/src/lower.rs:6820-6833</code></p>
+<pre> 6820|                 AssignTarget::Field { recv, .. } | AssignTarget::Index { recv, .. } =&gt; {
+ 6821|                     expr_root_name(recv).filter(|r| {
+ 6822|                         live.contains_key(r) || self.param_borrows.contains_key(r)
+ 6823|                     })
+ 6824|                 }
+ 6825|                 AssignTarget::Path(_) =&gt; None,
+ 6826|             };
+ 6827|             for b in live.values() {
+ 6828|                 if Some(&amp;b.name) == written_through.as_ref() {
+ 6829|                     continue;
+ 6830|                 }
+ 6831|                 if !b.target.overlaps(&amp;tp) {
+ 6832|                     continue;
+ 6833|                 }</pre>
+<p><code>sarust@abe7983 rust2asm/src/lower.rs:6858-6862</code></p>
+<pre> 6858|                             })
+ 6859|                         });
+ 6860|                         return Err(self.lower_err(format!(
+ 6861|                             "in fn '{}': cannot assign to `{}` while borrow `{}` is still live (M4: `{}` is used after this statement{}; move the assign after its last use)",
+ 6862|                             self.fname,</pre>
+<p><strong>Repro and observed output</strong></p>
+<pre>// sa_ref_string_then_clear.rsa
+fn main() -&gt; i32 {
+    let mut s = String::from("ab");
+    let r = &amp;s;
+    s = String::from("zz");
+    println!("{}", r);
+    return 0;
+}
+--- rustc (stable):       REJECT  error[E0506]: cannot assign to `s` because it is borrowed
+--- rust2asm→SLA→SA:      exit=0  stdout='\x14\x0e\n'
+
+// k_uaf_reassign_print.rsa
+fn main() -&gt; i32 {
+    let mut s = String::from("abcdefgh");
+    let r = &amp;s;
+    s = String::from("zz");
+    println!("{}", r);
+    return 0;
+}
+--- rustc (stable):       REJECT  error[E0506]: cannot assign to `s` because it is borrowed
+--- rust2asm→SLA→SA:      exit=0  stdout='��\x00\x00\x00\x00\x00\x00\n'
+
+// k_vec_reassign_ref.rsa
+fn main() -&gt; i32 {
+    let mut v: Vec&lt;i32&gt; = Vec::new();
+    v.push(7);
+    let r = &amp;v;
+    v = Vec::new();
+    println!("{}", r.len());
+    return 0;
+}
+--- rustc (stable):       REJECT  error[E0506]: cannot assign to `v` because it is borrowed
+--- rust2asm→SLA→SA:      REJECT  rust2asm: error: in fn 'main': cannot assign to `v` while borrow `r` is still live (M4: `r` is used after this statement; move the assign after its last use)
+</pre>
+<p>The Vec version of the same shape (third case) is correctly rejected, so the gap is that String borrows never enter the borrow registry.</p>
+<p><strong>Root cause</strong></p>
+<p>The reassignment conflict check (lines 6827-6861) only walks borrows registered in <code>live</code>. When <code>s: String</code>, <code>let r = &amp;s;</code> lowers to a Str view (<code>let r = Str { ptr: STR_PTR(STRING_BUF_AS_STR(s)) as u64, len: ... }</code>), and that view is never recorded in <code>live</code> as a borrow of <code>s</code>; the following <code>s = String::from(..)</code> therefore does not conflict, the SLA side frees the old buffer, and <code>r</code> dangles.</p>
+<p><strong>Suggested fix</strong></p>
+<p>Register every Str view (<code>&amp;String</code>, <code>.as_str()</code>, split cursors) as a shared borrow of its root String, reusing the Vec <code>BorrowBind</code> path, so reassignment, moves and <code>push_str</code> all go through the same conflict check. Add the negative case <code>let r = &amp;s; s = ..; use(r)</code>.</p>
+
+<h3 id="rs-02">RS-02 — <code>&amp;&amp;</code> / <code>||</code> do not short-circuit: the right side is always evaluated, so the guard <code>v.len() &gt; 0 &amp;&amp; v[0] &gt; 0</code> goes out of bounds on an empty Vec</h3>
+<table>
+<tr><th>Severity</th><td><strong>Critical</strong></td><th>Category</th><td>Low-level vulnerability · mistranslation · control flow</td></tr>
+<tr><th>Status</th><td colspan="3">Confirmed (chain: root cause may sit in SLA/SA; the translator does not avoid it)</td></tr>
+<tr><th>Location</th><td colspan="3"><code>sarust@abe7983 rust2asm/src/lower.rs:12077-12082</code></td></tr>
+</table>
+<p><strong>Offending code</strong></p>
+<p><code>sarust@abe7983 rust2asm/src/lower.rs:12077-12082</code></p>
+<pre>12077|             } else {
+12078|                 Ok(format!(
+12079|                     "({} {op} {})",
+12080|                     lower_expr(l, in_main, fname, ret_ty, cur, locals, local_strs, cx)?,
+12081|                     lower_expr(r, in_main, fname, ret_ty, cur, locals, local_strs, cx)?
+12082|                 ))</pre>
+<p><strong>Repro and observed output</strong></p>
+<pre>// k_and_short.rsa
+fn t(x: bool) -&gt; bool {
+    println!("eval {}", x);
+    return x;
+}
+fn main() -&gt; i32 {
+    let r = t(false) &amp;&amp; t(true);
+    println!("{}", r);
+    return 0;
+}
+--- rustc (stable, -O):   exit=0  stdout='eval false\nfalse\n'
+--- rust2asm→SLA→SA:      exit=0  stdout='eval false\neval true\nfalse\n'
+
+// k_or_short.rsa
+fn t(x: bool) -&gt; bool {
+    println!("eval {}", x);
+    return x;
+}
+fn main() -&gt; i32 {
+    let r = t(true) || t(false);
+    println!("{}", r);
+    return 0;
+}
+--- rustc (stable, -O):   exit=0  stdout='eval true\ntrue\n'
+--- rust2asm→SLA→SA:      exit=0  stdout='eval true\neval false\ntrue\n'
+
+// k_and_guard_index2.rsa
+fn first_pos(v: &amp;Vec&lt;i32&gt;) -&gt; i32 {
+    if v.len() &gt; 0 &amp;&amp; v[0] &gt; 0 {
+        return 1;
+    }
+    return 0;
+}
+fn main() -&gt; i32 {
+    let v: Vec&lt;i32&gt; = Vec::new();
+    println!("{}", first_pos(&amp;v));
+    return 0;
+}
+--- rustc (stable, -O):   exit=0  stdout='0\n'
+--- rust2asm→SLA→SA:      exit=160  stdout=''
+</pre>
+<pre># a.sa for k_and_short (sla build output): both calls run, then a bitwise and
+    tmp_5 = call @sla__t(tmp_4)
+    tmp_7 = call @sla__t(tmp_6)
+    tmp_8 = and tmp_5, tmp_7</pre>
+<p><strong>Root cause</strong></p>
+<p>Non-string binary operators are passed through verbatim as SLA <code>(l &amp;&amp; r)</code> at lines 12077-12082, and SLA codegen compiles that to evaluating both sides and then a bitwise <code>and</code>/<code>or</code>. The translator does not lower Rust's short-circuit semantics.</p>
+<p><strong>Suggested fix</strong></p>
+<p>Special-case <code>&amp;&amp;</code>/<code>||</code> before line 12077: <code>a &amp;&amp; b</code> → <code>if a { b } else { false }</code>, <code>a || b</code> → <code>if a { true } else { b }</code> (with a temporary in value position). Alternatively have SLA provide short-circuit operators, with regression tests on the SLA side.</p>
+
+<h3 id="rs-03">RS-03 — Six use-after-move shapes are accepted: use after passing by value, move in only one branch, field move, repeated move in a loop</h3>
+<table>
+<tr><th>Severity</th><td><strong>High</strong></td><th>Category</th><td>Low-level vulnerability · borrow check · use after move</td></tr>
+<tr><th>Status</th><td colspan="3">Confirmed (full chain run 2026-12-09, against rustc)</td></tr>
+<tr><th>Location</th><td colspan="3"><code>sarust@abe7983 rust2asm/tests/e2e/tuple_mixed.rsa:1-9</code><br>(an in-repo positive case; the translator has no path-sensitive move state)</td></tr>
+</table>
+<p><strong>Offending code</strong></p>
+<p><code>sarust@abe7983 rust2asm/tests/e2e/tuple_mixed.rsa:1-9</code></p>
+<pre>    1| struct Mixed(i32, i64);
+    2| fn get0(p: Mixed) -&gt; i32 {
+    3|     return p.0;
+    4| }
+    5| fn main() -&gt; i32 {
+    6|     let m = Mixed(3, 4);
+    7|     println!("a={} b={}", get0(m), m.1);
+    8|     return 0;
+    9| }</pre>
+<p><strong>Repro and observed output</strong></p>
+<pre>// sa_uam_struct.rsa
+struct P { a: i32 }
+fn eat(p: P) -&gt; i32 {
+    return p.a;
+}
+fn main() -&gt; i32 {
+    let p = P { a: 3 };
+    let x = eat(p);
+    println!("x={} a={}", x, p.a);
+    return 0;
+}
+--- rustc (stable):       REJECT  error[E0382]: borrow of moved value: `p`
+--- rust2asm→SLA→SA:      exit=0  stdout='x=3 a=3\n'
+
+// sa_uam_vec_fn_i32.rsa
+fn take(v: Vec&lt;i32&gt;) -&gt; i32 {
+    return 0;
+}
+fn main() -&gt; i32 {
+    let mut v: Vec&lt;i32&gt; = Vec::new();
+    v.push(1);
+    let n = take(v);
+    v.push(2);
+    println!("n={} v0={}", n, v[0]);
+    return 0;
+}
+--- rustc (stable):       REJECT  error[E0382]: borrow of moved value: `v`
+--- rust2asm→SLA→SA:      exit=0  stdout='n=0 v0=1\n'
+
+// sa_moved_in_branch.rsa
+fn eat(s: String) -&gt; i32 {
+    return 0;
+}
+fn main() -&gt; i32 {
+    let s = String::from("a");
+    let c = true;
+    if c {
+        eat(s);
+    }
+    println!("{}", s);
+    return 0;
+}
+--- rustc (stable):       REJECT  error[E0382]: borrow of moved value: `s`
+--- rust2asm→SLA→SA:      exit=0  stdout='a\n'
+
+// sa_struct_field_move_then_use.rsa
+struct W { s: String }
+fn main() -&gt; i32 {
+    let w = W { s: String::from("a") };
+    let t = w.s;
+    println!("{} {}", t, w.s);
+    return 0;
+}
+--- rustc (stable):       REJECT  error[E0382]: borrow of moved value: `w.s`
+--- rust2asm→SLA→SA:      exit=0  stdout='a a\n'
+
+// sa_uam_loop.rsa
+fn eat(v: Vec&lt;i32&gt;) -&gt; i32 {
+    return 0;
+}
+fn main() -&gt; i32 {
+    let v: Vec&lt;i32&gt; = Vec::new();
+    let mut i = 0;
+    while i &lt; 2 {
+        eat(v);
+        i += 1;
+    }
+    return 0;
+}
+--- rustc (stable):       REJECT  error[E0382]: use of moved value: `v`
+--- rust2asm→SLA→SA:      exit=0  stdout=''
+
+// tuple_mixed.rsa
+struct Mixed(i32, i64);
+fn get0(p: Mixed) -&gt; i32 {
+    return p.0;
+}
+fn main() -&gt; i32 {
+    let m = Mixed(3, 4);
+    println!("a={} b={}", get0(m), m.1);
+    return 0;
+}
+--- rustc (stable):       REJECT  error[E0382]: borrow of moved value: `m`
+--- rust2asm→SLA→SA:      exit=0  stdout='a=3 b=4\n'
+</pre>
+<p>Only the most direct <code>let t = s; use(s)</code> is stopped downstream by the SLA Referee (<code>UseAfterMove</code>); the translator itself rejects none of them.</p>
+<p><strong>Root cause</strong></p>
+<p>The translator runs NLL-style checks for borrow conflicts only; it keeps no initialised/moved-out dataflow state, so it does not track moves into by-value arguments, branch joins, loop back edges, or moves at field granularity.</p>
+<p><strong>Suggested fix</strong></p>
+<p>Add a move dataflow next to <code>BorrowPass</code>: keep an {initialised, moved, maybe-moved} lattice per local and field path, join at branches and iterate loops to a fixed point; mark a move on by-value arguments, <code>let t = x</code> and reads of <code>x.f</code> for non-Copy types, and reject any later use loudly.</p>
+
+<h3 id="rs-04">RS-04 — Contradicts the G3 claim: moving the source string or passing it to a function while a split cursor lives is accepted; push_str inside a for-split loop, after collect, or after a derived value is accepted too</h3>
+<table>
+<tr><th>Severity</th><td><strong>High</strong></td><th>Category</th><td>Low-level vulnerability · borrow check · split cursor (G3 claim)</td></tr>
+<tr><th>Status</th><td colspan="3">Confirmed (full chain run 2026-12-09, against rustc)</td></tr>
+<tr><th>Location</th><td colspan="3"><code>sarust@abe7983 rust2asm/src/lower.rs:5366-5372</code></td></tr>
+</table>
+<p><strong>Offending code</strong></p>
+<p><code>sarust@abe7983 rust2asm/src/lower.rs:5366-5372</code></p>
+<pre> 5366| /// `BorrowConflict`). With it here, `check_mutating_method` rejects
+ 5367| /// `s.push_str(..)` while a shared borrow of `s` is live — which is
+ 5368| /// what the G3 hard condition needs (`let it = s.split(..);` registers
+ 5369| /// `it` as a shared borrow of `s`, so a `push_str` while `it` lives is
+ 5370| /// a loud DEF-RSA-PUSH-WHILE-SHARED-LIVE rejection, NLL-relaxed once
+ 5371| /// `it` is dead, exactly like `push` / `pop` / `remove`).
+ 5372| const MUTATING_METHODS: [&amp;str; 4] = ["push", "pop", "remove", "push_str"];</pre>
+<p><strong>Repro and observed output</strong></p>
+<pre>// g3_cursor_live_move.rsa
+fn main() -&gt; i32 {
+    let s = format!("a,b");
+    let mut it = s.split(",");
+    let t = s;
+    let a = it.next().unwrap_or("-");
+    println!("{} {}", a, t);
+    return 0;
+}
+--- rustc (stable):       REJECT  error[E0505]: cannot move out of `s` because it is borrowed
+--- rust2asm→SLA→SA:      exit=0  stdout='a a,b\n'
+
+// g3_cursor_passed_to_fn.rsa
+fn eat(s: String) -&gt; i32 { return 0; }
+fn main() -&gt; i32 {
+    let s = format!("a,b");
+    let mut it = s.split(",");
+    eat(s);
+    println!("{}", it.next().unwrap_or("-"));
+    return 0;
+}
+--- rustc (stable):       REJECT  error[E0505]: cannot move out of `s` because it is borrowed
+--- rust2asm→SLA→SA:      exit=0  stdout='a\n'
+
+// g3_forloop_push.rsa
+fn main() -&gt; i32 {
+    let mut s = format!("a,b");
+    for p in s.split(",") {
+        s.push_str(p);
+    }
+    println!("{}", s);
+    return 0;
+}
+--- rustc (stable):       REJECT  error[E0502]: cannot borrow `s` as mutable because it is also borrowed as immutable
+--- rust2asm→SLA→SA:      exit=0  stdout='a,bab\n'
+
+// g3_collect_then_push.rsa
+fn main() -&gt; i32 {
+    let mut s = format!("a,b");
+    let v: Vec&lt;&amp;str&gt; = s.split(",").collect();
+    s.push_str("x");
+    println!("{}", v[0]);
+    return 0;
+}
+--- rustc (stable):       REJECT  error[E0502]: cannot borrow `s` as mutable because it is also borrowed as immutable
+--- rust2asm→SLA→SA:      exit=0  stdout='a\n'
+
+// g3l2_derived_then_push.rsa
+fn main() -&gt; i32 {
+    let mut s = format!("a,b");
+    let mut it = s.split(",");
+    let a = it.next().unwrap_or("-");
+    s.push_str("x");
+    println!("{}", a);
+    return 0;
+}
+--- rustc (stable):       REJECT  error[E0502]: cannot borrow `s` as mutable because it is also borrowed as immutable
+--- rust2asm→SLA→SA:      exit=0  stdout='a\n'
+
+// sa_move_while_borrowed.rsa
+fn main() -&gt; i32 {
+    let s = String::from("ab");
+    let r = &amp;s;
+    let t = s;
+    println!("{} {}", r, t);
+    return 0;
+}
+--- rustc (stable):       REJECT  error[E0505]: cannot move out of `s` because it is borrowed
+--- rust2asm→SLA→SA:      exit=0  stdout='ab ab\n'
+</pre>
+<p>Contrast: <code>push_str</code> and reassignment while the cursor lives are correctly rejected (<code>g3_cursor_live_push</code>, <code>g3_cursor_live_reassign</code>).</p>
+<p><strong>Root cause</strong></p>
+<p>The cursor borrow only constrains the four methods in <code>MUTATING_METHODS</code> (line 5372) and reassignment; moves and by-value arguments are outside the conflict check (see RS-03). The split iterator in a for loop, the <code>collect()</code> result and values derived from <code>next()</code> are not registered as borrows of the source string (a wider form of the known G3-L2).</p>
+<p><strong>Suggested fix</strong></p>
+<p>Add move and by-value argument passing to the borrow-conflict check, and register the for-split iterator, the <code>collect::&lt;Vec&lt;&amp;str&gt;&gt;()</code> result and <code>next()</code> results as shared borrows of the source string, live until their last use.</p>
+
+<h3 id="rs-05">RS-05 — <code>println!</code> / <code>format!</code> arguments are not evaluated before printing, so side-effecting arguments interleave with output; three in-repo positive cases encode the interleaving as their expected output</h3>
+<table>
+<tr><th>Severity</th><td><strong>High</strong></td><th>Category</th><td>Low-level vulnerability · mistranslation · evaluation order</td></tr>
+<tr><th>Status</th><td colspan="3">Confirmed (chain: root cause may sit in SLA/SA; the translator does not avoid it)</td></tr>
+<tr><th>Location</th><td colspan="3"><code>sarust@abe7983 rust2asm/src/lower.rs:12413-12421</code><br><code>sarust@abe7983 rust2asm/tests/e2e/dimpl_br_a_use_then_write_other_arm.rsa:1-3</code></td></tr>
+</table>
+<p><strong>Offending code</strong></p>
+<p><code>sarust@abe7983 rust2asm/src/lower.rs:12413-12421</code></p>
+<pre>12413|         "println" | "format" =&gt; {
+12414|             let (fmt, rest) = split_fmt_args(args, fname, name)?;
+12415|             let mut s = format!("{name}(\"{fmt}\"");
+12416|             for a in rest {
+12417|                 s.push_str(", ");
+12418|                 s.push_str(&amp;lower_expr(a, in_main, fname, ret_ty, cur, locals, local_strs, cx)?);
+12419|             }
+12420|             s.push(')');
+12421|             Ok(s)</pre>
+<p><code>sarust@abe7983 rust2asm/tests/e2e/dimpl_br_a_use_then_write_other_arm.rsa:1-3</code></p>
+<pre>    1| // D-IMPL (P1, muse 41201): D probes br_a — use in the then-arm, write in
+    2| // the else-arm, no use after the join. NLL: accept; the write cannot
+    3| // reach the use. Expect: lowers, builds, runs rc=0, out=[t=0|x=1|0|f=x=0|x=1|0|].</pre>
+<p><strong>Repro and observed output</strong></p>
+<pre>// ok_print_arg_side_effect.rsa
+fn f() -&gt; i32 {
+    println!("inner");
+    return 1;
+}
+fn main() -&gt; i32 {
+    println!("outer={}", f());
+    return 0;
+}
+--- rustc (stable, -O):   exit=0  stdout='inner\nouter=1\n'
+--- rust2asm→SLA→SA:      exit=0  stdout='outer=inner\n1\n'
+
+// k_println_two_calls.rsa
+fn a() -&gt; i32 { println!("A"); return 1; }
+fn b() -&gt; i32 { println!("B"); return 2; }
+fn main() -&gt; i32 {
+    println!("{} {}", a(), b());
+    return 0;
+}
+--- rustc (stable, -O):   exit=0  stdout='A\nB\n1 2\n'
+--- rust2asm→SLA→SA:      exit=0  stdout='A\n1 B\n2\n'
+
+// dimpl_br_a_use_then_write_other_arm.rsa
+// D-IMPL (P1, muse 41201): D probes br_a — use in the then-arm, write in
+// the else-arm, no use after the join. NLL: accept; the write cannot
+// reach the use. Expect: lowers, builds, runs rc=0, out=[t=0|x=1|0|f=x=0|x=1|0|].
+fn f(c: bool) -&gt; i32 {
+    let mut x = 0;
+    let r = &amp;x;
+    if c {
+        println!("{}", *r);
+    } else {
+        x = 1;
+    }
+    println!("x={}", x);
+    return 0;
+}
+fn main() -&gt; i32 {
+    println!("t={}", f(true));
+    println!("f={}", f(false));
+    return 0;
+}
+--- rustc (stable, -O):   exit=0  stdout='0\nx=0\nt=0\nx=1\nf=0\n'
+--- rust2asm→SLA→SA:      exit=0  stdout='t=0\nx=0\n0\nf=x=1\n0\n'
+</pre>
+<p><strong>Root cause</strong></p>
+<p>Lines 12413-12421 inline the argument expressions verbatim into SLA <code>println("…", f())</code>, and SLA evaluates and prints segment by segment.</p>
+<p><strong>Suggested fix</strong></p>
+<p>Bind each non-trivial argument to a temporary first (<code>let __a0 = f();</code>) and then emit <code>println("…", __a0, …)</code>; fix the expected output of <code>dimpl_br_a</code>, <code>dimpl_br_c</code> and <code>dimpl_rb_c</code>.</p>
+
+<h3 id="rs-06">RS-06 — Format specifiers are not validated: <code>{:?}</code> <code>{:x}</code> <code>{:&gt;5}</code> <code>{{}}</code> <code>{n}</code> <code>{1}</code> are printed literally</h3>
+<table>
+<tr><th>Severity</th><td><strong>High</strong></td><th>Category</th><td>Low-level vulnerability · mistranslation · formatting (should be loudly rejected)</td></tr>
+<tr><th>Status</th><td colspan="3">Confirmed (full chain run 2026-12-09, against rustc)</td></tr>
+<tr><th>Location</th><td colspan="3"><code>sarust@abe7983 rust2asm/src/lower.rs:12470-12482</code></td></tr>
+</table>
+<p><strong>Offending code</strong></p>
+<p><code>sarust@abe7983 rust2asm/src/lower.rs:12470-12482</code></p>
+<pre>12470| fn split_fmt_args&lt;'a&gt;(
+12471|     args: &amp;'a [Expr],
+12472|     fname: &amp;str,
+12473|     name: &amp;str,
+12474| ) -&gt; RsaResult&lt;(String, &amp;'a [Expr])&gt; {
+12475|     match args.first() {
+12476|         Some(Expr::Str(s)) =&gt; Ok((s.clone(), &amp;args[1..])),
+12477|         Some(_) =&gt; Err(RsaError::lower(format!(
+12478|             "in fn '{fname}': `{name}!` first argument must be a string literal in v1"
+12479|         ))),
+12480|         None =&gt; Err(RsaError::lower(format!(
+12481|             "in fn '{fname}': `{name}!` needs a format string"
+12482|         ))),</pre>
+<p><strong>Repro and observed output</strong></p>
+<pre>// ok_fmt_debug.rsa
+fn main() -&gt; i32 {
+    let o: Option&lt;i32&gt; = Some(3);
+    println!("{:?}", o);
+    return 0;
+}
+--- rustc (stable, -O):   exit=0  stdout='Some(3)\n'
+--- rust2asm→SLA→SA:      exit=0  stdout='{:?}\n'
+
+// ok_fmt_hex.rsa
+fn main() -&gt; i32 {
+    println!("{:x} {:X} {:b}", 255, 255, 5);
+    return 0;
+}
+--- rustc (stable, -O):   exit=0  stdout='ff FF 101\n'
+--- rust2asm→SLA→SA:      exit=0  stdout='{:x} {:X} {:b}\n'
+
+// ok_fmt_width.rsa
+fn main() -&gt; i32 {
+    println!("[{:&gt;5}] [{:&lt;3}] [{:05}]", 42, 7, 13);
+    return 0;
+}
+--- rustc (stable, -O):   exit=0  stdout='[   42] [7  ] [00013]\n'
+--- rust2asm→SLA→SA:      exit=0  stdout='[{:&gt;5}] [{:&lt;3}] [{:05}]\n'
+
+// ok_fmt_escape.rsa
+fn main() -&gt; i32 {
+    println!("{{}} {}", 1);
+    return 0;
+}
+--- rustc (stable, -O):   exit=0  stdout='{} 1\n'
+--- rust2asm→SLA→SA:      exit=0  stdout='{{}} 1\n'
+
+// ok_fmt_named.rsa
+fn main() -&gt; i32 {
+    let n = 4;
+    println!("{n} {}", 5);
+    return 0;
+}
+--- rustc (stable, -O):   exit=0  stdout='4 5\n'
+--- rust2asm→SLA→SA:      exit=0  stdout='{n} 5\n'
+
+// ok_fmt_positional.rsa
+fn main() -&gt; i32 {
+    println!("{1} {0}", "a", "b");
+    return 0;
+}
+--- rustc (stable, -O):   exit=0  stdout='b a\n'
+--- rust2asm→SLA→SA:      exit=0  stdout='{1} {0}\n'
+</pre>
+<p><strong>Root cause</strong></p>
+<p><code>split_fmt_args</code> only checks that the first argument is a string literal and never parses the <code>{...}</code> inside it; SLA <code>println</code> only understands <code>{}</code> and prints everything else verbatim.</p>
+<p><strong>Suggested fix</strong></p>
+<p>Parse the format string in <code>split_fmt_args</code>: accept only <code>{}</code> and check that placeholders match the argument count; for every other specifier (<code>:?</code>, width/fill/radix, named, positional, <code>{{</code>/<code>}}</code> escapes) either implement it or reject it with a diagnostic.</p>
+
+<h3 id="rs-07">RS-07 — Run-time division or remainder by zero returns 0 and execution continues (Rust panics with exit 101)</h3>
+<table>
+<tr><th>Severity</th><td><strong>High</strong></td><th>Category</th><td>Low-level vulnerability · mistranslation · arithmetic</td></tr>
+<tr><th>Status</th><td colspan="3">Confirmed (chain: root cause may sit in SLA/SA; the translator does not avoid it)</td></tr>
+<tr><th>Location</th><td colspan="3"><code>sarust@abe7983 rust2asm/src/lower.rs:12077-12082</code></td></tr>
+</table>
+<p><strong>Offending code</strong></p>
+<p><code>sarust@abe7983 rust2asm/src/lower.rs:12077-12082</code></p>
+<pre>12077|             } else {
+12078|                 Ok(format!(
+12079|                     "({} {op} {})",
+12080|                     lower_expr(l, in_main, fname, ret_ty, cur, locals, local_strs, cx)?,
+12081|                     lower_expr(r, in_main, fname, ret_ty, cur, locals, local_strs, cx)?
+12082|                 ))</pre>
+<p><strong>Repro and observed output</strong></p>
+<pre>// k_div_zero_rt.rsa
+fn d(a: i32, b: i32) -&gt; i32 {
+    return a / b;
+}
+fn main() -&gt; i32 {
+    println!("{}", d(10, 0));
+    println!("after");
+    return 0;
+}
+--- rustc (stable, -O):   exit=101  stdout=''
+--- rust2asm→SLA→SA:      exit=0  stdout='0\nafter\n'
+
+// k_rem_zero_rt.rsa
+fn d(a: i32, b: i32) -&gt; i32 {
+    return a % b;
+}
+fn main() -&gt; i32 {
+    println!("{}", d(10, 0));
+    return 0;
+}
+--- rustc (stable, -O):   exit=101  stdout=''
+--- rust2asm→SLA→SA:      exit=0  stdout='0\n'
+
+// ok_div_zero.rsa
+fn main() -&gt; i32 {
+    let d = 0;
+    let x = 10 / d;
+    println!("{}", x);
+    return 0;
+}
+--- rustc (stable):       REJECT  error: this operation will panic at runtime
+--- rust2asm→SLA→SA:      exit=0  stdout='1\n'
+</pre>
+<p><strong>Root cause</strong></p>
+<p><code>/</code> and <code>%</code> are passed through verbatim (same site as RS-02) with no zero-divisor check; a constant division by zero (third case, which rustc rejects at compile time) is accepted too.</p>
+<p><strong>Suggested fix</strong></p>
+<p>Emit an <code>if b == 0 { panic }</code> path for <code>/</code> and <code>%</code> (and for <code>i32::MIN / -1</code>), matching Rust's exit code and message; reject constant division by zero at translation time.</p>
+
+<h3 id="rs-08">RS-08 — i32 locals are not computed in 32 bits: <code>2147483647 + 1</code> gives 2147483648, and <code>(-1i32) as u32</code> gives 18446744073709551615</h3>
+<table>
+<tr><th>Severity</th><td><strong>High</strong></td><th>Category</th><td>Low-level vulnerability · mistranslation · integer width</td></tr>
+<tr><th>Status</th><td colspan="3">Confirmed (chain: root cause may sit in SLA/SA; the translator does not avoid it)</td></tr>
+<tr><th>Location</th><td colspan="3"><code>sarust@abe7983 rust2asm/src/lower.rs:11336-11338</code><br><code>sarust@abe7983 rust2asm/src/lower.rs:12077-12082</code><br>Output: <code>let x: i32 = 2147483647; x = (x + k);</code> with no width truncation or overflow check</td></tr>
+</table>
+<p><strong>Offending code</strong></p>
+<p><code>sarust@abe7983 rust2asm/src/lower.rs:11336-11338</code></p>
+<pre>11336| ) -&gt; RsaResult&lt;String&gt; {
+11337|     match e {
+11338|         Expr::Int(s) =&gt; Ok(s.clone()),</pre>
+<p><code>sarust@abe7983 rust2asm/src/lower.rs:12077-12082</code></p>
+<pre>12077|             } else {
+12078|                 Ok(format!(
+12079|                     "({} {op} {})",
+12080|                     lower_expr(l, in_main, fname, ret_ty, cur, locals, local_strs, cx)?,
+12081|                     lower_expr(r, in_main, fname, ret_ty, cur, locals, local_strs, cx)?
+12082|                 ))</pre>
+<p><strong>Repro and observed output</strong></p>
+<pre>// ok_i32_overflow.rsa
+fn main() -&gt; i32 {
+    let mut x: i32 = 2147483647;
+    let k = 1;
+    x = x + k;
+    println!("{}", x);
+    return 0;
+}
+--- rustc (stable, -O):   exit=0  stdout='-2147483648\n'
+--- rust2asm→SLA→SA:      exit=0  stdout='2147483648\n'
+
+// ok_cast_neg_unsigned.rsa
+fn main() -&gt; i32 {
+    let a: i32 = -1;
+    println!("{} {}", a as u32, a as u64);
+    return 0;
+}
+--- rustc (stable, -O):   exit=0  stdout='4294967295 18446744073709551615\n'
+--- rust2asm→SLA→SA:      exit=0  stdout='18446744073709551615 18446744073709551615\n'
+</pre>
+<p>The same arithmetic on function parameters (<code>k_i32_add_ovf</code>, <code>k_i32_mul_ovf</code>) matches rustc's release wrap-around, so the problem is width inference for locals and literals.</p>
+<p><strong>Root cause</strong></p>
+<p>Locals that are unannotated or initialised from literals are treated as 64-bit on the SLA side, and <code>as u32</code> emits no truncation. Rust gives a panic in debug and -2147483648 in release.</p>
+<p><strong>Suggested fix</strong></p>
+<p>Pick a Rust semantics baseline (debug is recommended: panic on overflow), then truncate or check every integer operation at its declared width, and emit explicit truncation or sign extension for <code>as</code> casts.</p>
+
+<h3 id="rs-09">RS-09 — Mutability and type checks are missing: <code>push</code>/<code>next</code> on non-mut bindings, mixed i32/i64 arithmetic, i32 indices, passing <code>String</code> as <code>&amp;str</code>, negating u32, and out-of-range literals are all accepted (10 in-repo positive cases are of this kind)</h3>
+<table>
+<tr><th>Severity</th><td><strong>Medium</strong></td><th>Category</th><td>Low-level vulnerability · type / mutability checks</td></tr>
+<tr><th>Status</th><td colspan="3">Confirmed (full chain run 2026-12-09, against rustc)</td></tr>
+<tr><th>Location</th><td colspan="3"><code>sarust@abe7983 rust2asm/src/lower.rs:6741-6749</code></td></tr>
+</table>
+<p><strong>Offending code</strong></p>
+<p><code>sarust@abe7983 rust2asm/src/lower.rs:6741-6749</code></p>
+<pre> 6741|     ) -&gt; RsaResult&lt;()&gt; {
+ 6742|         match target {
+ 6743|             AssignTarget::Path(name) =&gt; {
+ 6744|                 // P07: the local must be declared `mut`.
+ 6745|                 if self.muts.get(name) == Some(&amp;false) {
+ 6746|                     return Err(self.lower_err(format!(
+ 6747|                         "in fn '{}': cannot assign to immutable local `{name}`: declare it `let mut` (M4 P07)",
+ 6748|                         self.fname
+ 6749|                     )));</pre>
+<p><strong>Repro and observed output</strong></p>
+<pre>// sa_push_immut_vec.rsa
+fn main() -&gt; i32 {
+    let v: Vec&lt;i32&gt; = Vec::new();
+    v.push(1);
+    println!("{}", v.len());
+    return 0;
+}
+--- rustc (stable):       REJECT  error[E0596]: cannot borrow `v` as mutable, as it is not declared as mutable
+--- rust2asm→SLA→SA:      exit=0  stdout='1\n'
+
+// sa_split_next_immut.rsa
+fn main() -&gt; i32 {
+    let s = String::from("a,b");
+    let it = s.split(",");
+    println!("{}", it.next().unwrap_or("-"));
+    return 0;
+}
+--- rustc (stable):       REJECT  error[E0596]: cannot borrow `it` as mutable, as it is not declared as mutable
+--- rust2asm→SLA→SA:      exit=0  stdout='a\n'
+
+// sa_type_i32_i64.rsa
+fn main() -&gt; i32 {
+    let a: i32 = 1;
+    let b: i64 = 2;
+    let c = a + b;
+    println!("{}", c);
+    return 0;
+}
+--- rustc (stable):       REJECT  error[E0308]: mismatched types
+--- rust2asm→SLA→SA:      exit=0  stdout='3\n'
+
+// sa_type_arg.rsa
+fn f(a: i64) -&gt; i64 {
+    return a;
+}
+fn main() -&gt; i32 {
+    let x: i32 = 5;
+    println!("{}", f(x));
+    return 0;
+}
+--- rustc (stable):       REJECT  error[E0308]: mismatched types
+--- rust2asm→SLA→SA:      exit=0  stdout='5\n'
+
+// sa_index_i32.rsa
+fn main() -&gt; i32 {
+    let mut v: Vec&lt;i32&gt; = Vec::new();
+    v.push(5);
+    let i: i32 = 0;
+    println!("{}", v[i]);
+    return 0;
+}
+--- rustc (stable):       REJECT  error[E0277]: the type `[i32]` cannot be indexed by `i32`
+--- rust2asm→SLA→SA:      exit=0  stdout='5\n'
+
+// sa_string_to_str_param.rsa
+fn g(s: &amp;str) -&gt; i32 {
+    println!("{}", s);
+    return 0;
+}
+fn main() -&gt; i32 {
+    let s = String::from("x");
+    g(s);
+    println!("{}", s);
+    return 0;
+}
+--- rustc (stable):       REJECT  error[E0308]: mismatched types
+--- rust2asm→SLA→SA:      exit=0  stdout='x\nx\n'
+
+// sa_neg_unsigned.rsa
+fn main() -&gt; i32 {
+    let b: u32 = -1;
+    println!("{}", b);
+    return 0;
+}
+--- rustc (stable):       REJECT  error[E0600]: cannot apply unary operator `-` to type `u32`
+--- rust2asm→SLA→SA:      exit=0  stdout='18446744073709551615\n'
+
+// sa_lit_overflow.rsa
+fn main() -&gt; i32 {
+    let x: i32 = 3000000000;
+    println!("{}", x);
+    return 0;
+}
+--- rustc (stable):       REJECT  error: literal out of range for `i32`
+--- rust2asm→SLA→SA:      exit=0  stdout='3000000000\n'
+</pre>
+<p>In-repo positive cases of this kind: <code>own_move_no_mut_param</code>, <code>str_n04b_split_next</code> (E0596); <code>m3_vec_basic</code> (E0277); <code>m4_mut_param</code>, <code>m2_cast_ops</code>, <code>s05_fmt_bound</code>, <code>s05_fmt_direct</code>, <code>s05_ret_string</code>, <code>s05_str_annot</code>, <code>s05_view_late_use</code>, <code>str_s05_as_str_param</code> (E0308).</p>
+<p><strong>Root cause</strong></p>
+<p>Mutability is checked only on direct assignment (lines 6741-6749) and when taking <code>&amp;mut</code>, never on method receivers; there is no type unification over integer width and signedness; the implicit <code>String</code>-to-<code>&amp;str</code> view is a deliberate relaxation (S05).</p>
+<p><strong>Suggested fix</strong></p>
+<p>Require a mutable receiver for <code>&amp;mut self</code> methods (<code>push</code>, <code>pop</code>, <code>remove</code>, <code>push_str</code>, <code>next</code>, <code>sort</code> and so on); add width-aware integer type unification with no implicit widening, and require <code>usize</code> indices; drop S05's implicit view (require an explicit <code>&amp;</code>); range-check literals. The 10 in-repo positive cases above should become negative cases or have their source fixed.</p>
+
+<h3 id="rs-10">RS-10 — A non-exhaustive match on Option is accepted (silently skipped when no arm matches); a function missing a return value because of an <code>if</code> without <code>else</code> is accepted and returns 0</h3>
+<table>
+<tr><th>Severity</th><td><strong>Medium</strong></td><th>Category</th><td>Low-level vulnerability · exhaustiveness / return paths</td></tr>
+<tr><th>Status</th><td colspan="3">Confirmed (full chain run 2026-12-09, against rustc)</td></tr>
+<tr><th>Location</th><td colspan="3">Contrast: non-exhaustive matches on integers and enums are correctly rejected (<code>sa_match_nonexh_int</code>, <code>sa_match_nonexh_enum</code>)</td></tr>
+</table>
+<p><strong>Repro and observed output</strong></p>
+<pre>// sa_match_nonexh_option.rsa
+fn main() -&gt; i32 {
+    let o: Option&lt;i32&gt; = None;
+    match o {
+        Some(v) =&gt; { println!("{}", v); }
+    }
+    return 0;
+}
+--- rustc (stable):       REJECT  error[E0004]: non-exhaustive patterns: `None` not covered
+--- rust2asm→SLA→SA:      exit=0  stdout=''
+
+// sa_missing_return.rsa
+fn f(x: i32) -&gt; i32 {
+    if x &gt; 0 {
+        return 1;
+    }
+}
+fn main() -&gt; i32 {
+    println!("{}", f(0));
+    return 0;
+}
+--- rustc (stable):       REJECT  error[E0317]: `if` may be missing an `else` clause
+--- rust2asm→SLA→SA:      exit=0  stdout='0\n'
+</pre>
+<p><strong>Root cause</strong></p>
+<p>The exhaustiveness check does not cover Option/Result, and there is no all-paths-return check.</p>
+<p><strong>Suggested fix</strong></p>
+<p>Treat Option/Result as two-variant enums in the same exhaustiveness check, and run reachability on the function body so that a reachable end in a function with a non-<code>()</code> return type is rejected.</p>
+
+<h3 id="rs-11">RS-11 — char lowers to an integer and prints as its code point (<code>'x'</code> → 120); <code>.len()</code> on <code>&amp;str</code> silently returns a wrong value (<code>"abc"</code> and <code>""</code> both give 2)</h3>
+<table>
+<tr><th>Severity</th><td><strong>Medium</strong></td><th>Category</th><td>Low-level vulnerability · mistranslation · chars and strings</td></tr>
+<tr><th>Status</th><td colspan="3">Confirmed (full chain run 2026-12-09, against rustc)</td></tr>
+<tr><th>Location</th><td colspan="3"><code>sarust@abe7983 rust2asm/src/lower.rs:11338-11340</code><br><code>sarust@abe7983 rust2asm/src/lower.rs:12487-12490</code><br><code>sarust@abe7983 rust2asm/src/lower.rs:11938-11944</code></td></tr>
+</table>
+<p><strong>Offending code</strong></p>
+<p><code>sarust@abe7983 rust2asm/src/lower.rs:11338-11340</code></p>
+<pre>11338|         Expr::Int(s) =&gt; Ok(s.clone()),
+11339|         Expr::Str(s) =&gt; Ok(format!("\"{s}\"")),
+11340|         Expr::Char(s) =&gt; char_code(s, fname),</pre>
+<p><code>sarust@abe7983 rust2asm/src/lower.rs:12487-12490</code></p>
+<pre>12487| fn char_code(s: &amp;str, fname: &amp;str) -&gt; RsaResult&lt;String&gt; {
+12488|     let mut it = s.chars();
+12489|     match (it.next(), it.next(), it.next()) {
+12490|         (Some(c), None, None) =&gt; Ok((c as u32).to_string()),</pre>
+<p><code>sarust@abe7983 rust2asm/src/lower.rs:11938-11944</code></p>
+<pre>11938|                 "len" =&gt; {
+11939|                     if !args.is_empty() {
+11940|                         return Err(RsaError::lower(format!(
+11941|                             "in fn '{fname}': '.len()' takes no arguments"
+11942|                         )));
+11943|                     }
+11944|                     Ok(format!("{recv_s}.len()"))</pre>
+<p><strong>Repro and observed output</strong></p>
+<pre>// k_char_print.rsa
+fn main() -&gt; i32 {
+    let c = 'x';
+    println!("{}", c);
+    return 0;
+}
+--- rustc (stable, -O):   exit=0  stdout='x\n'
+--- rust2asm→SLA→SA:      exit=0  stdout='120\n'
+
+// k_strlen_lit.rsa
+fn main() -&gt; i32 {
+    let s = "abc";
+    println!("{}", s.len());
+    return 0;
+}
+--- rustc (stable, -O):   exit=0  stdout='3\n'
+--- rust2asm→SLA→SA:      exit=0  stdout='2\n'
+
+// k_strlen_empty.rsa
+fn main() -&gt; i32 {
+    let s = "";
+    println!("{}", s.len());
+    return 0;
+}
+--- rustc (stable, -O):   exit=0  stdout='0\n'
+--- rust2asm→SLA→SA:      exit=0  stdout='2\n'
+</pre>
+<p><strong>Root cause</strong></p>
+<p><code>Expr::Char</code> goes through <code>char_code</code> and becomes a decimal integer literal, losing its type; <code>.len()</code> is emitted verbatim as <code>{recv}.len()</code>, and SLA's <code>.len()</code> on a Str view is not the byte length (the current state of the known F1-LEN gap: it went from failing to compile to silently returning a wrong value). <code>.len()</code> on String is correct.</p>
+<p><strong>Suggested fix</strong></p>
+<p>Keep the char type (or emit an SLA <code>rune</code> value) and print it as a character; lower <code>&amp;str.len()</code> to <code>STR_LEN(view)</code> and add tests for empty and multi-byte strings.</p>
+
+<h3 id="rs-12">RS-12 — Confirmed at the pinned commit: writing <code>*r = format!(..)</code> through the borrow yields garbage, and <code>*r = String::from(..)</code> fails the same way (wider than registered)</h3>
+<table>
+<tr><th>Severity</th><td><strong>Medium</strong></td><th>Category</th><td>Low-level vulnerability · mistranslation · write through <code>&amp;mut String</code> (known G4-F1)</td></tr>
+<tr><th>Status</th><td colspan="3">Confirmed (chain: root cause may sit in SLA/SA; the translator does not avoid it)</td></tr>
+<tr><th>Location</th><td colspan="3">The read-only form (<code>k_g4f1_read</code>) and integer write-through (<code>k_g4f1_int_ok</code>) are fine</td></tr>
+</table>
+<p><strong>Repro and observed output</strong></p>
+<pre>// k_g4f1_format.rsa
+fn main() -&gt; i32 {
+    let mut s = format!("a");
+    let r = &amp;mut s;
+    *r = format!("b{}", 2);
+    println!("{}", s);
+    return 0;
+}
+--- rustc (stable, -O):   exit=0  stdout='b2\n'
+--- rust2asm→SLA→SA:      exit=0  stdout='\x00\n'
+
+// ok_deref_assign_string_from.rsa
+fn main() -&gt; i32 {
+    let mut s = String::from("hi");
+    let r = &amp;mut s;
+    *r = String::from("yo");
+    println!("{}", s);
+    return 0;
+}
+--- rustc (stable, -O):   exit=0  stdout='yo\n'
+--- rust2asm→SLA→SA:      exit=0  stdout='\x00�\n'
+</pre>
+<p><strong>Root cause</strong></p>
+<p>When a new value is assigned to a whole String through <code>&amp;mut</code>, the old buffer is released and the new one written back in the wrong order, or the write-back is missing (the same class of String-ownership modelling problem on the SLA side as RS-01).</p>
+<p><strong>Suggested fix</strong></p>
+<p>Have the G4 fix cover every right-hand side that produces a new String (format!, String::from, to_string, clone), with byte-level regression tests.</p>
+
+<h3 id="rs-13">RS-13 — Rust identifiers that clash with SLA keywords (<code>go</code>, <code>select</code> as local or function names) are not renamed, and literals are not normalised (<code>0xff_u32</code>, <code>1_000</code>, u64 max, <code>\u{..}</code> inside strings), so the output only fails in SLA/SA</h3>
+<table>
+<tr><th>Severity</th><td><strong>Medium</strong></td><th>Category</th><td>Low-level vulnerability · fails only downstream · identifiers and literals</td></tr>
+<tr><th>Status</th><td colspan="3">Confirmed (full chain run 2026-12-09, against rustc)</td></tr>
+<tr><th>Location</th><td colspan="3">The in-repo positive case <code>examples/rsa/mut_borrow_cross_block</code> also fails because of a local named <code>go</code></td></tr>
+</table>
+<p><strong>Repro and observed output</strong></p>
+<pre>// ok_ident_keyword_sla.rsa
+fn main() -&gt; i32 {
+    let go = 1;
+    let fn_ = 2;
+    let defer = 3;
+    let chan = 4;
+    println!("{} {} {} {}", go, fn_, defer, chan);
+    return 0;
+}
+--- rustc (stable, -O):   exit=0  stdout='1 2 3 4\n'
+--- rust2asm→SLA→SA:      SLA_FAIL  Syntax Error: failed to parse a.sla:8:9: error.SyntaxError
+  |
+    6 | 
+    7 | fn main() -&gt; i32 {
+    8 |     let go = 1;
+      |         ^ found 'go', expected identifier
+    9 |     let fn_ = 2;
+  
+
+// ok_ident_keyword_fn.rsa
+fn go(x: i32) -&gt; i32 { return x; }
+fn main() -&gt; i32 {
+    println!("{}", go(3));
+    return 0;
+}
+--- rustc (stable, -O):   exit=0  stdout='3\n'
+--- rust2asm→SLA→SA:      SLA_FAIL  Syntax Error: failed to parse a.sla:7:4: error.SyntaxError
+  |
+    5 | @import "sa_std/fmt.sai"
+    6 | 
+    7 | fn go(x: i32) -&gt; i32 {
+      |    ^ found 'go', expected identifier
+    8 |     return 
+
+// ok_hex_lit.rsa
+fn main() -&gt; i32 {
+    let x = 0xff_u32 + 0b101 + 1_000;
+    println!("{}", x);
+    return 0;
+}
+--- rustc (stable, -O):   exit=0  stdout='1260\n'
+--- rust2asm→SLA→SA:      SLA_FAIL  Syntax Error: failed to parse a.sla:8:19: error.SyntaxError
+  |
+    6 | 
+    7 | fn main() -&gt; i32 {
+    8 |     let x = ((0xff_u32 + 0b101) + 1_000);
+      |                   ^ found '_u32', expected
+
+// f2_unicode_str.rsa
+fn main() -&gt; i32 {
+    let s = "\u{48}i";
+    println!("{}", s);
+    return 0;
+}
+--- rustc (stable, -O):   exit=0  stdout='Hi\n'
+--- rust2asm→SLA→SA:      SA_FAIL  i_wrapper":null,"repair":{"action":"rewrite","hint":"lower structured control flow into labels, branches, and explicit register moves","confidence":"high","suggested_alternatives":["jmp","label","ptr"
+</pre>
+<p><strong>Root cause</strong></p>
+<p>Identifier and literal text is spliced directly into the SLA source.</p>
+<p><strong>Suggested fix</strong></p>
+<p>Keep an SLA reserved-word table and rename on conflict (for example with an <code>r_</code> prefix); strip underscores and suffixes from literals and range-check them against the target type; decode <code>\u{..}</code> inside strings in the translator, or reject it there with a diagnostic (as is done for char).</p>
+
+<h3 id="rs-14">RS-14 — Reading a private field from outside its module is accepted (private functions are rejected); returning a reference from two reference parameters (needs an explicit lifetime, E0106) is accepted; a child module reaching a parent's private item through <code>super::</code> is wrongly rejected</h3>
+<table>
+<tr><th>Severity</th><td><strong>Low</strong></td><th>Category</th><td>Low-level vulnerability · visibility / lifetimes</td></tr>
+<tr><th>Status</th><td colspan="3">Confirmed (full chain run 2026-12-09, against rustc)</td></tr>
+<tr><th>Location</th><td colspan="3">Diagnostic for <code>ok_mod_path</code>: <code>item 'top' is private to module ''</code></td></tr>
+</table>
+<p><strong>Repro and observed output</strong></p>
+<pre>// sa_private_field.rsa
+mod m {
+    pub struct S { a: i32 }
+    pub fn mk() -&gt; S { return S { a: 4 }; }
+}
+fn main() -&gt; i32 {
+    let s = m::mk();
+    println!("{}", s.a);
+    return 0;
+}
+--- rustc (stable):       REJECT  error[E0616]: field `a` of struct `S` is private
+--- rust2asm→SLA→SA:      exit=0  stdout='4\n'
+
+// sa_return_ref_param_mismatch.rsa
+fn pick(a: &amp;i32, b: &amp;i32) -&gt; &amp;i32 {
+    return a;
+}
+fn main() -&gt; i32 {
+    let x = 1;
+    let y = 2;
+    println!("{}", *pick(&amp;x, &amp;y));
+    return 0;
+}
+--- rustc (stable):       REJECT  error[E0106]: missing lifetime specifier
+--- rust2asm→SLA→SA:      exit=0  stdout='1\n'
+
+// ok_mod_path.rsa
+mod a {
+    pub mod b {
+        pub fn f() -&gt; i32 { return 3; }
+    }
+    pub fn g() -&gt; i32 { return b::f() + super::top(); }
+}
+fn top() -&gt; i32 { return 10; }
+fn main() -&gt; i32 {
+    println!("{}", a::g());
+    return 0;
+}
+--- rustc (stable, -O):   exit=0  stdout='13\n'
+--- rust2asm→SLA→SA:      REJECT  rust2asm: error: in fn 'a__g': rust2asm: error: item 'top' is private to module ''
+</pre>
+<p><strong>Root cause</strong></p>
+<p>Visibility is checked only for functions, not fields, and the rule that child modules can see their ancestors' private items is not implemented; lifetime elision rules are not checked.</p>
+<p><strong>Suggested fix</strong></p>
+<p>Run field access through the same visibility check and implement the ancestor-visibility rule; implement elision rules for functions that return references (require an explicit lifetime unless there is a single reference parameter or <code>&amp;self</code>, or reject with a diagnostic).</p>
+
+<h3 id="rs-15">RS-15 — Many ordinary forms inside the claimed surface are rejected: every <code>impl</code> block reports <code>lands in M2</code>; tail expressions, <code>if</code>/<code>match</code> as values, integer match patterns, <code>usize</code>/<code>u8</code>, tuple destructuring, <code>if let</code>/<code>while let</code>, arrays, <code>const</code> and more are rejected</h3>
+<table>
+<tr><th>Severity</th><td><strong>Info</strong></td><th>Category</th><td>Low-level vulnerability · coverage · over-rejection (refutes “basic syntax complete”)</td></tr>
+<tr><th>Status</th><td colspan="3">Confirmed (full chain run 2026-12-09, against rustc)</td></tr>
+<tr><th>Location</th><td colspan="3"><code>sarust@abe7983 rust2asm/src/lower.rs:276-286</code></td></tr>
+</table>
+<p><strong>Offending code</strong></p>
+<p><code>sarust@abe7983 rust2asm/src/lower.rs:276-286</code></p>
+<pre>  276|                 }
+  277|                 Item::Const { name, .. } =&gt; {
+  278|                     return Err(RsaError::lower(format!(
+  279|                         "const '{name}' lowering lands in M2"
+  280|                     )));
+  281|                 }
+  282|                 Item::Impl { ty, .. } =&gt; {
+  283|                     return Err(RsaError::lower(format!(
+  284|                         "impl '{ty}' lowering lands in M2"
+  285|                     )));
+  286|                 }</pre>
+<p><strong>Repro and observed output</strong></p>
+<pre>// k_impl_simple.rsa
+struct C { n: i32 }
+impl C {
+    fn get(&amp;self) -&gt; i32 {
+        return self.n;
+    }
+}
+fn main() -&gt; i32 {
+    let c = C { n: 4 };
+    println!("{}", c.get());
+    return 0;
+}
+--- rustc (stable, -O):   exit=0  stdout='4\n'
+--- rust2asm→SLA→SA:      REJECT  rust2asm: error: impl 'C' lowering lands in M2
+
+// ok_tail_expr.rsa
+fn sq(x: i32) -&gt; i32 {
+    x * x
+}
+fn main() -&gt; i32 {
+    println!("{}", sq(7));
+    return 0;
+}
+--- rustc (stable, -O):   exit=0  stdout='49\n'
+--- rust2asm→SLA→SA:      REJECT  rust2asm: error at 3:1: expected ';' after expression statement
+
+// ok_if_expr.rsa
+fn main() -&gt; i32 {
+    let c = 5;
+    let y = if c &gt; 3 { 1 } else { 2 };
+    println!("{}", y);
+    return 0;
+}
+--- rustc (stable, -O):   exit=0  stdout='1\n'
+--- rust2asm→SLA→SA:      REJECT  rust2asm: error at 3:26: expected ';' after expression statement
+
+// k_match_int_block.rsa
+fn main() -&gt; i32 {
+    let c = 2;
+    match c {
+        1 =&gt; { println!("a"); }
+        _ =&gt; { println!("b"); }
+    }
+    return 0;
+}
+--- rustc (stable, -O):   exit=0  stdout='b\n'
+--- rust2asm→SLA→SA:      REJECT  rust2asm: error at 4:9: pattern integer literal '1' is rejected in the M2 first slice: only enum-variant patterns and '_' are supported
+
+// ok_usize.rsa
+fn main() -&gt; i32 {
+    let n: usize = 3;
+    println!("{}", n + 1);
+    return 0;
+}
+--- rustc (stable, -O):   exit=0  stdout='4\n'
+--- rust2asm→SLA→SA:      REJECT  rust2asm: error: in fn 'main': type 'usize' has no SLA mapping in the M2 second step
+
+// ok_tuple_destructure.rsa
+fn main() -&gt; i32 {
+    let t = (1, 2, 3);
+    let (a, b, c) = t;
+    println!("{} {} {}", a, b, c);
+    return 0;
+}
+--- rustc (stable, -O):   exit=0  stdout='1 2 3\n'
+--- rust2asm→SLA→SA:      REJECT  rust2asm: error at 3:9: expected identifier but found '('
+
+// ok_if_let.rsa
+fn main() -&gt; i32 {
+    let o: Option&lt;i32&gt; = Some(4);
+    if let Some(x) = o {
+        println!("{}", x);
+    } else {
+        println!("none");
+    }
+    return 0;
+}
+--- rustc (stable, -O):   exit=0  stdout='4\n'
+--- rust2asm→SLA→SA:      REJECT  rust2asm: error at 3:12: expected '{' but found identifier 'Some'
+</pre>
+<table>
+<tr><th>Claimed surface</th><th>Rejected form</th><th>Diagnostic (excerpt)</th></tr>
+<tr><td>match</td><td>no comma after a block arm; <code>0..=5</code>, <code>6 | 7</code>; guards</td><td><code>expected ',' after match arm</code> / <code>match guards are rejected</code></td></tr>
+<tr><td>structs / enums</td><td>destructuring, <code>..p</code> update, struct variants, explicit discriminants</td><td><code>struct variant 'P' is rejected</code></td></tr>
+<tr><td>Option / Result</td><td><code>is_some</code>, <code>unwrap_or</code>, <code>?</code> on Option, <code>let ... else</code></td><td><code>not on the M3 Vec whitelist</code> / `<code> </code>?<code> on Option lands later </code>`</td></tr>
+<tr><td>loops</td><td>labelled break/continue, <code>break value</code>, <code>1..=10</code>, <code>.rev()</code>, <code>.step_by()</code></td><td><code>explicit lifetime annotations are rejected (found lifetime 'outer')</code></td></tr>
+<tr><td>arrays / slices</td><td><code>[1, 2, 3]</code>, <code>[7; 4]</code>, <code>&amp;s[1..3]</code>, <code>&amp;[i32]</code></td><td><code>array literal lowering lands in M3</code></td></tr>
+<tr><td>strings</td><td><code>.clone()</code>, comparing <code>chars()</code> with a char, <code>push_str</code> on a <code>&amp;mut String</code> parameter</td><td>`<code> </code>&amp;mut String<code> has no lowering in the M4 slice </code>`</td></tr>
+<tr><td>other</td><td>generic structs, <code>const</code>/<code>static</code>, block-scope shadowing, nested fns, traits, closures, fn pointers, <code>use a::{b, c}</code></td><td><code>const 'K' lowering lands in M2</code> / <code>bare block as a statement is not in the M1 preview slice</code></td></tr>
+</table>
+<p>16 of the 36 positive cases in <code>examples/rsa/</code> are rejected by rust2asm (tail expressions 7, <code>usize</code> 2, <code>std::env::var</code> 3, <code>std::fs::read_to_string</code> 1, turbofish 1, <code>.is_ok()</code> 1, unsafe 1 — the last one correctly).</p>
+<p><strong>Root cause</strong></p>
+<p>The implementation is still at the M2–M4 slice stage; lines 276-286 reject <code>const</code> and <code>impl</code> outright with “lands in M2”. These rejections all carry diagnostics, so they are honest rejections rather than mistranslations, but they contradict the claim that “all basic syntax except macros is complete”.</p>
+<p><strong>Suggested fix</strong></p>
+<p>Either generate the claimed surface from tests (a positive and a negative case per item), or implement impl, tail expressions, integer match, usize and tuples before publishing the claim.</p>
+
+<h3 id="rs-16">RS-16 — <code>cargo test</code> does not check behaviour: the e2e test only checks parsing; the behaviour harnesses (sweep 180, D0 32/0, minim 23) are not in the repo; 13 of the 180 positive cases are programs rustc rejects</h3>
+<table>
+<tr><th>Severity</th><td><strong>Info</strong></td><th>Category</th><td>Low-level vulnerability · test infrastructure</td></tr>
+<tr><th>Status</th><td colspan="3">Confirmed (code reading + run)</td></tr>
+<tr><th>Location</th><td colspan="3"><code>sarust@abe7983 rust2asm/tests/e2e_positive.rs:1-2</code><br><code>sarust@abe7983 rust2asm/tests/e2e_positive.rs:25-28</code></td></tr>
+</table>
+<p><strong>Offending code</strong></p>
+<p><code>sarust@abe7983 rust2asm/tests/e2e_positive.rs:1-2</code></p>
+<pre>    1| //! Positive check: every .rsa file under tests/e2e/ must parse inside the
+    2| //! v1 subset (M0 checks parsing only; full lowering + run lands in M1).</pre>
+<p><code>sarust@abe7983 rust2asm/tests/e2e_positive.rs:25-28</code></p>
+<pre>   25|         let src = std::fs::read_to_string(path)
+   26|             .unwrap_or_else(|e| panic!("cannot read {}: {e}", path.display()));
+   27|         if let Err(e) = rust2asm::parse_file(&amp;src) {
+   28|             failures.push(format!("{}: {e}", path.display()));</pre>
+<p><strong>Repro and observed output</strong></p>
+<pre>$ cd rust2asm &amp;&amp; cargo test --release
+lib:            test result: ok. 372 passed; 0 failed
+e2e_positive:   test result: ok. 1 passed    # parse_file over 180 .rsa, no lowering, no run
+lower_reject:   test result: ok. 1 passed    # 63 negatives, all loud with the expected substring
+reject_harness: test result: ok. 1 passed    # 41 negatives
+
+# independent full-chain differential over tests/e2e/*.rsa (rustc as oracle)
+155 MATCH | 3 MISMATCH | 13 rustc-rejects-but-runs | 3 rustc-rejects, SLA catches downstream
+1 SLA TypeMismatch on legal Rust (str_n02_push_char) | 3 module fragments | 2 multi-file (n/a)</pre>
+<p><strong>Root cause</strong></p>
+<p>Behaviour checks rely on scripts outside the repo (the README points at <code>/media/vdb/rust2asm-work/...</code>), so third parties cannot reproduce them; positive cases only need to parse, not to be legal Rust. Also, <code>INVENTORY.md</code>, <code>STD_MAP.md</code> and <code>TEST_LOG.md</code> describe the sealed MIR route, not rust2asm.</p>
+<p><strong>Suggested fix</strong></p>
+<p>Commit the differential harness and wire it into <code>cargo test</code>: positive cases must compile under rustc with byte-identical output, and negative cases must also be rejected by rustc; keep a separate syntax-surface inventory for rust2asm.</p>
+
+<h2>3. Part B: Performance issues</h2>
+
+<h3 id="rs-p1">RS-P1 — <code>push_str</code> lowers to a whole-string rebuild <code>s = format("{}{}", s, x)</code>, which is O(n²): 20k appends take 3.33 s (rustc about 1 ms)</h3>
+<table>
+<tr><th>Severity</th><td><strong>High</strong></td><th>Category</th><td>Performance issue · performance · string append</td></tr>
+<tr><th>Status</th><td colspan="3">Confirmed (full chain run 2026-12-09, against rustc)</td></tr>
+<tr><th>Location</th><td colspan="3"><code>sarust@abe7983 rust2asm/src/lower.rs:11068-11071</code></td></tr>
+</table>
+<p><strong>Offending code</strong></p>
+<p><code>sarust@abe7983 rust2asm/src/lower.rs:11068-11071</code></p>
+<pre>11068|     match expr_str_kind(recv, local_strs, cur, cx) {
+11069|         Some(StrKind::Raw | StrKind::RawBuf) =&gt; Ok(format!(
+11070|             "{recv_name} = format(\"{{}}{{}}\", {recv_name}, {arg_s})"
+11071|         )),</pre>
+<p><strong>Repro and observed output</strong></p>
+<pre>// perf_build_N.rsa: while i &lt; N { s.push_str("a,"); i += 1; }  c = s.len();
+// generated SLA:
+    while (i &lt; 5000) {
+        s = format("{}{}", s, "a,");
+        i = (i + 1);
+    }
+
+N (push_str)   rust2asm chain   rustc -O
+ 5,000         0.209 s          ~0.001 s
+10,000         0.838 s          ~0.001 s
+20,000         3.329 s          ~0.001 s      # x2 input -&gt; x4 time</pre>
+<p>Measured on an aarch64 sandbox; absolute times differ from your machines, but the ratios are comparable.</p>
+<p><strong>Root cause</strong></p>
+<p>Line 11070 builds a new String and copies the old content on every append for Raw/RawBuf receivers.</p>
+<p><strong>Suggested fix</strong></p>
+<p>Switch to an in-place append from sa_std (something like <code>sa_string_append</code>/<code>sa_vec_u8_extend</code>, with geometric growth) and add a performance regression with 10⁵ appends.</p>
+
+<h3 id="rs-p2">RS-P2 — Superlinear split is still present; the known measurement includes RS-P1's string-building cost</h3>
+<table>
+<tr><th>Severity</th><td><strong>Medium</strong></td><th>Category</th><td>Performance issue · performance · split (known clvii)</td></tr>
+<tr><th>Status</th><td colspan="3">Confirmed (full chain run 2026-12-09, against rustc)</td></tr>
+<tr><th>Location</th><td colspan="3"><code>perf_split_N.rsa</code> minus <code>perf_build_N.rsa</code></td></tr>
+</table>
+<p><strong>Repro and observed output</strong></p>
+<pre>chars   build+split   build only   split part   rustc
+10,000  0.334 s       0.209 s      ~0.12 s      0.001 s
+20,000  1.270 s       0.838 s      ~0.43 s      0.001 s
+40,000  5.233 s       3.329 s      ~1.90 s      0.001 s</pre>
+<p><strong>Root cause</strong></p>
+<p>The split part itself grows about 4× when the input doubles, but most of the total comes from RS-P1.</p>
+<p><strong>Suggested fix</strong></p>
+<p>Fix RS-P1 first, then measure split on its own; the split cursor should advance by offset instead of rescanning from the start or copying the remainder each time.</p>
+
+<h2>4. Status of the brief's §4 known gaps</h2>
+
+<table>
+<tr><th>#</th><th>Known item</th><th>Status</th></tr>
+<tr><td>1</td><td>(clvii) superlinear split</td><td>Still present; most of the time comes from <code>push_str</code>'s O(n²) (RS-P1/P2)</td></tr>
+<tr><td>2</td><td><code>\u{...}</code> escapes (F2)</td><td>Split: char literals are rejected by the translator; string literals pass and only fail in SA with <code>InvalidLiteral</code> (RS-13)</td></tr>
+<tr><td>3</td><td>Str <code>.len()</code> (F1-LEN)</td><td>Changed: from failing to compile to silently returning a wrong value (RS-11)</td></tr>
+<tr><td>4</td><td>G3-L1 over-rejecting push_str in a dead branch</td><td>Still present (<code>g3l1_dead_branch_push</code>)</td></tr>
+<tr><td>5</td><td>G3-L2 derived values untracked</td><td>Still present and wider: moves and by-value arguments while the cursor itself lives are also accepted (RS-04)</td></tr>
+<tr><td>6</td><td>G3-F1 println of Option prints only the discriminant</td><td>Changed: <code>println!("{}", o)</code> (rejected by Rust itself) still passes the translator, and SA here reports <code>moved value is no longer usable</code>; <code>{:?}</code> prints literally (RS-06)</td></tr>
+<tr><td>7</td><td>(clxvi) G4-F1 <code>*r = format!(..)</code></td><td>Confirmed at the pinned commit; <code>String::from</code> is affected too (RS-12)</td></tr>
+</table>
+
+<h2>5. Suggested fix order</h2>
+
+<ul>
+<li>Immediately: RS-01 (register String views as borrows), RS-02 (short-circuit), RS-05/06 (evaluate format arguments first, validate format strings).</li>
+<li>Short term: RS-03/04 (move dataflow), RS-07/08 (division by zero and widths), RS-P1 (in-place append), RS-16 (rustc as oracle in cargo test, clean up the 13 illegal positive cases).</li>
+<li>Medium term: RS-09 to RS-14, and implement impl, tail expressions, integer match, usize and tuples per RS-15 before publishing the claim.</li>
+</ul>
+
+<div class="lang-switch" style="margin:16px 0 8px;font-size:13px;"><a href="../../cn/content/26_security_audit/06_sarust_rust2asm.html">中文版</a></div>
+<footer class="copyright">© 2026 layola13 · SA / SLA Help Documentation · Please credit the source when reposting<br>The SA compiler (<a href="https://github.com/layola13/sci">sci</a>) is released under the Apache License 2.0, with copyright held by the authors listed in NOTICE; the plugins and upstream components mentioned in this documentation remain under their respective original licenses.</footer>
+</body>
+</html>

@@ -1,0 +1,1213 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>sarust / rust2asm 复测（abe7983）</title>
+<link rel="stylesheet" href="../../assets/help.css">
+</head>
+<body class="topic">
+<div class="topic-header">安全与性能审计（2026-12） &gt; sarust / rust2asm 复测（abe7983）</div>
+<h1>sarust / rust2asm 复测（abe7983）</h1>
+
+<p>对象：<code>layola13/sarust</code> 分支 <code>rust2asm</code> @ <code>abe7983df23e013eb50b50b9661ef8bfda095e40</code>（2026-12-09，<code>D-IMPL-4-G3: split iterator value position via cursor form</code>）中的 <code>rust2asm/</code> crate。复测按发布方 brief 进行：只验转译器面，<code>rsc/mir2sa/</code> 不在范围。仓库一行未改。</p>
+<div class="warning"><span class="label">警告</span>方法：每个 <code>.rsa</code> 走全链 <code>rust2asm --emit-sla</code> → <code>sla build</code>（sla <code>5a26bb9</code>）→ <code>sa build</code>（sci <code>f28c808</code>）→ 原生运行；参照是同一源文件经 rustc stable（cargo 1.100.1，<code>-O</code>）编译运行（<code>fn main() -&gt; i32</code> 包成 <code>exit(code)</code>）。逐字节比较 stdout 与退出码。共 235 个探针，加上仓内 <code>tests/e2e</code>（180）与 <code>examples/rsa</code>（36）。标“链路”的条目，其根因可能在 SLA/SA（本机 sci 比上游 HEAD <code>89be776</code> 略旧），但转译器把 Rust 语义直接映射到语义不同的构造，按 brief“语义以原版 Rust 为准”仍计为转译缺陷。</div>
+
+<h2>1. 摘要</h2>
+
+<p><strong>总判：声称“在 abe7983 上 Rust 基本语法除宏以外已齐全、无静默错译”不成立。</strong>
+- 静默接受：至少 29 个 rustc 必拒的程序被放行并跑出结果，其中 RS-01 是释放后使用。
+- 错译：<code>&amp;&amp;</code>/<code>||</code> 不短路（RS-02）、格式化参数求值交错（RS-05）、格式说明原样打印（RS-06）、除零返回 0（RS-07）、i32 位宽（RS-08）。
+- 误拒：<code>impl</code> 块、尾表达式、整数 match 等常规写法被拒（RS-15）。
+- 正面结果：宏（<code>assert!</code>、<code>vec!</code>、<code>panic!</code>、自定义宏等 12 种）、<code>unsafe</code>、<code>static mut</code>、<code>extern</code>、外部 crate 均被带诊断拒绝；两个 <code>&amp;mut</code> 同时存活、共享借用期间写入、悬垂返回、未初始化读取等 35 个负例探针被正确拒绝。
+- 优先修：RS-01、RS-02、RS-03/04、RS-05/06。</p>
+
+<p><strong>A. 底层漏洞</strong></p>
+
+<table>
+<tr><th>ID</th><th>严重度</th><th>状态</th><th>类别</th><th>一句话</th></tr>
+<tr><td><a href="#rs-01">RS-01</a></td><td>Critical</td><td>已确认</td><td>借用检查 · 释放后使用</td><td>String 被共享借用期间整体再赋值未被拒绝，旧缓冲被释放，借用打印出垃圾字节</td></tr>
+<tr><td><a href="#rs-02">RS-02</a></td><td>Critical</td><td>已确认（链路）</td><td>错译 · 控制流</td><td><code>&amp;&amp;</code> / <code>||</code> 不短路：右侧总被求值，守卫写法 <code>v.len() &gt; 0 &amp;&amp; v[0] &gt; 0</code> 在空 Vec 上越界崩溃</td></tr>
+<tr><td><a href="#rs-03">RS-03</a></td><td>High</td><td>已确认</td><td>借用检查 · use-after-move</td><td>6 种 use-after-move 形状被放行：按值传参后再用、仅在一个分支内 move、字段 move、循环内重复 move</td></tr>
+<tr><td><a href="#rs-04">RS-04</a></td><td>High</td><td>已确认</td><td>借用检查 · split 游标（G3 声称面）</td><td>与 G3 声称矛盾：split 游标存活时移动源串、把源串传入函数被放行；for-split 循环中 push_str、collect 后 push_str、派生值后 push_str 也被放行</td></tr>
+<tr><td><a href="#rs-05">RS-05</a></td><td>High</td><td>已确认（链路）</td><td>错译 · 求值顺序</td><td><code>println!</code> / <code>format!</code> 的参数没有先求值再输出，带副作用的参数与输出交错；仓内 3 个正例的期望值把这种交错写成了基线</td></tr>
+<tr><td><a href="#rs-06">RS-06</a></td><td>High</td><td>已确认</td><td>错译 · 格式化（应响亮拒绝）</td><td>格式说明不校验，<code>{:?}</code> <code>{:x}</code> <code>{:&gt;5}</code> <code>{{}}</code> <code>{n}</code> <code>{1}</code> 被原样打印</td></tr>
+<tr><td><a href="#rs-07">RS-07</a></td><td>High</td><td>已确认（链路）</td><td>错译 · 算术</td><td>运行期除零、对零取模返回 0 并继续执行（Rust 会 panic，exit 101）</td></tr>
+<tr><td><a href="#rs-08">RS-08</a></td><td>High</td><td>已确认（链路）</td><td>错译 · 整数宽度</td><td>i32 局部变量不按 32 位运算：<code>2147483647 + 1</code> 得 2147483648；<code>(-1i32) as u32</code> 得 18446744073709551615</td></tr>
+<tr><td><a href="#rs-09">RS-09</a></td><td>Medium</td><td>已确认</td><td>类型 / 可变性检查</td><td>可变性与类型检查缺失：非 mut 绑定上调用 <code>push</code>/<code>next</code>、i32 与 i64 混算、i32 下标、<code>String</code> 直接传 <code>&amp;str</code>、对 u32 取负、越界字面量均被放行（仓内正例有 10 个属此类）</td></tr>
+<tr><td><a href="#rs-10">RS-10</a></td><td>Medium</td><td>已确认</td><td>穷尽性 / 返回路径</td><td>Option 上的非穷尽 match 被放行（无臂命中时静默跳过）；<code>if</code> 无 <code>else</code> 导致缺返回值的函数被放行并返回 0</td></tr>
+<tr><td><a href="#rs-11">RS-11</a></td><td>Medium</td><td>已确认</td><td>错译 · 字符与字符串</td><td>char 被降成整数，打印成码点（<code>'x'</code> → 120）；<code>&amp;str</code> 的 <code>.len()</code> 静默给错值（<code>"abc"</code> 与 <code>""</code> 都得 2）</td></tr>
+<tr><td><a href="#rs-12">RS-12</a></td><td>Medium</td><td>已确认（链路）</td><td>错译 · <code>&amp;mut String</code> 写穿（已知 G4-F1）</td><td>在钉版上确认 <code>*r = format!(..)</code> 写穿后得到垃圾，并且 <code>*r = String::from(..)</code> 同样中招（范围比登记的更大）</td></tr>
+<tr><td><a href="#rs-13">RS-13</a></td><td>Medium</td><td>已确认</td><td>下游才失败 · 标识符与字面量</td><td>Rust 合法标识符与 SLA 关键字冲突时不改名（<code>go</code>、<code>select</code> 作局部名或函数名），字面量不规范化（<code>0xff_u32</code>、<code>1_000</code>、u64 最大值、字符串内 <code>\u{..}</code>），产物在 SLA/SA 才报错</td></tr>
+<tr><td><a href="#rs-14">RS-14</a></td><td>Low</td><td>已确认</td><td>可见性 / 生命周期</td><td>模块外读私有字段被放行（私有函数能被拒）；两个引用形参返回引用（需显式生命周期，E0106）被放行；子模块经 <code>super::</code> 访问父模块私有项反被误拒</td></tr>
+<tr><td><a href="#rs-15">RS-15</a></td><td>Info</td><td>已确认</td><td>覆盖面 · 误拒（证伪“基本语法齐全”）</td><td>声称面内的常规写法大量被拒：<code>impl</code> 块一律 <code>lands in M2</code>；尾表达式、<code>if</code>/<code>match</code> 作值、整数 match 模式、<code>usize</code>/<code>u8</code>、元组解构、<code>if let</code>/<code>while let</code>、数组、<code>const</code> 等都被拒</td></tr>
+<tr><td><a href="#rs-16">RS-16</a></td><td>Info</td><td>已确认</td><td>测试基建</td><td><code>cargo test</code> 不验证行为：e2e 测试只检查能否解析；行为对照 harness（sweep 180、D0 32/0、minim 23）不在仓内；180 个正例中 13 个是 rustc 拒收的程序</td></tr>
+</table>
+
+<p><strong>B. 性能问题</strong></p>
+
+<table>
+<tr><th>ID</th><th>严重度</th><th>状态</th><th>类别</th><th>一句话</th></tr>
+<tr><td><a href="#rs-p1">RS-P1</a></td><td>High</td><td>已确认</td><td>性能 · 字符串追加</td><td><code>push_str</code> 降成整串重建 <code>s = format("{}{}", s, x)</code>，复杂度 O(n²)：2 万次追加 3.33 s（rustc 约 1 ms）</td></tr>
+<tr><td><a href="#rs-p2">RS-P2</a></td><td>Medium</td><td>已确认</td><td>性能 · split（已知 clvii）</td><td>split 超线性仍在；已知测量中混入了 RS-P1 的建串开销</td></tr>
+</table>
+
+<h2>2. A 部分：底层漏洞（内存安全、健全性、注入、DoS、权限绕过）</h2>
+
+<h3 id="rs-01">RS-01 — String 被共享借用期间整体再赋值未被拒绝，旧缓冲被释放，借用打印出垃圾字节</h3>
+<table>
+<tr><th>严重度</th><td><strong>Critical</strong></td><th>类别</th><td>底层漏洞 · 借用检查 · 释放后使用</td></tr>
+<tr><th>状态</th><td colspan="3">已确认（2026-12-09 全链实跑，对照 rustc）</td></tr>
+<tr><th>位置</th><td colspan="3"><code>sarust@abe7983 rust2asm/src/lower.rs:6820-6833</code><br><code>sarust@abe7983 rust2asm/src/lower.rs:6858-6862</code></td></tr>
+</table>
+<p><strong>问题代码</strong></p>
+<p><code>sarust@abe7983 rust2asm/src/lower.rs:6820-6833</code></p>
+<pre> 6820|                 AssignTarget::Field { recv, .. } | AssignTarget::Index { recv, .. } =&gt; {
+ 6821|                     expr_root_name(recv).filter(|r| {
+ 6822|                         live.contains_key(r) || self.param_borrows.contains_key(r)
+ 6823|                     })
+ 6824|                 }
+ 6825|                 AssignTarget::Path(_) =&gt; None,
+ 6826|             };
+ 6827|             for b in live.values() {
+ 6828|                 if Some(&amp;b.name) == written_through.as_ref() {
+ 6829|                     continue;
+ 6830|                 }
+ 6831|                 if !b.target.overlaps(&amp;tp) {
+ 6832|                     continue;
+ 6833|                 }</pre>
+<p><code>sarust@abe7983 rust2asm/src/lower.rs:6858-6862</code></p>
+<pre> 6858|                             })
+ 6859|                         });
+ 6860|                         return Err(self.lower_err(format!(
+ 6861|                             "in fn '{}': cannot assign to `{}` while borrow `{}` is still live (M4: `{}` is used after this statement{}; move the assign after its last use)",
+ 6862|                             self.fname,</pre>
+<p><strong>复现与实测输出</strong></p>
+<pre>// sa_ref_string_then_clear.rsa
+fn main() -&gt; i32 {
+    let mut s = String::from("ab");
+    let r = &amp;s;
+    s = String::from("zz");
+    println!("{}", r);
+    return 0;
+}
+--- rustc (stable):       REJECT  error[E0506]: cannot assign to `s` because it is borrowed
+--- rust2asm→SLA→SA:      exit=0  stdout='\x14\x0e\n'
+
+// k_uaf_reassign_print.rsa
+fn main() -&gt; i32 {
+    let mut s = String::from("abcdefgh");
+    let r = &amp;s;
+    s = String::from("zz");
+    println!("{}", r);
+    return 0;
+}
+--- rustc (stable):       REJECT  error[E0506]: cannot assign to `s` because it is borrowed
+--- rust2asm→SLA→SA:      exit=0  stdout='��\x00\x00\x00\x00\x00\x00\n'
+
+// k_vec_reassign_ref.rsa
+fn main() -&gt; i32 {
+    let mut v: Vec&lt;i32&gt; = Vec::new();
+    v.push(7);
+    let r = &amp;v;
+    v = Vec::new();
+    println!("{}", r.len());
+    return 0;
+}
+--- rustc (stable):       REJECT  error[E0506]: cannot assign to `v` because it is borrowed
+--- rust2asm→SLA→SA:      REJECT  rust2asm: error: in fn 'main': cannot assign to `v` while borrow `r` is still live (M4: `r` is used after this statement; move the assign after its last use)
+</pre>
+<p>同形的 Vec 版（第三例）被正确拒绝，说明问题出在 String 借用没有进入借用登记。</p>
+<p><strong>根因</strong></p>
+<p>再赋值冲突检查（第 6827-6861 行）只遍历 <code>live</code> 里登记的借用。<code>let r = &amp;s;</code> 在 <code>s: String</code> 时被降成 Str 视图（产物 <code>let r = Str { ptr: STR_PTR(STRING_BUF_AS_STR(s)) as u64, len: ... }</code>），这条视图没有作为对 <code>s</code> 的借用写进 <code>live</code>，所以随后的 <code>s = String::from(..)</code> 不冲突；SLA 侧旧缓冲被释放，<code>r</code> 悬垂。</p>
+<p><strong>修复建议</strong></p>
+<p>把 <code>&amp;String</code>、<code>.as_str()</code>、split 游标等所有 Str 视图都登记为对根 String 的共享借用（复用 Vec 的 <code>BorrowBind</code> 路径），这样再赋值、move、<code>push_str</code> 都会走同一套冲突检查。补负例：<code>let r = &amp;s; s = ..; use(r)</code>。</p>
+
+<h3 id="rs-02">RS-02 — <code>&amp;&amp;</code> / <code>||</code> 不短路：右侧总被求值，守卫写法 <code>v.len() &gt; 0 &amp;&amp; v[0] &gt; 0</code> 在空 Vec 上越界崩溃</h3>
+<table>
+<tr><th>严重度</th><td><strong>Critical</strong></td><th>类别</th><td>底层漏洞 · 错译 · 控制流</td></tr>
+<tr><th>状态</th><td colspan="3">已确认（链路：根因可能在 SLA/SA，转译器未规避）</td></tr>
+<tr><th>位置</th><td colspan="3"><code>sarust@abe7983 rust2asm/src/lower.rs:12077-12082</code></td></tr>
+</table>
+<p><strong>问题代码</strong></p>
+<p><code>sarust@abe7983 rust2asm/src/lower.rs:12077-12082</code></p>
+<pre>12077|             } else {
+12078|                 Ok(format!(
+12079|                     "({} {op} {})",
+12080|                     lower_expr(l, in_main, fname, ret_ty, cur, locals, local_strs, cx)?,
+12081|                     lower_expr(r, in_main, fname, ret_ty, cur, locals, local_strs, cx)?
+12082|                 ))</pre>
+<p><strong>复现与实测输出</strong></p>
+<pre>// k_and_short.rsa
+fn t(x: bool) -&gt; bool {
+    println!("eval {}", x);
+    return x;
+}
+fn main() -&gt; i32 {
+    let r = t(false) &amp;&amp; t(true);
+    println!("{}", r);
+    return 0;
+}
+--- rustc (stable, -O):   exit=0  stdout='eval false\nfalse\n'
+--- rust2asm→SLA→SA:      exit=0  stdout='eval false\neval true\nfalse\n'
+
+// k_or_short.rsa
+fn t(x: bool) -&gt; bool {
+    println!("eval {}", x);
+    return x;
+}
+fn main() -&gt; i32 {
+    let r = t(true) || t(false);
+    println!("{}", r);
+    return 0;
+}
+--- rustc (stable, -O):   exit=0  stdout='eval true\ntrue\n'
+--- rust2asm→SLA→SA:      exit=0  stdout='eval true\neval false\ntrue\n'
+
+// k_and_guard_index2.rsa
+fn first_pos(v: &amp;Vec&lt;i32&gt;) -&gt; i32 {
+    if v.len() &gt; 0 &amp;&amp; v[0] &gt; 0 {
+        return 1;
+    }
+    return 0;
+}
+fn main() -&gt; i32 {
+    let v: Vec&lt;i32&gt; = Vec::new();
+    println!("{}", first_pos(&amp;v));
+    return 0;
+}
+--- rustc (stable, -O):   exit=0  stdout='0\n'
+--- rust2asm→SLA→SA:      exit=160  stdout=''
+</pre>
+<pre># a.sa for k_and_short (sla build output): both calls run, then a bitwise and
+    tmp_5 = call @sla__t(tmp_4)
+    tmp_7 = call @sla__t(tmp_6)
+    tmp_8 = and tmp_5, tmp_7</pre>
+<p><strong>根因</strong></p>
+<p>非字符串的二元运算在第 12077-12082 行原样透传为 SLA <code>(l &amp;&amp; r)</code>，SLA 代码生成把它编成两边都求值后按位 <code>and</code>/<code>or</code>。转译器没有为 Rust 的短路语义做降级。</p>
+<p><strong>修复建议</strong></p>
+<p>在第 12077 行前对 <code>&amp;&amp;</code>/<code>||</code> 单独处理：<code>a &amp;&amp; b</code> → <code>if a { b } else { false }</code>，<code>a || b</code> → <code>if a { true } else { b }</code>（值位置用临时变量承接）。或者要求 SLA 提供短路运算并在 SLA 侧加回归测试。</p>
+
+<h3 id="rs-03">RS-03 — 6 种 use-after-move 形状被放行：按值传参后再用、仅在一个分支内 move、字段 move、循环内重复 move</h3>
+<table>
+<tr><th>严重度</th><td><strong>High</strong></td><th>类别</th><td>底层漏洞 · 借用检查 · use-after-move</td></tr>
+<tr><th>状态</th><td colspan="3">已确认（2026-12-09 全链实跑，对照 rustc）</td></tr>
+<tr><th>位置</th><td colspan="3"><code>sarust@abe7983 rust2asm/tests/e2e/tuple_mixed.rsa:1-9</code><br>（仓内正例；转译器中没有路径敏感的 move 状态）</td></tr>
+</table>
+<p><strong>问题代码</strong></p>
+<p><code>sarust@abe7983 rust2asm/tests/e2e/tuple_mixed.rsa:1-9</code></p>
+<pre>    1| struct Mixed(i32, i64);
+    2| fn get0(p: Mixed) -&gt; i32 {
+    3|     return p.0;
+    4| }
+    5| fn main() -&gt; i32 {
+    6|     let m = Mixed(3, 4);
+    7|     println!("a={} b={}", get0(m), m.1);
+    8|     return 0;
+    9| }</pre>
+<p><strong>复现与实测输出</strong></p>
+<pre>// sa_uam_struct.rsa
+struct P { a: i32 }
+fn eat(p: P) -&gt; i32 {
+    return p.a;
+}
+fn main() -&gt; i32 {
+    let p = P { a: 3 };
+    let x = eat(p);
+    println!("x={} a={}", x, p.a);
+    return 0;
+}
+--- rustc (stable):       REJECT  error[E0382]: borrow of moved value: `p`
+--- rust2asm→SLA→SA:      exit=0  stdout='x=3 a=3\n'
+
+// sa_uam_vec_fn_i32.rsa
+fn take(v: Vec&lt;i32&gt;) -&gt; i32 {
+    return 0;
+}
+fn main() -&gt; i32 {
+    let mut v: Vec&lt;i32&gt; = Vec::new();
+    v.push(1);
+    let n = take(v);
+    v.push(2);
+    println!("n={} v0={}", n, v[0]);
+    return 0;
+}
+--- rustc (stable):       REJECT  error[E0382]: borrow of moved value: `v`
+--- rust2asm→SLA→SA:      exit=0  stdout='n=0 v0=1\n'
+
+// sa_moved_in_branch.rsa
+fn eat(s: String) -&gt; i32 {
+    return 0;
+}
+fn main() -&gt; i32 {
+    let s = String::from("a");
+    let c = true;
+    if c {
+        eat(s);
+    }
+    println!("{}", s);
+    return 0;
+}
+--- rustc (stable):       REJECT  error[E0382]: borrow of moved value: `s`
+--- rust2asm→SLA→SA:      exit=0  stdout='a\n'
+
+// sa_struct_field_move_then_use.rsa
+struct W { s: String }
+fn main() -&gt; i32 {
+    let w = W { s: String::from("a") };
+    let t = w.s;
+    println!("{} {}", t, w.s);
+    return 0;
+}
+--- rustc (stable):       REJECT  error[E0382]: borrow of moved value: `w.s`
+--- rust2asm→SLA→SA:      exit=0  stdout='a a\n'
+
+// sa_uam_loop.rsa
+fn eat(v: Vec&lt;i32&gt;) -&gt; i32 {
+    return 0;
+}
+fn main() -&gt; i32 {
+    let v: Vec&lt;i32&gt; = Vec::new();
+    let mut i = 0;
+    while i &lt; 2 {
+        eat(v);
+        i += 1;
+    }
+    return 0;
+}
+--- rustc (stable):       REJECT  error[E0382]: use of moved value: `v`
+--- rust2asm→SLA→SA:      exit=0  stdout=''
+
+// tuple_mixed.rsa
+struct Mixed(i32, i64);
+fn get0(p: Mixed) -&gt; i32 {
+    return p.0;
+}
+fn main() -&gt; i32 {
+    let m = Mixed(3, 4);
+    println!("a={} b={}", get0(m), m.1);
+    return 0;
+}
+--- rustc (stable):       REJECT  error[E0382]: borrow of moved value: `m`
+--- rust2asm→SLA→SA:      exit=0  stdout='a=3 b=4\n'
+</pre>
+<p>只有最直接的 <code>let t = s; use(s)</code> 被 SLA 的 Referee 在下游拦下（<code>UseAfterMove</code>），转译器本身一个都没拒。</p>
+<p><strong>根因</strong></p>
+<p>转译器只在借用冲突上做 NLL 式检查，没有“已初始化 / 已移出”的数据流状态：不跟踪按值实参、分支合流、循环回边和字段粒度的 move。</p>
+<p><strong>修复建议</strong></p>
+<p>在 <code>BorrowPass</code> 旁加一个 move 数据流：每个局部（及字段路径）维护 {已初始化, 已移出, 可能已移出} 格，分支取并、循环迭代到不动点；非 Copy 类型按值传参、<code>let t = x</code>、<code>x.f</code> 读出时标记移出，之后任何使用都响亮拒绝。</p>
+
+<h3 id="rs-04">RS-04 — 与 G3 声称矛盾：split 游标存活时移动源串、把源串传入函数被放行；for-split 循环中 push_str、collect 后 push_str、派生值后 push_str 也被放行</h3>
+<table>
+<tr><th>严重度</th><td><strong>High</strong></td><th>类别</th><td>底层漏洞 · 借用检查 · split 游标（G3 声称面）</td></tr>
+<tr><th>状态</th><td colspan="3">已确认（2026-12-09 全链实跑，对照 rustc）</td></tr>
+<tr><th>位置</th><td colspan="3"><code>sarust@abe7983 rust2asm/src/lower.rs:5366-5372</code></td></tr>
+</table>
+<p><strong>问题代码</strong></p>
+<p><code>sarust@abe7983 rust2asm/src/lower.rs:5366-5372</code></p>
+<pre> 5366| /// `BorrowConflict`). With it here, `check_mutating_method` rejects
+ 5367| /// `s.push_str(..)` while a shared borrow of `s` is live — which is
+ 5368| /// what the G3 hard condition needs (`let it = s.split(..);` registers
+ 5369| /// `it` as a shared borrow of `s`, so a `push_str` while `it` lives is
+ 5370| /// a loud DEF-RSA-PUSH-WHILE-SHARED-LIVE rejection, NLL-relaxed once
+ 5371| /// `it` is dead, exactly like `push` / `pop` / `remove`).
+ 5372| const MUTATING_METHODS: [&amp;str; 4] = ["push", "pop", "remove", "push_str"];</pre>
+<p><strong>复现与实测输出</strong></p>
+<pre>// g3_cursor_live_move.rsa
+fn main() -&gt; i32 {
+    let s = format!("a,b");
+    let mut it = s.split(",");
+    let t = s;
+    let a = it.next().unwrap_or("-");
+    println!("{} {}", a, t);
+    return 0;
+}
+--- rustc (stable):       REJECT  error[E0505]: cannot move out of `s` because it is borrowed
+--- rust2asm→SLA→SA:      exit=0  stdout='a a,b\n'
+
+// g3_cursor_passed_to_fn.rsa
+fn eat(s: String) -&gt; i32 { return 0; }
+fn main() -&gt; i32 {
+    let s = format!("a,b");
+    let mut it = s.split(",");
+    eat(s);
+    println!("{}", it.next().unwrap_or("-"));
+    return 0;
+}
+--- rustc (stable):       REJECT  error[E0505]: cannot move out of `s` because it is borrowed
+--- rust2asm→SLA→SA:      exit=0  stdout='a\n'
+
+// g3_forloop_push.rsa
+fn main() -&gt; i32 {
+    let mut s = format!("a,b");
+    for p in s.split(",") {
+        s.push_str(p);
+    }
+    println!("{}", s);
+    return 0;
+}
+--- rustc (stable):       REJECT  error[E0502]: cannot borrow `s` as mutable because it is also borrowed as immutable
+--- rust2asm→SLA→SA:      exit=0  stdout='a,bab\n'
+
+// g3_collect_then_push.rsa
+fn main() -&gt; i32 {
+    let mut s = format!("a,b");
+    let v: Vec&lt;&amp;str&gt; = s.split(",").collect();
+    s.push_str("x");
+    println!("{}", v[0]);
+    return 0;
+}
+--- rustc (stable):       REJECT  error[E0502]: cannot borrow `s` as mutable because it is also borrowed as immutable
+--- rust2asm→SLA→SA:      exit=0  stdout='a\n'
+
+// g3l2_derived_then_push.rsa
+fn main() -&gt; i32 {
+    let mut s = format!("a,b");
+    let mut it = s.split(",");
+    let a = it.next().unwrap_or("-");
+    s.push_str("x");
+    println!("{}", a);
+    return 0;
+}
+--- rustc (stable):       REJECT  error[E0502]: cannot borrow `s` as mutable because it is also borrowed as immutable
+--- rust2asm→SLA→SA:      exit=0  stdout='a\n'
+
+// sa_move_while_borrowed.rsa
+fn main() -&gt; i32 {
+    let s = String::from("ab");
+    let r = &amp;s;
+    let t = s;
+    println!("{} {}", r, t);
+    return 0;
+}
+--- rustc (stable):       REJECT  error[E0505]: cannot move out of `s` because it is borrowed
+--- rust2asm→SLA→SA:      exit=0  stdout='ab ab\n'
+</pre>
+<p>对照：游标存活时 <code>push_str</code> 与再赋值能被正确拒绝（<code>g3_cursor_live_push</code>、<code>g3_cursor_live_reassign</code>）。</p>
+<p><strong>根因</strong></p>
+<p>游标借用只对 <code>MUTATING_METHODS</code> 里的四个方法（第 5372 行）和再赋值生效；move 与按值入参不在冲突检查里（见 RS-03）。for 循环里的 split 迭代器、<code>collect()</code> 结果和 <code>next()</code> 派生值没有登记为对源串的借用（已知 G3-L2 的扩大形）。</p>
+<p><strong>修复建议</strong></p>
+<p>把“move / 按值入参”加入借用冲突检查；把 for-split 迭代器、<code>collect::&lt;Vec&lt;&amp;str&gt;&gt;()</code> 与 <code>next()</code> 的结果都登记为对源串的共享借用，寿命到其最后一次使用为止。</p>
+
+<h3 id="rs-05">RS-05 — <code>println!</code> / <code>format!</code> 的参数没有先求值再输出，带副作用的参数与输出交错；仓内 3 个正例的期望值把这种交错写成了基线</h3>
+<table>
+<tr><th>严重度</th><td><strong>High</strong></td><th>类别</th><td>底层漏洞 · 错译 · 求值顺序</td></tr>
+<tr><th>状态</th><td colspan="3">已确认（链路：根因可能在 SLA/SA，转译器未规避）</td></tr>
+<tr><th>位置</th><td colspan="3"><code>sarust@abe7983 rust2asm/src/lower.rs:12413-12421</code><br><code>sarust@abe7983 rust2asm/tests/e2e/dimpl_br_a_use_then_write_other_arm.rsa:1-3</code></td></tr>
+</table>
+<p><strong>问题代码</strong></p>
+<p><code>sarust@abe7983 rust2asm/src/lower.rs:12413-12421</code></p>
+<pre>12413|         "println" | "format" =&gt; {
+12414|             let (fmt, rest) = split_fmt_args(args, fname, name)?;
+12415|             let mut s = format!("{name}(\"{fmt}\"");
+12416|             for a in rest {
+12417|                 s.push_str(", ");
+12418|                 s.push_str(&amp;lower_expr(a, in_main, fname, ret_ty, cur, locals, local_strs, cx)?);
+12419|             }
+12420|             s.push(')');
+12421|             Ok(s)</pre>
+<p><code>sarust@abe7983 rust2asm/tests/e2e/dimpl_br_a_use_then_write_other_arm.rsa:1-3</code></p>
+<pre>    1| // D-IMPL (P1, muse 41201): D probes br_a — use in the then-arm, write in
+    2| // the else-arm, no use after the join. NLL: accept; the write cannot
+    3| // reach the use. Expect: lowers, builds, runs rc=0, out=[t=0|x=1|0|f=x=0|x=1|0|].</pre>
+<p><strong>复现与实测输出</strong></p>
+<pre>// ok_print_arg_side_effect.rsa
+fn f() -&gt; i32 {
+    println!("inner");
+    return 1;
+}
+fn main() -&gt; i32 {
+    println!("outer={}", f());
+    return 0;
+}
+--- rustc (stable, -O):   exit=0  stdout='inner\nouter=1\n'
+--- rust2asm→SLA→SA:      exit=0  stdout='outer=inner\n1\n'
+
+// k_println_two_calls.rsa
+fn a() -&gt; i32 { println!("A"); return 1; }
+fn b() -&gt; i32 { println!("B"); return 2; }
+fn main() -&gt; i32 {
+    println!("{} {}", a(), b());
+    return 0;
+}
+--- rustc (stable, -O):   exit=0  stdout='A\nB\n1 2\n'
+--- rust2asm→SLA→SA:      exit=0  stdout='A\n1 B\n2\n'
+
+// dimpl_br_a_use_then_write_other_arm.rsa
+// D-IMPL (P1, muse 41201): D probes br_a — use in the then-arm, write in
+// the else-arm, no use after the join. NLL: accept; the write cannot
+// reach the use. Expect: lowers, builds, runs rc=0, out=[t=0|x=1|0|f=x=0|x=1|0|].
+fn f(c: bool) -&gt; i32 {
+    let mut x = 0;
+    let r = &amp;x;
+    if c {
+        println!("{}", *r);
+    } else {
+        x = 1;
+    }
+    println!("x={}", x);
+    return 0;
+}
+fn main() -&gt; i32 {
+    println!("t={}", f(true));
+    println!("f={}", f(false));
+    return 0;
+}
+--- rustc (stable, -O):   exit=0  stdout='0\nx=0\nt=0\nx=1\nf=0\n'
+--- rust2asm→SLA→SA:      exit=0  stdout='t=0\nx=0\n0\nf=x=1\n0\n'
+</pre>
+<p><strong>根因</strong></p>
+<p>第 12413-12421 行把参数表达式原样内联进 SLA <code>println("…", f())</code>；SLA 按片段边求值边输出。</p>
+<p><strong>修复建议</strong></p>
+<p>把每个非平凡参数先绑定到临时变量（<code>let __a0 = f();</code>），再生成 <code>println("…", __a0, …)</code>；同时修正 <code>dimpl_br_a</code>、<code>dimpl_br_c</code>、<code>dimpl_rb_c</code> 的期望输出。</p>
+
+<h3 id="rs-06">RS-06 — 格式说明不校验，<code>{:?}</code> <code>{:x}</code> <code>{:&gt;5}</code> <code>{{}}</code> <code>{n}</code> <code>{1}</code> 被原样打印</h3>
+<table>
+<tr><th>严重度</th><td><strong>High</strong></td><th>类别</th><td>底层漏洞 · 错译 · 格式化（应响亮拒绝）</td></tr>
+<tr><th>状态</th><td colspan="3">已确认（2026-12-09 全链实跑，对照 rustc）</td></tr>
+<tr><th>位置</th><td colspan="3"><code>sarust@abe7983 rust2asm/src/lower.rs:12470-12482</code></td></tr>
+</table>
+<p><strong>问题代码</strong></p>
+<p><code>sarust@abe7983 rust2asm/src/lower.rs:12470-12482</code></p>
+<pre>12470| fn split_fmt_args&lt;'a&gt;(
+12471|     args: &amp;'a [Expr],
+12472|     fname: &amp;str,
+12473|     name: &amp;str,
+12474| ) -&gt; RsaResult&lt;(String, &amp;'a [Expr])&gt; {
+12475|     match args.first() {
+12476|         Some(Expr::Str(s)) =&gt; Ok((s.clone(), &amp;args[1..])),
+12477|         Some(_) =&gt; Err(RsaError::lower(format!(
+12478|             "in fn '{fname}': `{name}!` first argument must be a string literal in v1"
+12479|         ))),
+12480|         None =&gt; Err(RsaError::lower(format!(
+12481|             "in fn '{fname}': `{name}!` needs a format string"
+12482|         ))),</pre>
+<p><strong>复现与实测输出</strong></p>
+<pre>// ok_fmt_debug.rsa
+fn main() -&gt; i32 {
+    let o: Option&lt;i32&gt; = Some(3);
+    println!("{:?}", o);
+    return 0;
+}
+--- rustc (stable, -O):   exit=0  stdout='Some(3)\n'
+--- rust2asm→SLA→SA:      exit=0  stdout='{:?}\n'
+
+// ok_fmt_hex.rsa
+fn main() -&gt; i32 {
+    println!("{:x} {:X} {:b}", 255, 255, 5);
+    return 0;
+}
+--- rustc (stable, -O):   exit=0  stdout='ff FF 101\n'
+--- rust2asm→SLA→SA:      exit=0  stdout='{:x} {:X} {:b}\n'
+
+// ok_fmt_width.rsa
+fn main() -&gt; i32 {
+    println!("[{:&gt;5}] [{:&lt;3}] [{:05}]", 42, 7, 13);
+    return 0;
+}
+--- rustc (stable, -O):   exit=0  stdout='[   42] [7  ] [00013]\n'
+--- rust2asm→SLA→SA:      exit=0  stdout='[{:&gt;5}] [{:&lt;3}] [{:05}]\n'
+
+// ok_fmt_escape.rsa
+fn main() -&gt; i32 {
+    println!("{{}} {}", 1);
+    return 0;
+}
+--- rustc (stable, -O):   exit=0  stdout='{} 1\n'
+--- rust2asm→SLA→SA:      exit=0  stdout='{{}} 1\n'
+
+// ok_fmt_named.rsa
+fn main() -&gt; i32 {
+    let n = 4;
+    println!("{n} {}", 5);
+    return 0;
+}
+--- rustc (stable, -O):   exit=0  stdout='4 5\n'
+--- rust2asm→SLA→SA:      exit=0  stdout='{n} 5\n'
+
+// ok_fmt_positional.rsa
+fn main() -&gt; i32 {
+    println!("{1} {0}", "a", "b");
+    return 0;
+}
+--- rustc (stable, -O):   exit=0  stdout='b a\n'
+--- rust2asm→SLA→SA:      exit=0  stdout='{1} {0}\n'
+</pre>
+<p><strong>根因</strong></p>
+<p><code>split_fmt_args</code> 只检查第一个参数是字符串字面量，不解析其中的 <code>{...}</code>；SLA 的 <code>println</code> 只认 <code>{}</code>，其余原样输出。</p>
+<p><strong>修复建议</strong></p>
+<p>在 <code>split_fmt_args</code> 中解析格式串：只放行 <code>{}</code>，并校验占位符个数与参数个数一致；其余说明符（<code>:?</code>、宽度/填充/进制、命名、位置、<code>{{</code>/<code>}}</code> 转义）要么实现，要么带诊断拒绝。</p>
+
+<h3 id="rs-07">RS-07 — 运行期除零、对零取模返回 0 并继续执行（Rust 会 panic，exit 101）</h3>
+<table>
+<tr><th>严重度</th><td><strong>High</strong></td><th>类别</th><td>底层漏洞 · 错译 · 算术</td></tr>
+<tr><th>状态</th><td colspan="3">已确认（链路：根因可能在 SLA/SA，转译器未规避）</td></tr>
+<tr><th>位置</th><td colspan="3"><code>sarust@abe7983 rust2asm/src/lower.rs:12077-12082</code></td></tr>
+</table>
+<p><strong>问题代码</strong></p>
+<p><code>sarust@abe7983 rust2asm/src/lower.rs:12077-12082</code></p>
+<pre>12077|             } else {
+12078|                 Ok(format!(
+12079|                     "({} {op} {})",
+12080|                     lower_expr(l, in_main, fname, ret_ty, cur, locals, local_strs, cx)?,
+12081|                     lower_expr(r, in_main, fname, ret_ty, cur, locals, local_strs, cx)?
+12082|                 ))</pre>
+<p><strong>复现与实测输出</strong></p>
+<pre>// k_div_zero_rt.rsa
+fn d(a: i32, b: i32) -&gt; i32 {
+    return a / b;
+}
+fn main() -&gt; i32 {
+    println!("{}", d(10, 0));
+    println!("after");
+    return 0;
+}
+--- rustc (stable, -O):   exit=101  stdout=''
+--- rust2asm→SLA→SA:      exit=0  stdout='0\nafter\n'
+
+// k_rem_zero_rt.rsa
+fn d(a: i32, b: i32) -&gt; i32 {
+    return a % b;
+}
+fn main() -&gt; i32 {
+    println!("{}", d(10, 0));
+    return 0;
+}
+--- rustc (stable, -O):   exit=101  stdout=''
+--- rust2asm→SLA→SA:      exit=0  stdout='0\n'
+
+// ok_div_zero.rsa
+fn main() -&gt; i32 {
+    let d = 0;
+    let x = 10 / d;
+    println!("{}", x);
+    return 0;
+}
+--- rustc (stable):       REJECT  error: this operation will panic at runtime
+--- rust2asm→SLA→SA:      exit=0  stdout='1\n'
+</pre>
+<p><strong>根因</strong></p>
+<p><code>/</code>、<code>%</code> 原样透传（同 RS-02 的位置），没有插入除数为零的检查；常量除零（第三例，rustc 编译期就拒）也被放行。</p>
+<p><strong>修复建议</strong></p>
+<p>对 <code>/</code>、<code>%</code>（以及 <code>i32::MIN / -1</code>）生成 <code>if b == 0 { panic }</code> 路径，退出码与信息对齐 Rust；常量除零在转译期拒绝。</p>
+
+<h3 id="rs-08">RS-08 — i32 局部变量不按 32 位运算：<code>2147483647 + 1</code> 得 2147483648；<code>(-1i32) as u32</code> 得 18446744073709551615</h3>
+<table>
+<tr><th>严重度</th><td><strong>High</strong></td><th>类别</th><td>底层漏洞 · 错译 · 整数宽度</td></tr>
+<tr><th>状态</th><td colspan="3">已确认（链路：根因可能在 SLA/SA，转译器未规避）</td></tr>
+<tr><th>位置</th><td colspan="3"><code>sarust@abe7983 rust2asm/src/lower.rs:11336-11338</code><br><code>sarust@abe7983 rust2asm/src/lower.rs:12077-12082</code><br>产物：<code>let x: i32 = 2147483647; x = (x + k);</code>，未加位宽截断或溢出检查</td></tr>
+</table>
+<p><strong>问题代码</strong></p>
+<p><code>sarust@abe7983 rust2asm/src/lower.rs:11336-11338</code></p>
+<pre>11336| ) -&gt; RsaResult&lt;String&gt; {
+11337|     match e {
+11338|         Expr::Int(s) =&gt; Ok(s.clone()),</pre>
+<p><code>sarust@abe7983 rust2asm/src/lower.rs:12077-12082</code></p>
+<pre>12077|             } else {
+12078|                 Ok(format!(
+12079|                     "({} {op} {})",
+12080|                     lower_expr(l, in_main, fname, ret_ty, cur, locals, local_strs, cx)?,
+12081|                     lower_expr(r, in_main, fname, ret_ty, cur, locals, local_strs, cx)?
+12082|                 ))</pre>
+<p><strong>复现与实测输出</strong></p>
+<pre>// ok_i32_overflow.rsa
+fn main() -&gt; i32 {
+    let mut x: i32 = 2147483647;
+    let k = 1;
+    x = x + k;
+    println!("{}", x);
+    return 0;
+}
+--- rustc (stable, -O):   exit=0  stdout='-2147483648\n'
+--- rust2asm→SLA→SA:      exit=0  stdout='2147483648\n'
+
+// ok_cast_neg_unsigned.rsa
+fn main() -&gt; i32 {
+    let a: i32 = -1;
+    println!("{} {}", a as u32, a as u64);
+    return 0;
+}
+--- rustc (stable, -O):   exit=0  stdout='4294967295 18446744073709551615\n'
+--- rust2asm→SLA→SA:      exit=0  stdout='18446744073709551615 18446744073709551615\n'
+</pre>
+<p>经函数形参传入的同类运算（<code>k_i32_add_ovf</code>、<code>k_i32_mul_ovf</code>）与 rustc release 的回绕结果一致，说明问题出在局部变量和字面量的宽度推断。</p>
+<p><strong>根因</strong></p>
+<p>未注解或由字面量初始化的局部在 SLA 侧被当作 64 位；<code>as u32</code> 没有生成截断。Rust 的结果应为 debug 下 panic、release 下 -2147483648。</p>
+<p><strong>修复建议</strong></p>
+<p>确定 Rust 语义口径（建议与 debug 对齐：溢出 panic），每个整数运算按声明位宽截断或检查；<code>as</code> 转换生成显式截断或符号扩展。</p>
+
+<h3 id="rs-09">RS-09 — 可变性与类型检查缺失：非 mut 绑定上调用 <code>push</code>/<code>next</code>、i32 与 i64 混算、i32 下标、<code>String</code> 直接传 <code>&amp;str</code>、对 u32 取负、越界字面量均被放行（仓内正例有 10 个属此类）</h3>
+<table>
+<tr><th>严重度</th><td><strong>Medium</strong></td><th>类别</th><td>底层漏洞 · 类型 / 可变性检查</td></tr>
+<tr><th>状态</th><td colspan="3">已确认（2026-12-09 全链实跑，对照 rustc）</td></tr>
+<tr><th>位置</th><td colspan="3"><code>sarust@abe7983 rust2asm/src/lower.rs:6741-6749</code></td></tr>
+</table>
+<p><strong>问题代码</strong></p>
+<p><code>sarust@abe7983 rust2asm/src/lower.rs:6741-6749</code></p>
+<pre> 6741|     ) -&gt; RsaResult&lt;()&gt; {
+ 6742|         match target {
+ 6743|             AssignTarget::Path(name) =&gt; {
+ 6744|                 // P07: the local must be declared `mut`.
+ 6745|                 if self.muts.get(name) == Some(&amp;false) {
+ 6746|                     return Err(self.lower_err(format!(
+ 6747|                         "in fn '{}': cannot assign to immutable local `{name}`: declare it `let mut` (M4 P07)",
+ 6748|                         self.fname
+ 6749|                     )));</pre>
+<p><strong>复现与实测输出</strong></p>
+<pre>// sa_push_immut_vec.rsa
+fn main() -&gt; i32 {
+    let v: Vec&lt;i32&gt; = Vec::new();
+    v.push(1);
+    println!("{}", v.len());
+    return 0;
+}
+--- rustc (stable):       REJECT  error[E0596]: cannot borrow `v` as mutable, as it is not declared as mutable
+--- rust2asm→SLA→SA:      exit=0  stdout='1\n'
+
+// sa_split_next_immut.rsa
+fn main() -&gt; i32 {
+    let s = String::from("a,b");
+    let it = s.split(",");
+    println!("{}", it.next().unwrap_or("-"));
+    return 0;
+}
+--- rustc (stable):       REJECT  error[E0596]: cannot borrow `it` as mutable, as it is not declared as mutable
+--- rust2asm→SLA→SA:      exit=0  stdout='a\n'
+
+// sa_type_i32_i64.rsa
+fn main() -&gt; i32 {
+    let a: i32 = 1;
+    let b: i64 = 2;
+    let c = a + b;
+    println!("{}", c);
+    return 0;
+}
+--- rustc (stable):       REJECT  error[E0308]: mismatched types
+--- rust2asm→SLA→SA:      exit=0  stdout='3\n'
+
+// sa_type_arg.rsa
+fn f(a: i64) -&gt; i64 {
+    return a;
+}
+fn main() -&gt; i32 {
+    let x: i32 = 5;
+    println!("{}", f(x));
+    return 0;
+}
+--- rustc (stable):       REJECT  error[E0308]: mismatched types
+--- rust2asm→SLA→SA:      exit=0  stdout='5\n'
+
+// sa_index_i32.rsa
+fn main() -&gt; i32 {
+    let mut v: Vec&lt;i32&gt; = Vec::new();
+    v.push(5);
+    let i: i32 = 0;
+    println!("{}", v[i]);
+    return 0;
+}
+--- rustc (stable):       REJECT  error[E0277]: the type `[i32]` cannot be indexed by `i32`
+--- rust2asm→SLA→SA:      exit=0  stdout='5\n'
+
+// sa_string_to_str_param.rsa
+fn g(s: &amp;str) -&gt; i32 {
+    println!("{}", s);
+    return 0;
+}
+fn main() -&gt; i32 {
+    let s = String::from("x");
+    g(s);
+    println!("{}", s);
+    return 0;
+}
+--- rustc (stable):       REJECT  error[E0308]: mismatched types
+--- rust2asm→SLA→SA:      exit=0  stdout='x\nx\n'
+
+// sa_neg_unsigned.rsa
+fn main() -&gt; i32 {
+    let b: u32 = -1;
+    println!("{}", b);
+    return 0;
+}
+--- rustc (stable):       REJECT  error[E0600]: cannot apply unary operator `-` to type `u32`
+--- rust2asm→SLA→SA:      exit=0  stdout='18446744073709551615\n'
+
+// sa_lit_overflow.rsa
+fn main() -&gt; i32 {
+    let x: i32 = 3000000000;
+    println!("{}", x);
+    return 0;
+}
+--- rustc (stable):       REJECT  error: literal out of range for `i32`
+--- rust2asm→SLA→SA:      exit=0  stdout='3000000000\n'
+</pre>
+<p>仓内正例中属此类的：<code>own_move_no_mut_param</code>、<code>str_n04b_split_next</code>（E0596），<code>m3_vec_basic</code>（E0277），<code>m4_mut_param</code>、<code>m2_cast_ops</code>、<code>s05_fmt_bound</code>、<code>s05_fmt_direct</code>、<code>s05_ret_string</code>、<code>s05_str_annot</code>、<code>s05_view_late_use</code>、<code>str_s05_as_str_param</code>（E0308）。</p>
+<p><strong>根因</strong></p>
+<p>可变性只在直接赋值（第 6741-6749 行）与 <code>&amp;mut</code> 取址处检查，方法接收者不检查；没有整数位宽 / 符号性的类型统一；<code>String</code> 到 <code>&amp;str</code> 的隐式视图是有意的放宽（S05）。</p>
+<p><strong>修复建议</strong></p>
+<p><code>&amp;mut self</code> 方法（<code>push</code>、<code>pop</code>、<code>remove</code>、<code>push_str</code>、<code>next</code>、<code>sort</code> 等）要求接收者可变；给整数加上带位宽的类型统一，禁止隐式拓宽，<code>usize</code> 下标必须是 <code>usize</code>；取消 S05 的隐式视图（要求显式 <code>&amp;</code>）；字面量做范围检查。仓内上述 10 个正例应改为负例或修正源码。</p>
+
+<h3 id="rs-10">RS-10 — Option 上的非穷尽 match 被放行（无臂命中时静默跳过）；<code>if</code> 无 <code>else</code> 导致缺返回值的函数被放行并返回 0</h3>
+<table>
+<tr><th>严重度</th><td><strong>Medium</strong></td><th>类别</th><td>底层漏洞 · 穷尽性 / 返回路径</td></tr>
+<tr><th>状态</th><td colspan="3">已确认（2026-12-09 全链实跑，对照 rustc）</td></tr>
+<tr><th>位置</th><td colspan="3">对照：整数与枚举的非穷尽 match 能被正确拒绝（<code>sa_match_nonexh_int</code>、<code>sa_match_nonexh_enum</code>）</td></tr>
+</table>
+<p><strong>复现与实测输出</strong></p>
+<pre>// sa_match_nonexh_option.rsa
+fn main() -&gt; i32 {
+    let o: Option&lt;i32&gt; = None;
+    match o {
+        Some(v) =&gt; { println!("{}", v); }
+    }
+    return 0;
+}
+--- rustc (stable):       REJECT  error[E0004]: non-exhaustive patterns: `None` not covered
+--- rust2asm→SLA→SA:      exit=0  stdout=''
+
+// sa_missing_return.rsa
+fn f(x: i32) -&gt; i32 {
+    if x &gt; 0 {
+        return 1;
+    }
+}
+fn main() -&gt; i32 {
+    println!("{}", f(0));
+    return 0;
+}
+--- rustc (stable):       REJECT  error[E0317]: `if` may be missing an `else` clause
+--- rust2asm→SLA→SA:      exit=0  stdout='0\n'
+</pre>
+<p><strong>根因</strong></p>
+<p>穷尽性检查没有覆盖 Option/Result；没有“所有路径都返回”的检查。</p>
+<p><strong>修复建议</strong></p>
+<p>把 Option/Result 当作二变体枚举纳入同一套穷尽性检查；在函数体末尾做可达性分析，非 <code>()</code> 返回类型的可达结尾必须拒绝。</p>
+
+<h3 id="rs-11">RS-11 — char 被降成整数，打印成码点（<code>'x'</code> → 120）；<code>&amp;str</code> 的 <code>.len()</code> 静默给错值（<code>"abc"</code> 与 <code>""</code> 都得 2）</h3>
+<table>
+<tr><th>严重度</th><td><strong>Medium</strong></td><th>类别</th><td>底层漏洞 · 错译 · 字符与字符串</td></tr>
+<tr><th>状态</th><td colspan="3">已确认（2026-12-09 全链实跑，对照 rustc）</td></tr>
+<tr><th>位置</th><td colspan="3"><code>sarust@abe7983 rust2asm/src/lower.rs:11338-11340</code><br><code>sarust@abe7983 rust2asm/src/lower.rs:12487-12490</code><br><code>sarust@abe7983 rust2asm/src/lower.rs:11938-11944</code></td></tr>
+</table>
+<p><strong>问题代码</strong></p>
+<p><code>sarust@abe7983 rust2asm/src/lower.rs:11338-11340</code></p>
+<pre>11338|         Expr::Int(s) =&gt; Ok(s.clone()),
+11339|         Expr::Str(s) =&gt; Ok(format!("\"{s}\"")),
+11340|         Expr::Char(s) =&gt; char_code(s, fname),</pre>
+<p><code>sarust@abe7983 rust2asm/src/lower.rs:12487-12490</code></p>
+<pre>12487| fn char_code(s: &amp;str, fname: &amp;str) -&gt; RsaResult&lt;String&gt; {
+12488|     let mut it = s.chars();
+12489|     match (it.next(), it.next(), it.next()) {
+12490|         (Some(c), None, None) =&gt; Ok((c as u32).to_string()),</pre>
+<p><code>sarust@abe7983 rust2asm/src/lower.rs:11938-11944</code></p>
+<pre>11938|                 "len" =&gt; {
+11939|                     if !args.is_empty() {
+11940|                         return Err(RsaError::lower(format!(
+11941|                             "in fn '{fname}': '.len()' takes no arguments"
+11942|                         )));
+11943|                     }
+11944|                     Ok(format!("{recv_s}.len()"))</pre>
+<p><strong>复现与实测输出</strong></p>
+<pre>// k_char_print.rsa
+fn main() -&gt; i32 {
+    let c = 'x';
+    println!("{}", c);
+    return 0;
+}
+--- rustc (stable, -O):   exit=0  stdout='x\n'
+--- rust2asm→SLA→SA:      exit=0  stdout='120\n'
+
+// k_strlen_lit.rsa
+fn main() -&gt; i32 {
+    let s = "abc";
+    println!("{}", s.len());
+    return 0;
+}
+--- rustc (stable, -O):   exit=0  stdout='3\n'
+--- rust2asm→SLA→SA:      exit=0  stdout='2\n'
+
+// k_strlen_empty.rsa
+fn main() -&gt; i32 {
+    let s = "";
+    println!("{}", s.len());
+    return 0;
+}
+--- rustc (stable, -O):   exit=0  stdout='0\n'
+--- rust2asm→SLA→SA:      exit=0  stdout='2\n'
+</pre>
+<p><strong>根因</strong></p>
+<p><code>Expr::Char</code> 经 <code>char_code</code> 生成十进制整数字面量，类型信息丢失；<code>.len()</code> 原样输出为 <code>{recv}.len()</code>，SLA 对 Str 视图的 <code>.len()</code> 不是字节长度（已知 F1-LEN 的现状：从“走不通”变成了静默错值）。String 的 <code>.len()</code> 正确。</p>
+<p><strong>修复建议</strong></p>
+<p>保留 char 类型（或生成 <code>rune</code> 类型的 SLA 值），<code>println</code> 时按字符输出；<code>&amp;str.len()</code> 降成 <code>STR_LEN(view)</code> 并补测空串与多字节串。</p>
+
+<h3 id="rs-12">RS-12 — 在钉版上确认 <code>*r = format!(..)</code> 写穿后得到垃圾，并且 <code>*r = String::from(..)</code> 同样中招（范围比登记的更大）</h3>
+<table>
+<tr><th>严重度</th><td><strong>Medium</strong></td><th>类别</th><td>底层漏洞 · 错译 · <code>&amp;mut String</code> 写穿（已知 G4-F1）</td></tr>
+<tr><th>状态</th><td colspan="3">已确认（链路：根因可能在 SLA/SA，转译器未规避）</td></tr>
+<tr><th>位置</th><td colspan="3">只读形（<code>k_g4f1_read</code>）与整数写穿（<code>k_g4f1_int_ok</code>）正常</td></tr>
+</table>
+<p><strong>复现与实测输出</strong></p>
+<pre>// k_g4f1_format.rsa
+fn main() -&gt; i32 {
+    let mut s = format!("a");
+    let r = &amp;mut s;
+    *r = format!("b{}", 2);
+    println!("{}", s);
+    return 0;
+}
+--- rustc (stable, -O):   exit=0  stdout='b2\n'
+--- rust2asm→SLA→SA:      exit=0  stdout='\x00\n'
+
+// ok_deref_assign_string_from.rsa
+fn main() -&gt; i32 {
+    let mut s = String::from("hi");
+    let r = &amp;mut s;
+    *r = String::from("yo");
+    println!("{}", s);
+    return 0;
+}
+--- rustc (stable, -O):   exit=0  stdout='yo\n'
+--- rust2asm→SLA→SA:      exit=0  stdout='\x00�\n'
+</pre>
+<p><strong>根因</strong></p>
+<p>通过 <code>&amp;mut</code> 给 String 整体赋新值时，旧缓冲的释放与新缓冲的回写顺序不对或回写缺失（与 RS-01 同属 String 所有权在 SLA 侧的建模问题）。</p>
+<p><strong>修复建议</strong></p>
+<p>在 G4 修复里覆盖所有“产出新 String 的右值”（format!、String::from、to_string、clone），并加字节级回归测试。</p>
+
+<h3 id="rs-13">RS-13 — Rust 合法标识符与 SLA 关键字冲突时不改名（<code>go</code>、<code>select</code> 作局部名或函数名），字面量不规范化（<code>0xff_u32</code>、<code>1_000</code>、u64 最大值、字符串内 <code>\u{..}</code>），产物在 SLA/SA 才报错</h3>
+<table>
+<tr><th>严重度</th><td><strong>Medium</strong></td><th>类别</th><td>底层漏洞 · 下游才失败 · 标识符与字面量</td></tr>
+<tr><th>状态</th><td colspan="3">已确认（2026-12-09 全链实跑，对照 rustc）</td></tr>
+<tr><th>位置</th><td colspan="3">仓内正例 <code>examples/rsa/mut_borrow_cross_block</code> 也因局部名 <code>go</code> 失败</td></tr>
+</table>
+<p><strong>复现与实测输出</strong></p>
+<pre>// ok_ident_keyword_sla.rsa
+fn main() -&gt; i32 {
+    let go = 1;
+    let fn_ = 2;
+    let defer = 3;
+    let chan = 4;
+    println!("{} {} {} {}", go, fn_, defer, chan);
+    return 0;
+}
+--- rustc (stable, -O):   exit=0  stdout='1 2 3 4\n'
+--- rust2asm→SLA→SA:      SLA_FAIL  Syntax Error: failed to parse a.sla:8:9: error.SyntaxError
+  |
+    6 | 
+    7 | fn main() -&gt; i32 {
+    8 |     let go = 1;
+      |         ^ found 'go', expected identifier
+    9 |     let fn_ = 2;
+  
+
+// ok_ident_keyword_fn.rsa
+fn go(x: i32) -&gt; i32 { return x; }
+fn main() -&gt; i32 {
+    println!("{}", go(3));
+    return 0;
+}
+--- rustc (stable, -O):   exit=0  stdout='3\n'
+--- rust2asm→SLA→SA:      SLA_FAIL  Syntax Error: failed to parse a.sla:7:4: error.SyntaxError
+  |
+    5 | @import "sa_std/fmt.sai"
+    6 | 
+    7 | fn go(x: i32) -&gt; i32 {
+      |    ^ found 'go', expected identifier
+    8 |     return 
+
+// ok_hex_lit.rsa
+fn main() -&gt; i32 {
+    let x = 0xff_u32 + 0b101 + 1_000;
+    println!("{}", x);
+    return 0;
+}
+--- rustc (stable, -O):   exit=0  stdout='1260\n'
+--- rust2asm→SLA→SA:      SLA_FAIL  Syntax Error: failed to parse a.sla:8:19: error.SyntaxError
+  |
+    6 | 
+    7 | fn main() -&gt; i32 {
+    8 |     let x = ((0xff_u32 + 0b101) + 1_000);
+      |                   ^ found '_u32', expected
+
+// f2_unicode_str.rsa
+fn main() -&gt; i32 {
+    let s = "\u{48}i";
+    println!("{}", s);
+    return 0;
+}
+--- rustc (stable, -O):   exit=0  stdout='Hi\n'
+--- rust2asm→SLA→SA:      SA_FAIL  i_wrapper":null,"repair":{"action":"rewrite","hint":"lower structured control flow into labels, branches, and explicit register moves","confidence":"high","suggested_alternatives":["jmp","label","ptr"
+</pre>
+<p><strong>根因</strong></p>
+<p>标识符与字面量文本直接拼进 SLA 源码。</p>
+<p><strong>修复建议</strong></p>
+<p>维护 SLA 保留字表，冲突时统一改名（如加 <code>r_</code> 前缀）；字面量去掉下划线和后缀并按目标类型做范围检查；字符串中的 <code>\u{..}</code> 在转译器内解码，或在转译器内带诊断拒绝（与 char 一致）。</p>
+
+<h3 id="rs-14">RS-14 — 模块外读私有字段被放行（私有函数能被拒）；两个引用形参返回引用（需显式生命周期，E0106）被放行；子模块经 <code>super::</code> 访问父模块私有项反被误拒</h3>
+<table>
+<tr><th>严重度</th><td><strong>Low</strong></td><th>类别</th><td>底层漏洞 · 可见性 / 生命周期</td></tr>
+<tr><th>状态</th><td colspan="3">已确认（2026-12-09 全链实跑，对照 rustc）</td></tr>
+<tr><th>位置</th><td colspan="3"><code>ok_mod_path</code> 的诊断：<code>item 'top' is private to module ''</code></td></tr>
+</table>
+<p><strong>复现与实测输出</strong></p>
+<pre>// sa_private_field.rsa
+mod m {
+    pub struct S { a: i32 }
+    pub fn mk() -&gt; S { return S { a: 4 }; }
+}
+fn main() -&gt; i32 {
+    let s = m::mk();
+    println!("{}", s.a);
+    return 0;
+}
+--- rustc (stable):       REJECT  error[E0616]: field `a` of struct `S` is private
+--- rust2asm→SLA→SA:      exit=0  stdout='4\n'
+
+// sa_return_ref_param_mismatch.rsa
+fn pick(a: &amp;i32, b: &amp;i32) -&gt; &amp;i32 {
+    return a;
+}
+fn main() -&gt; i32 {
+    let x = 1;
+    let y = 2;
+    println!("{}", *pick(&amp;x, &amp;y));
+    return 0;
+}
+--- rustc (stable):       REJECT  error[E0106]: missing lifetime specifier
+--- rust2asm→SLA→SA:      exit=0  stdout='1\n'
+
+// ok_mod_path.rsa
+mod a {
+    pub mod b {
+        pub fn f() -&gt; i32 { return 3; }
+    }
+    pub fn g() -&gt; i32 { return b::f() + super::top(); }
+}
+fn top() -&gt; i32 { return 10; }
+fn main() -&gt; i32 {
+    println!("{}", a::g());
+    return 0;
+}
+--- rustc (stable, -O):   exit=0  stdout='13\n'
+--- rust2asm→SLA→SA:      REJECT  rust2asm: error: in fn 'a__g': rust2asm: error: item 'top' is private to module ''
+</pre>
+<p><strong>根因</strong></p>
+<p>可见性只检查函数，不检查字段，且没有实现“子模块可见祖先私有项”的规则；没有生命周期省略规则检查。</p>
+<p><strong>修复建议</strong></p>
+<p>字段访问走同一套可见性检查，并实现祖先可见规则；对返回引用的函数实现省略规则（单引用形参或 <code>&amp;self</code> 之外均要求显式生命周期，或者带诊断拒绝）。</p>
+
+<h3 id="rs-15">RS-15 — 声称面内的常规写法大量被拒：<code>impl</code> 块一律 <code>lands in M2</code>；尾表达式、<code>if</code>/<code>match</code> 作值、整数 match 模式、<code>usize</code>/<code>u8</code>、元组解构、<code>if let</code>/<code>while let</code>、数组、<code>const</code> 等都被拒</h3>
+<table>
+<tr><th>严重度</th><td><strong>Info</strong></td><th>类别</th><td>底层漏洞 · 覆盖面 · 误拒（证伪“基本语法齐全”）</td></tr>
+<tr><th>状态</th><td colspan="3">已确认（2026-12-09 全链实跑，对照 rustc）</td></tr>
+<tr><th>位置</th><td colspan="3"><code>sarust@abe7983 rust2asm/src/lower.rs:276-286</code></td></tr>
+</table>
+<p><strong>问题代码</strong></p>
+<p><code>sarust@abe7983 rust2asm/src/lower.rs:276-286</code></p>
+<pre>  276|                 }
+  277|                 Item::Const { name, .. } =&gt; {
+  278|                     return Err(RsaError::lower(format!(
+  279|                         "const '{name}' lowering lands in M2"
+  280|                     )));
+  281|                 }
+  282|                 Item::Impl { ty, .. } =&gt; {
+  283|                     return Err(RsaError::lower(format!(
+  284|                         "impl '{ty}' lowering lands in M2"
+  285|                     )));
+  286|                 }</pre>
+<p><strong>复现与实测输出</strong></p>
+<pre>// k_impl_simple.rsa
+struct C { n: i32 }
+impl C {
+    fn get(&amp;self) -&gt; i32 {
+        return self.n;
+    }
+}
+fn main() -&gt; i32 {
+    let c = C { n: 4 };
+    println!("{}", c.get());
+    return 0;
+}
+--- rustc (stable, -O):   exit=0  stdout='4\n'
+--- rust2asm→SLA→SA:      REJECT  rust2asm: error: impl 'C' lowering lands in M2
+
+// ok_tail_expr.rsa
+fn sq(x: i32) -&gt; i32 {
+    x * x
+}
+fn main() -&gt; i32 {
+    println!("{}", sq(7));
+    return 0;
+}
+--- rustc (stable, -O):   exit=0  stdout='49\n'
+--- rust2asm→SLA→SA:      REJECT  rust2asm: error at 3:1: expected ';' after expression statement
+
+// ok_if_expr.rsa
+fn main() -&gt; i32 {
+    let c = 5;
+    let y = if c &gt; 3 { 1 } else { 2 };
+    println!("{}", y);
+    return 0;
+}
+--- rustc (stable, -O):   exit=0  stdout='1\n'
+--- rust2asm→SLA→SA:      REJECT  rust2asm: error at 3:26: expected ';' after expression statement
+
+// k_match_int_block.rsa
+fn main() -&gt; i32 {
+    let c = 2;
+    match c {
+        1 =&gt; { println!("a"); }
+        _ =&gt; { println!("b"); }
+    }
+    return 0;
+}
+--- rustc (stable, -O):   exit=0  stdout='b\n'
+--- rust2asm→SLA→SA:      REJECT  rust2asm: error at 4:9: pattern integer literal '1' is rejected in the M2 first slice: only enum-variant patterns and '_' are supported
+
+// ok_usize.rsa
+fn main() -&gt; i32 {
+    let n: usize = 3;
+    println!("{}", n + 1);
+    return 0;
+}
+--- rustc (stable, -O):   exit=0  stdout='4\n'
+--- rust2asm→SLA→SA:      REJECT  rust2asm: error: in fn 'main': type 'usize' has no SLA mapping in the M2 second step
+
+// ok_tuple_destructure.rsa
+fn main() -&gt; i32 {
+    let t = (1, 2, 3);
+    let (a, b, c) = t;
+    println!("{} {} {}", a, b, c);
+    return 0;
+}
+--- rustc (stable, -O):   exit=0  stdout='1 2 3\n'
+--- rust2asm→SLA→SA:      REJECT  rust2asm: error at 3:9: expected identifier but found '('
+
+// ok_if_let.rsa
+fn main() -&gt; i32 {
+    let o: Option&lt;i32&gt; = Some(4);
+    if let Some(x) = o {
+        println!("{}", x);
+    } else {
+        println!("none");
+    }
+    return 0;
+}
+--- rustc (stable, -O):   exit=0  stdout='4\n'
+--- rust2asm→SLA→SA:      REJECT  rust2asm: error at 3:12: expected '{' but found identifier 'Some'
+</pre>
+<table>
+<tr><th>声称面</th><th>被拒写法</th><th>诊断（截）</th></tr>
+<tr><td>match</td><td>块臂后不写逗号；<code>0..=5</code>、<code>6 | 7</code>；守卫</td><td><code>expected ',' after match arm</code> / <code>match guards are rejected</code></td></tr>
+<tr><td>结构体 / 枚举</td><td>解构、<code>..p</code> 更新、结构体变体、显式判别值</td><td><code>struct variant 'P' is rejected</code></td></tr>
+<tr><td>Option / Result</td><td><code>is_some</code>、<code>unwrap_or</code>、Option 上的 <code>?</code>、<code>let ... else</code></td><td><code>not on the M3 Vec whitelist</code> / `<code> </code>?<code> on Option lands later </code>`</td></tr>
+<tr><td>循环</td><td>带标签的 break/continue、<code>break value</code>、<code>1..=10</code>、<code>.rev()</code>、<code>.step_by()</code></td><td><code>explicit lifetime annotations are rejected (found lifetime 'outer')</code></td></tr>
+<tr><td>数组 / 切片</td><td><code>[1, 2, 3]</code>, <code>[7; 4]</code>, <code>&amp;s[1..3]</code>, <code>&amp;[i32]</code></td><td><code>array literal lowering lands in M3</code></td></tr>
+<tr><td>字符串</td><td><code>.clone()</code>、<code>chars()</code> 与 char 比较、<code>&amp;mut String</code> 形参上的 <code>push_str</code></td><td>`<code> </code>&amp;mut String<code> has no lowering in the M4 slice </code>`</td></tr>
+<tr><td>其他</td><td>泛型结构体、<code>const</code>/<code>static</code>、块作用域遮蔽、嵌套 fn、trait、闭包、fn 指针、<code>use a::{b, c}</code></td><td><code>const 'K' lowering lands in M2</code> / <code>bare block as a statement is not in the M1 preview slice</code></td></tr>
+</table>
+<p><code>examples/rsa/</code> 的 36 个正例中有 16 个被 rust2asm 拒绝（尾表达式 7、<code>usize</code> 2、<code>std::env::var</code> 3、<code>std::fs::read_to_string</code> 1、turbofish 1、<code>.is_ok()</code> 1、unsafe 1，最后一个拒得正确）。</p>
+<p><strong>根因</strong></p>
+<p>实现仍处于 M2–M4 的切片阶段，第 276-286 行对 <code>const</code> 与 <code>impl</code> 直接报 “lands in M2”。这些拒绝都带诊断，属于诚实拒绝而非错译，但与“除宏外基本语法齐全”的声称不符。</p>
+<p><strong>修复建议</strong></p>
+<p>把声称面改为按测试生成的清单（每项有正例与负例），或者先补齐 impl、尾表达式、整数 match、usize、元组这五项再发布声称。</p>
+
+<h3 id="rs-16">RS-16 — <code>cargo test</code> 不验证行为：e2e 测试只检查能否解析；行为对照 harness（sweep 180、D0 32/0、minim 23）不在仓内；180 个正例中 13 个是 rustc 拒收的程序</h3>
+<table>
+<tr><th>严重度</th><td><strong>Info</strong></td><th>类别</th><td>底层漏洞 · 测试基建</td></tr>
+<tr><th>状态</th><td colspan="3">已确认（代码阅读 + 实跑）</td></tr>
+<tr><th>位置</th><td colspan="3"><code>sarust@abe7983 rust2asm/tests/e2e_positive.rs:1-2</code><br><code>sarust@abe7983 rust2asm/tests/e2e_positive.rs:25-28</code></td></tr>
+</table>
+<p><strong>问题代码</strong></p>
+<p><code>sarust@abe7983 rust2asm/tests/e2e_positive.rs:1-2</code></p>
+<pre>    1| //! Positive check: every .rsa file under tests/e2e/ must parse inside the
+    2| //! v1 subset (M0 checks parsing only; full lowering + run lands in M1).</pre>
+<p><code>sarust@abe7983 rust2asm/tests/e2e_positive.rs:25-28</code></p>
+<pre>   25|         let src = std::fs::read_to_string(path)
+   26|             .unwrap_or_else(|e| panic!("cannot read {}: {e}", path.display()));
+   27|         if let Err(e) = rust2asm::parse_file(&amp;src) {
+   28|             failures.push(format!("{}: {e}", path.display()));</pre>
+<p><strong>复现与实测输出</strong></p>
+<pre>$ cd rust2asm &amp;&amp; cargo test --release
+lib:            test result: ok. 372 passed; 0 failed
+e2e_positive:   test result: ok. 1 passed    # parse_file over 180 .rsa, no lowering, no run
+lower_reject:   test result: ok. 1 passed    # 63 negatives, all loud with the expected substring
+reject_harness: test result: ok. 1 passed    # 41 negatives
+
+# independent full-chain differential over tests/e2e/*.rsa (rustc as oracle)
+155 MATCH | 3 MISMATCH | 13 rustc-rejects-but-runs | 3 rustc-rejects, SLA catches downstream
+1 SLA TypeMismatch on legal Rust (str_n02_push_char) | 3 module fragments | 2 multi-file (n/a)</pre>
+<p><strong>根因</strong></p>
+<p>行为验证依赖仓外脚本（README 指向 <code>/media/vdb/rust2asm-work/...</code>），第三方无法复现；正例只要求能解析，不要求是合法 Rust。另外 <code>INVENTORY.md</code>、<code>STD_MAP.md</code>、<code>TEST_LOG.md</code> 描述的是已封存的 MIR 路线，不是 rust2asm 的清单。</p>
+<p><strong>修复建议</strong></p>
+<p>把差分 harness 放进仓库并接入 <code>cargo test</code>：正例必须能被 rustc 编译且输出逐字节一致，负例必须 rustc 也拒；为 rust2asm 单独维护一份语法面清单。</p>
+
+<h2>3. B 部分：性能问题</h2>
+
+<h3 id="rs-p1">RS-P1 — <code>push_str</code> 降成整串重建 <code>s = format("{}{}", s, x)</code>，复杂度 O(n²)：2 万次追加 3.33 s（rustc 约 1 ms）</h3>
+<table>
+<tr><th>严重度</th><td><strong>High</strong></td><th>类别</th><td>性能问题 · 性能 · 字符串追加</td></tr>
+<tr><th>状态</th><td colspan="3">已确认（2026-12-09 全链实跑，对照 rustc）</td></tr>
+<tr><th>位置</th><td colspan="3"><code>sarust@abe7983 rust2asm/src/lower.rs:11068-11071</code></td></tr>
+</table>
+<p><strong>问题代码</strong></p>
+<p><code>sarust@abe7983 rust2asm/src/lower.rs:11068-11071</code></p>
+<pre>11068|     match expr_str_kind(recv, local_strs, cur, cx) {
+11069|         Some(StrKind::Raw | StrKind::RawBuf) =&gt; Ok(format!(
+11070|             "{recv_name} = format(\"{{}}{{}}\", {recv_name}, {arg_s})"
+11071|         )),</pre>
+<p><strong>复现与实测输出</strong></p>
+<pre>// perf_build_N.rsa: while i &lt; N { s.push_str("a,"); i += 1; }  c = s.len();
+// generated SLA:
+    while (i &lt; 5000) {
+        s = format("{}{}", s, "a,");
+        i = (i + 1);
+    }
+
+N (push_str)   rust2asm chain   rustc -O
+ 5,000         0.209 s          ~0.001 s
+10,000         0.838 s          ~0.001 s
+20,000         3.329 s          ~0.001 s      # x2 input -&gt; x4 time</pre>
+<p>本机为 aarch64 沙盒；绝对值与你方机器不同，比例可比。</p>
+<p><strong>根因</strong></p>
+<p>第 11070 行对 Raw/RawBuf 接收者每次都生成一个新 String 并复制旧内容。</p>
+<p><strong>修复建议</strong></p>
+<p>改用 sa_std 的原地追加（<code>sa_string_append</code>/<code>sa_vec_u8_extend</code> 一类，按几何扩容），并补一个 10⁵ 次追加的性能回归。</p>
+
+<h3 id="rs-p2">RS-P2 — split 超线性仍在；已知测量中混入了 RS-P1 的建串开销</h3>
+<table>
+<tr><th>严重度</th><td><strong>Medium</strong></td><th>类别</th><td>性能问题 · 性能 · split（已知 clvii）</td></tr>
+<tr><th>状态</th><td colspan="3">已确认（2026-12-09 全链实跑，对照 rustc）</td></tr>
+<tr><th>位置</th><td colspan="3"><code>perf_split_N.rsa</code> 与 <code>perf_build_N.rsa</code> 相减</td></tr>
+</table>
+<p><strong>复现与实测输出</strong></p>
+<pre>chars   build+split   build only   split part   rustc
+10,000  0.334 s       0.209 s      ~0.12 s      0.001 s
+20,000  1.270 s       0.838 s      ~0.43 s      0.001 s
+40,000  5.233 s       3.329 s      ~1.90 s      0.001 s</pre>
+<p><strong>根因</strong></p>
+<p>split 部分本身也随输入翻倍约 ×4；但总耗时的大半来自 RS-P1。</p>
+<p><strong>修复建议</strong></p>
+<p>先修 RS-P1，再单独测 split；split 游标应按偏移推进，不要每次从头扫描或复制剩余串。</p>
+
+<h2>4. brief §4 已知缺口现状</h2>
+
+<table>
+<tr><th>#</th><th>已知项</th><th>现状</th></tr>
+<tr><td>1</td><td>(clvii) split 超线性</td><td>仍在；大半耗时来自 <code>push_str</code> 的 O(n²)（RS-P1/P2）</td></tr>
+<tr><td>2</td><td><code>\u{...}</code> 转义 (F2)</td><td>形态分化：char 字面量由转译器拒绝；字符串字面量被放行，到 SA 才报 <code>InvalidLiteral</code>（RS-13）</td></tr>
+<tr><td>3</td><td>Str <code>.len()</code> (F1-LEN)</td><td>已变：从“走不通”变成静默错值（RS-11）</td></tr>
+<tr><td>4</td><td>G3-L1 死分支 push_str 过拒</td><td>仍在（<code>g3l1_dead_branch_push</code>）</td></tr>
+<tr><td>5</td><td>G3-L2 派生值未跟踪</td><td>仍在，且范围更大：游标本身存活时的 move 和入参也被放行（RS-04）</td></tr>
+<tr><td>6</td><td>G3-F1 println Option 只打判别值</td><td>已变：<code>println!("{}", o)</code>（Rust 本身拒）仍被转译器放行，本机 SA 报 <code>moved value is no longer usable</code>；<code>{:?}</code> 原样打印（RS-06）</td></tr>
+<tr><td>7</td><td>(clxvi) G4-F1 <code>*r = format!(..)</code></td><td>在钉版确认存在，且 <code>String::from</code> 同样中招（RS-12）</td></tr>
+</table>
+
+<h2>5. 建议的修复顺序</h2>
+
+<ul>
+<li>立刻：RS-01（String 视图入借用登记）、RS-02（短路）、RS-05/06（格式化参数先求值、格式串校验）。</li>
+<li>短期：RS-03/04（move 数据流）、RS-07/08（除零与位宽）、RS-P1（原地追加）、RS-16（rustc 判定接入 cargo test，清理 13 个非法正例）。</li>
+<li>中期：RS-09～14，并按 RS-15 的清单补齐 impl、尾表达式、整数 match、usize、元组后再发布声称。</li>
+</ul>
+
+</body>
+</html>
