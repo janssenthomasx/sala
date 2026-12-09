@@ -50,6 +50,7 @@ SECTIONS = [
     {"dir": "23_playground_os", "title": {"en": "SA/SLA Playground OS (Long-Term Plan)", "cn": "Playground 微型系统（长远规划）"}},
     {"dir": "24_sa2", "title": {"en": "SA2: Structured Sugar over SA", "cn": "SA2：SA 的结构化语法糖"}},
     {"dir": "25_rust2asm", "title": {"en": "rust2asm: Rust Subset to Native Assembly", "cn": "rust2asm：Rust 子集直达原生汇编"}},
+    {"dir": "26_security_audit", "title": {"en": "Security and Performance Audit (2026-12)", "cn": "安全与性能审计（2026-12）"}},
 ]
 
 # 双语构建配置：英文为主版本（content/ → dist/），中文版在 cn/ 下（cn/content/ → dist/cn/）。

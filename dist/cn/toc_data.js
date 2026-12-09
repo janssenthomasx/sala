@@ -1209,5 +1209,36 @@ var TOC = [
     "c": []
    }
   ]
+ },
+ {
+  "t": "安全与性能审计（2026-12）",
+  "f": null,
+  "c": [
+   {
+    "t": "审计概览与重点发现",
+    "f": "content/26_security_audit/01_overview.html",
+    "c": []
+   },
+   {
+    "t": "sci：编译器、Referee 与工具链",
+    "f": "content/26_security_audit/02_sci_compiler.html",
+    "c": []
+   },
+   {
+    "t": "sci：运行时与标准库",
+    "f": "content/26_security_audit/03_sci_runtime.html",
+    "c": []
+   },
+   {
+    "t": "sla 编译器",
+    "f": "content/26_security_audit/04_sla.html",
+    "c": []
+   },
+   {
+    "t": "slaredis 与 slanginx",
+    "f": "content/26_security_audit/05_slaredis_slanginx.html",
+    "c": []
+   }
+  ]
  }
 ];

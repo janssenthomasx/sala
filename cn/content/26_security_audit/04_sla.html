@@ -1,0 +1,547 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>sla 编译器</title>
+<link rel="stylesheet" href="../../assets/help.css">
+</head>
+<body class="topic">
+<div class="topic-header">安全与性能审计（2026-12） &gt; sla 编译器</div>
+<h1>sla 编译器</h1>
+
+<p>仓库 <code>sla</code> @ <code>5a26bb9</code>（2026-12-07 19:26 +0800），release 二进制 <code>target/release/sla</code>，后端 <code>sa</code> 为 sci @ <code>f28c8085</code>。环境：2 vCPU aarch64、7.8 GB RAM。方法：手工构造对抗输入；简单变异 fuzz（基于 corpus 的字节/记号变异，2 进程 × 7 分钟）；编写 sla 小程序经 <code>sla build-exe</code> 编译后实际运行；代码阅读。行号已对照当前源码核实，代码摘录由脚本截取；复现输出除特别注明外为 2026-12-09 复跑值。对 git 只读，仓库未修改。</p>
+
+<h2>1. 摘要</h2>
+
+<p>建议的修复顺序：SLA-01 → SLA-02 → SLA-03/04 → SLA-06 → SLA-05 → 其余。SLA-01（无边界检查）与 SLA-03（安全代码中整数转指针）让“安全子集”无法保证内存安全；SLA-04 的宽度语义失效会与 SLA-01 叠加出越界下标。</p>
+
+<p><strong>A. 底层漏洞</strong></p>
+
+<table>
+<tr><th>ID</th><th>严重度</th><th>状态</th><th>类别</th><th>一句话</th></tr>
+<tr><td><a href="#sla-01">SLA-01</a></td><td>Critical</td><td>已确认</td><td>健全性 / 内存安全</td><td>定长数组 <code>[T;N]</code>、切片 <code>&amp;[T]</code>、结构体内嵌数组的下标完全没有边界检查</td></tr>
+<tr><td><a href="#sla-02">SLA-02</a></td><td>High</td><td>已确认</td><td>DoS / 内存耗尽</td><td>一个未闭合的反引号模板字面量使词法器无限产出 <code>Invalid</code>，内存涨到分配失败</td></tr>
+<tr><td><a href="#sla-03">SLA-03</a></td><td>High</td><td>已确认</td><td>健全性 / 任意地址读写</td><td>安全代码不需要 <code>unsafe</code> 就能把整数转成指针并解引用</td></tr>
+<tr><td><a href="#sla-04">SLA-04</a></td><td>High</td><td>已确认</td><td>健全性 / 整数语义</td><td>整数宽度语义失效：溢出、<code>i64 as i32</code>、<code>u8 = 300</code> 都不截断</td></tr>
+<tr><td><a href="#sla-05">SLA-05</a></td><td>High</td><td>已确认</td><td>健全性 / 悬垂引用</td><td>局部变量的引用包进结构体或 <code>Vec&lt;&amp;T&gt;</code> 后返回，检查器放行</td></tr>
+<tr><td><a href="#sla-06">SLA-06</a></td><td>High</td><td>已确认</td><td>崩溃 / DoS</td><td>各遍为无深度上限的递归：约 1000 项 <code>1+1+…</code>、1000 层 <code>{}</code>、3000 层括号即栈溢出 abort</td></tr>
+<tr><td><a href="#sla-07">SLA-07</a></td><td>Medium</td><td>已确认</td><td>健全性 / 字面量范围</td><td>整数字面量不按目标类型检查范围；<code>-9223372036854775808</code> 却无法表示</td></tr>
+<tr><td><a href="#sla-08">SLA-08</a></td><td>Medium</td><td>已确认</td><td>健全性 / 未定义行为</td><td>运行时除以 0 返回 0，<code>1 &lt;&lt; 40</code>（i32）返回 0，<code>i32::MIN / -1</code> 不报错</td></tr>
+<tr><td><a href="#sla-09">SLA-09</a></td><td>Medium</td><td>疑似</td><td>本地安全 / 符号链接 TOCTOU</td><td><code>sa_flattener</code> 在共享 <code>/tmp</code> 下用可预测目录名，<code>create_dir_all</code> 接受已存在目录，<code>fs::write</code> 跟随符号链接</td></tr>
+<tr><td><a href="#sla-11">SLA-11</a></td><td>Low</td><td>疑似</td><td>构建正确性</td><td>增量缓存键只混入 <code>CARGO_PKG_VERSION</code>，不含编译器构建标识；缓存目录相对 CWD</td></tr>
+<tr><td><a href="#sla-12">SLA-12</a></td><td>Low</td><td>疑似</td><td>健壮性</td><td>非测试代码中大量 <code>unwrap</code>/<code>expect</code>/<code>panic!</code></td></tr>
+<tr><td><a href="#sla-13">SLA-13</a></td><td>Info</td><td>信息</td><td>进程执行</td><td><code>delegate.rs</code> 不经 shell 执行 <code>sa</code>，无命令注入；以 <code>-</code> 开头的文件名会被当作选项</td></tr>
+<tr><td><a href="#sla-14">SLA-14</a></td><td>Info</td><td>信息</td><td>FFI 边界</td><td><code>sla-plugin</code> FFI 入口判空并用 <code>catch_unwind</code> 包住 dispatch，但栈溢出与 OOM abort 仍会打掉宿主</td></tr>
+<tr><td><a href="#sla-15">SLA-15</a></td><td>Info</td><td>阴性</td><td>确定性</td><td>150 个随机 corpus demo 各编译 5 次，147 个字节一致，未见 HashMap 顺序泄漏</td></tr>
+</table>
+
+<p><strong>B. 性能问题</strong></p>
+
+<table>
+<tr><th>ID</th><th>严重度</th><th>状态</th><th>类别</th><th>一句话</th></tr>
+<tr><td><a href="#sla-10">SLA-10</a></td><td>Medium</td><td>已确认</td><td>性能 / O(n²)</td><td>检查器作用域线性查找：单函数局部变量 n 个时 O(n²)</td></tr>
+</table>
+
+<h2>2. A 部分：底层漏洞（内存安全、健全性、注入、DoS、权限绕过）</h2>
+
+<h3 id="sla-01">SLA-01 — 定长数组 <code>[T;N]</code>、切片 <code>&amp;[T]</code>、结构体内嵌数组的下标完全没有边界检查</h3>
+<table>
+<tr><th>严重度</th><td><strong>Critical</strong></td><th>类别</th><td>底层漏洞 · 健全性 / 内存安全</td></tr>
+<tr><th>状态</th><td colspan="3">已确认（2026-12-09 复跑）</td></tr>
+<tr><th>位置</th><td colspan="3"><code>sla@5a26bb9 crates/sla-codegen-text/src/place.rs:231-238</code><br><code>sla@5a26bb9 crates/sla-codegen-text/src/place.rs:185-192</code><br><code>sla@5a26bb9 crates/sla-checker/src/check_literal.rs:160</code></td></tr>
+</table>
+<p><strong>问题代码</strong></p>
+<p><code>sla@5a26bb9 crates/sla-codegen-text/src/place.rs:231-238</code></p>
+<pre>  231|         let index_reg = self.gen_expr(&amp;idx.index)?;
+  232|         let offset_reg = self.new_tmp();
+  233|         self.ins(&amp;format!(
+  234|             "{offset_reg} = mul {index_reg}, {}",
+  235|             type_size(&amp;arr.elem)
+  236|         ));
+  237|         let ptr_reg = self.new_tmp();
+  238|         self.ins(&amp;format!("{ptr_reg} = ptr_add {base_reg}, {offset_reg}"));</pre>
+<p><code>sla@5a26bb9 crates/sla-codegen-text/src/place.rs:185-192</code></p>
+<pre>  185|             let index_reg = self.gen_expr(&amp;idx.index)?;
+  186|             let offset_reg = self.new_tmp();
+  187|             self.ins(&amp;format!(
+  188|                 "{offset_reg} = mul {index_reg}, {}",
+  189|                 type_size(&amp;elem_ty)
+  190|             ));
+  191|             let ptr_reg = self.new_tmp();
+  192|             self.ins(&amp;format!("{ptr_reg} = ptr_add {base_reg}, {offset_reg}"));</pre>
+<p><code>sla@5a26bb9 crates/sla-checker/src/check_literal.rs:160</code></p>
+<pre>  160|             if start_i &lt; 0 || end_i &lt; start_i || (end_i as usize) &gt; len {</pre>
+<p><strong>复现与实测输出</strong></p>
+<pre>// oob_arr.sla
+fn idx(n: i32) -&gt; i32 { let a: [i32; 4] = [1,2,3,4]; return a[n]; }
+fn main() -&gt; i32 { println("{}", idx(1000000)); return 0; }
+$ sla build-exe oob_arr.sla -o oob_arr.exe   -&gt; build rc=0
+$ ./oob_arr.exe                              -&gt; Segmentation fault, rc=139
+
+generated SA (oob_arr.sa:27-30):
+    tmp_4 = mul n, 4
+    tmp_5 = ptr_add a, tmp_4
+    tmp_6 = load tmp_5+0 as i32</pre>
+<table>
+<tr><th>探针</th><th>关键代码</th><th>build</th><th>运行输出 / rc</th></tr>
+<tr><td>oob_write.sla</td><td><code>let i: i32 = 1000; a[i] = 7; println(a[0])</code></td><td>rc=0</td><td><code>1</code>，rc=0（静默越界写）</td></tr>
+<tr><td>oob_neg.sla</td><td><code>let i: i32 = 0 - 5; a[i]</code></td><td>rc=0</td><td><code>0</code>, rc=0</td></tr>
+<tr><td>oob_const.sla</td><td><code>a[10]</code> on <code>[i32; 4]</code></td><td>rc=0</td><td><code>0</code>, rc=0</td></tr>
+<tr><td>r2/slice_oob.sla</td><td><code>fn s(v: &amp;[i32]) -&gt; i32 { return v[10]; }</code></td><td>rc=0</td><td><code>0</code>, rc=0</td></tr>
+<tr><td>r2/u8_idx.sla</td><td><code>let j: u8 = i + 200; a[j] = 1234567</code> on <code>[i32; 256]</code></td><td>rc=0</td><td><code>455</code>（j 的值），rc=0</td></tr>
+</table>
+<p>对照：<code>Vec</code> 下标有检查（越界 <code>PANIC: code=32</code>）。</p>
+<p><strong>根因</strong></p>
+<p><code>gen_index_address</code> 的数组分支（第 231-238 行）与切片分支（第 185-192 行）都只发射 <code>mul index, size</code> 与 <code>ptr_add base, offset</code>，之间没有比较或 panic 分支。检查器只对切片范围字面量做检查（<code>check_literal.rs:160</code>），单个下标在编译期和运行时都不检查。</p>
+<p><strong>修复建议</strong></p>
+<p>在第 231 行与第 185 行之后各发射 <code>index &lt;u N</code>（数组用已知 N，切片用胖指针 <code>Slice_len</code>）的无符号比较并跳到 panic 分支——无符号比较同时挡住负数；常量下标在检查器里直接报错；能证明在范围内的（如 <code>for i in 0..N</code>）在 lowering 中消除检查。</p>
+
+<h3 id="sla-02">SLA-02 — 一个未闭合的反引号模板字面量使词法器无限产出 <code>Invalid</code>，内存涨到分配失败</h3>
+<table>
+<tr><th>严重度</th><td><strong>High</strong></td><th>类别</th><td>底层漏洞 · DoS / 内存耗尽</td></tr>
+<tr><th>状态</th><td colspan="3">已确认（2026-12-09 复跑）</td></tr>
+<tr><th>位置</th><td colspan="3"><code>sla@5a26bb9 crates/sla-lexer/src/lexer.rs:111-113</code><br><code>sla@5a26bb9 crates/sla-lexer/src/lexer.rs:120-124</code><br><code>sla@5a26bb9 crates/sla-parser/src/parser.rs:72-80</code></td></tr>
+</table>
+<p><strong>问题代码</strong></p>
+<p><code>sla@5a26bb9 crates/sla-lexer/src/lexer.rs:111-113</code></p>
+<pre>  111|         if self.index &gt;= self.buffer.len() {
+  112|             return self.invalid_at(start);
+  113|         }</pre>
+<p><code>sla@5a26bb9 crates/sla-lexer/src/lexer.rs:120-124</code></p>
+<pre>  120|         loop {
+  121|             // Template-literal text is significant whitespace: bypass skipping.
+  122|             if self.in_template {
+  123|                 return self.next_template();
+  124|             }</pre>
+<p><code>sla@5a26bb9 crates/sla-parser/src/parser.rs:72-80</code></p>
+<pre>   72|         let mut tokens = Vec::new();
+   73|         loop {
+   74|             let tok = lexer.next();
+   75|             let is_eof = tok.tag == Tag::Eof;
+   76|             tokens.push(tok);
+   77|             if is_eof {
+   78|                 break;
+   79|             }
+   80|         }</pre>
+<p><strong>复现与实测输出</strong></p>
+<pre>$ printf '`' &gt; m4.sla          # a single-byte file
+$ python3 lim.py m4.sla           # RLIMIT_AS = 1 GB
+m4.sla -6 1.1s memory allocation of 1610612736 bytes failed
+# without a limit the fuzz child was OOM-killed (rc=-9); with 2 GB: "memory allocation of 3221225472 bytes failed"</pre>
+<p><code>fn main() -&gt; i32 { return `; }</code>、<code>let s = `abc;</code> 同样触发（由 fuzz 样本 <code>fuzz/crashes/check_6b1cc513.sla</code> 最小化而来）。IDE、CI 或任何喂入不可信源码的场景都会被打满内存。</p>
+<p><strong>根因</strong></p>
+<p><code>next_template</code> 在第 111-112 行遇到 EOF 时 <code>return self.invalid_at(start)</code>，但不清 <code>in_template</code>；于是 <code>next()</code> 第 122-123 行每次都再进 <code>next_template</code>，永远不产出 <code>Eof</code>。<code>Parser::with_options</code> 第 73-80 行循环 <code>tokens.push(tok)</code> 直到见到 Eof，Vec 无限增长。</p>
+<p><strong>修复建议</strong></p>
+<p>第 112 行返回前先置 <code>self.in_template = false; self.tmpl_sp = 0;</code>，之后 <code>next()</code> 在 <code>index &gt;= len</code> 时返回 <code>Eof</code>；在 parser.rs 第 76 行处加保险：遇到 <code>Tag::Invalid</code> 立即报错终止，或给记号数设上限 <code>source.len() + 1</code>。</p>
+
+<h3 id="sla-03">SLA-03 — 安全代码不需要 <code>unsafe</code> 就能把整数转成指针并解引用</h3>
+<table>
+<tr><th>严重度</th><td><strong>High</strong></td><th>类别</th><td>底层漏洞 · 健全性 / 任意地址读写</td></tr>
+<tr><th>状态</th><td colspan="3">已确认（2026-12-09 复跑）</td></tr>
+<tr><th>位置</th><td colspan="3"><code>sla@5a26bb9 crates/sla-checker/src/check_expr.rs:96-98</code><br><code>sla@5a26bb9 crates/sla-checker/src/check_expr.rs:108-112</code><br><code>sla@5a26bb9 crates/sla-checker/src/check_expr_util.rs:87-92</code><br><code>sla@5a26bb9 crates/sla-checker/src/check_expr.rs:360-366</code></td></tr>
+</table>
+<p><strong>问题代码</strong></p>
+<p><code>sla@5a26bb9 crates/sla-checker/src/check_expr.rs:96-98</code></p>
+<pre>   96|             Node::DerefExpr(d) =&gt; {
+   97|                 let inner = self.check_expr(&amp;d.expr)?;
+   98|                 crate::check_expr_util::peel_pointer(&amp;inner).ok_or_else(|| {</pre>
+<p><code>sla@5a26bb9 crates/sla-checker/src/check_expr.rs:108-112</code></p>
+<pre>  108|             Node::CastExpr(c) =&gt; {
+  109|                 let inner = self.check_expr(&amp;c.expr)?;
+  110|                 let target = (*c.ty).clone();
+  111|                 if crate::check_expr_util::cast_allowed(&amp;inner, &amp;target) {
+  112|                     Ok(target)</pre>
+<p><code>sla@5a26bb9 crates/sla-checker/src/check_expr_util.rs:87-92</code></p>
+<pre>   87|     if carrier(inner) &amp;&amp; crate::types_util::is_integer_type(target) {
+   88|         return true;
+   89|     }
+   90|     if crate::types_util::is_integer_type(inner) &amp;&amp; carrier(target) {
+   91|         return true;
+   92|     }</pre>
+<p><code>sla@5a26bb9 crates/sla-checker/src/check_expr.rs:360-366</code></p>
+<pre>  360|             Node::UnsafeExpr(u) =&gt; {
+  361|                 // Zig threads `unsafe_depth` around unsafe blocks
+  362|                 // (type_checker.zig:10563): the read_volatile arms
+  363|                 // gate on it.
+  364|                 self.unsafe_depth += 1;
+  365|                 let result = self.check_block_value(&amp;u.body);
+  366|                 self.unsafe_depth -= 1;</pre>
+<p><strong>复现与实测输出</strong></p>
+<pre>// ptr_safe.sla
+fn main() -&gt; i32 { let p: ptr = 4096 as ptr; let x = *(p as *i32); println("{}", x); return 0; }
+$ sla build-exe ptr_safe.sla -o ptr_safe.exe   -&gt; build rc=0
+$ ./ptr_safe.exe                                -&gt; Segmentation fault, rc=139
+// ptr_safe2.sla: let p: u64 = 16; let q = p as *i32; println("{}", *q);
+$ ./ptr_safe2.exe                               -&gt; rc=139</pre>
+<p>对照 <code>unsafe_blk.sla</code>（同样代码包在 <code>unsafe {}</code> 中）表现相同：<code>unsafe</code> 不起区分作用。</p>
+<p><strong>根因</strong></p>
+<p><code>CastExpr</code> 分支（第 108-112 行）只调用 <code>cast_allowed</code>，它在 <code>check_expr_util.rs:87-92</code> 允许指针载体 ↔ 任意整数类型互转；<code>DerefExpr</code> 分支（第 96-98 行）只要求操作数是指针。<code>unsafe_depth</code> 在第 360-366 行维护，却只有 <code>check_leaves.rs:372</code>（<code>Box::from_raw</code>）、<code>check_preassoc.rs:555</code>（<code>read_volatile</code>）、<code>check_std_ctor.rs:263</code> 三处读取它。</p>
+<p><strong>修复建议</strong></p>
+<p>在 <code>CastExpr</code> 分支第 111 行：整数 → <code>ptr</code>/<code>*T</code> 时要求 <code>self.unsafe_depth &gt; 0</code>；在 <code>DerefExpr</code> 分支第 97 行之后：对 <code>*T</code>/<code>ptr</code> 的解引用与写入同样要求 <code>unsafe</code>（std 内部需要处包 <code>unsafe {}</code>）。<code>ptr</code> 可继续作为不透明句柄在 FFI 间传递，但安全代码中禁止解引用或做算术。</p>
+
+<h3 id="sla-04">SLA-04 — 整数宽度语义失效：溢出、<code>i64 as i32</code>、<code>u8 = 300</code> 都不截断</h3>
+<table>
+<tr><th>严重度</th><td><strong>High</strong></td><th>类别</th><td>底层漏洞 · 健全性 / 整数语义</td></tr>
+<tr><th>状态</th><td colspan="3">已确认（2026-12-09 复跑）</td></tr>
+<tr><th>位置</th><td colspan="3"><code>sla@5a26bb9 crates/sla-codegen-text/src/expr.rs:348-352</code></td></tr>
+</table>
+<p><strong>问题代码</strong></p>
+<p><code>sla@5a26bb9 crates/sla-codegen-text/src/expr.rs:348-352</code></p>
+<pre>  348|                 let reg = self.new_tmp();
+  349|                 self.ins(&amp;format!(
+  350|                     "{reg} = {src_reg} as {}",
+  351|                     crate::codegen::type_string(&amp;cast.ty)
+  352|                 ));</pre>
+<p><strong>复现与实测输出</strong></p>
+<table>
+<tr><th>探针</th><th>代码</th><th>输出</th></tr>
+<tr><td>ovf_add.sla</td><td><code>let x: i32 = 2147483647; let y = x + 1; println(y)</code></td><td><code>2147483648</code></td></tr>
+<tr><td>ovf_cast.sla</td><td><code>let x: i64 = 5000000000; let y = x as i32</code></td><td><code>5000000000</code></td></tr>
+<tr><td>ovf_lit.sla</td><td><code>let x: i32 = 2147483648; let b: u8 = 300</code></td><td><code>2147483648</code> / <code>300</code></td></tr>
+<tr><td>r2/trunc_store.sla</td><td><code>a[0] = y; println("{} {}", y, a[0]); if y &gt; 0 …; if a[0] &lt; 0 …</code></td><td><code>2147483648 -2147483648</code> / <code>y positive</code> / <code>a0 negative</code></td></tr>
+<tr><td>r2/u8_idx.sla</td><td><code>let j: u8 = 255 + 200</code> then <code>a[j]</code></td><td><code>455</code>（并被当作下标）</td></tr>
+</table>
+<pre>generated SA for ovf_cast.sla (line 17):
+    tmp_2 = tmp_1 as i32</pre>
+<p><strong>根因</strong></p>
+<p><code>CastExpr</code> 代码生成（第 348-352 行）只发射 <code>{reg} = {src} as {ty}</code>，寄存器里仍是 64 位值；算术不做 wrap 或溢出检查；打印走 <code>sa_fmt_i64</code>。只有 <code>store … as i32</code> 写入内存时才真正截断，所以同一逻辑值在寄存器里为正、存进数组再读出为负。根因可能横跨 sla codegen 与 SA 的 <code>as</code> 语义，两边都需核实。</p>
+<p><strong>修复建议</strong></p>
+<p>第 349-352 行发射 cast 后，按目标宽度显式截断并做符号/零扩展（<code>and</code>/<code>sext</code>）；窄整数类型的每次算术后同样处理，或引入 debug 模式溢出 trap、release 模式定义为 wrap；格式化按静态类型选择 fmt 函数。影响：依赖类型范围的推理（下标、长度、<code>u8</code> 查表）都可能被绕过，与 SLA-01 叠加即可造出越界索引。</p>
+
+<h3 id="sla-05">SLA-05 — 局部变量的引用包进结构体或 <code>Vec&lt;&amp;T&gt;</code> 后返回，检查器放行</h3>
+<table>
+<tr><th>严重度</th><td><strong>High</strong></td><th>类别</th><td>底层漏洞 · 健全性 / 悬垂引用</td></tr>
+<tr><th>状态</th><td colspan="3">已确认（检查器接受、IR 悬垂；本平台运行时未观察到数据被覆盖）</td></tr>
+<tr><th>位置</th><td colspan="3"><code>sla@5a26bb9 crates/sla-checker/src/check_field_borrow.rs:324-326</code><br><code>sla@5a26bb9 crates/sla-checker/src/check_field_borrow.rs:350-351</code></td></tr>
+</table>
+<p><strong>问题代码</strong></p>
+<p><code>sla@5a26bb9 crates/sla-checker/src/check_field_borrow.rs:324-326</code></p>
+<pre>  324|         if !crate::types_util::is_borrow_like_type(value_ty) {
+  325|             return Ok(());
+  326|         }</pre>
+<p><code>sla@5a26bb9 crates/sla-checker/src/check_field_borrow.rs:350-351</code></p>
+<pre>  350|         Err(Self::borrow_conflict(format!(
+  351|             "BorrowConflict: cannot return `{}`: it borrows from `{}`, a function-local value that is dropped when the function returns",</pre>
+<p><strong>复现与实测输出</strong></p>
+<pre>// dangling.sla: fn f() -&gt; &amp;i32 { let x: i32 = 42; return &amp;x; }
+$ sla build-exe dangling.sla
+BorrowConflict: cannot return `x`: it borrows from `x`, a function-local value ...   (correctly rejected)
+
+// r2/dangling3.sla
+struct H { r: &amp;i32 }
+fn f() -&gt; H { let x: i32 = 42; return H { r: &amp;x }; }
+fn main() -&gt; i32 { let h = f(); let z = clobber(777777); println("{} {}", *h.r, z); return 0; }
+$ sla build-exe dangling3.sla &amp;&amp; ./dangling3.exe
+42 2333334          rc=0
+
+generated SA (dangling3.sa:16-22):
+    x = stack_alloc 4
+    tmp_1 = alloc 8
+    tmp_2 = ptr_add x, 0
+    store tmp_1+0, ^tmp_2 as ptr     ; stack slot address stored into a heap object
+    return tmp_1</pre>
+<p><code>r2/dangling4.sla</code>（<code>v.push(&amp;x); return v;</code>）build rc=0，输出 <code>42 1555555</code>；<code>r2/r3/d6.sla</code> 在返回后经 <code>*h.r = 123456</code> 写入，编译运行都成功（输出 <code>42 28</code> / <code>123456 28</code>）。读回值仍为 42，可能是 SA 栈帧分配方式所致；换后端（C/wasm）或改变优化后可能出现 UAF。对照：tuple 形式 <code>dangling5</code> 在 SA verifier 层报 MemoryLeak。</p>
+<p><strong>根因</strong></p>
+<p>返回值的逃逸检查在第 324-326 行：值类型不是 borrow-like（<code>&amp;T</code>/RawPtr）就直接 <code>Ok(())</code>。<code>H { r: &amp;x }</code> 的类型是结构体 <code>H</code>、<code>Vec&lt;&amp;i32&gt;</code> 是容器，都不是 borrow-like，因此第 350-351 行的 BorrowConflict 只对直接 <code>return &amp;x</code> 生效；字段与 <code>push</code> 参数中的借用来源没有被追踪。</p>
+<p><strong>修复建议</strong></p>
+<p>把第 324 行的早退改为“类型中含引用（字段或泛型参数）时继续”：结构体字面量字段放 <code>&amp;local</code>、<code>push(&amp;local)</code> 时把容器标记为借用自该局部变量，返回时按第 350 行的规则拒绝；或在 sla 层禁止含 <code>&amp;</code> 字段的类型作为返回值，除非来源是参数。</p>
+
+<h3 id="sla-06">SLA-06 — 各遍为无深度上限的递归：约 1000 项 <code>1+1+…</code>、1000 层 <code>{}</code>、3000 层括号即栈溢出 abort</h3>
+<table>
+<tr><th>严重度</th><td><strong>High</strong></td><th>类别</th><td>底层漏洞 · 崩溃 / DoS</td></tr>
+<tr><th>状态</th><td colspan="3">已确认（2026-12-09 复跑）</td></tr>
+<tr><th>位置</th><td colspan="3"><code>sla@5a26bb9 crates/sla-checker/src/check_binary.rs:33-35</code><br><code>sla@5a26bb9 crates/sla-checker/src/check_expr.rs:25-26</code><br><code>sla@5a26bb9 crates/sla-cli/src/main.rs:45</code></td></tr>
+</table>
+<p><strong>问题代码</strong></p>
+<p><code>sla@5a26bb9 crates/sla-checker/src/check_binary.rs:33-35</code></p>
+<pre>   33|     pub fn check_binary_expr(&amp;mut self, b: &amp;BinaryExpr) -&gt; CheckResult&lt;Type&gt; {
+   34|         let left = self.check_expr(&amp;b.left)?;
+   35|         let right = self.check_expr(&amp;b.right)?;</pre>
+<p><code>sla@5a26bb9 crates/sla-checker/src/check_expr.rs:25-26</code></p>
+<pre>   25|     pub fn check_expr(&amp;mut self, node: &amp;Node) -&gt; CheckResult&lt;Type&gt; {
+   26|         let ty = self.check_expr_impl(node)?;</pre>
+<p><code>sla@5a26bb9 crates/sla-cli/src/main.rs:45</code></p>
+<pre>   45| fn main() -&gt; ExitCode {</pre>
+<p><strong>复现与实测输出</strong></p>
+<pre>$ python3 -c "print('fn main() -&gt; i32 { return ' + '1+'*1000 + '1; }')" &gt; b.sla &amp;&amp; sla check b.sla
+thread 'main' (6243) has overflowed its stack
+fatal runtime error: stack overflow, aborting        (rc=134)</pre>
+<table>
+<tr><th>形状（<code>sla check</code>，8 MB 主线程栈）</th><th>通过</th><th>崩溃 rc=134</th></tr>
+<tr><td><code>1+…</code> 二元链</td><td>800</td><td>1000</td></tr>
+<tr><td><code>{…}</code> 块嵌套</td><td>300</td><td>1000</td></tr>
+<tr><td>括号</td><td>1600</td><td>3000</td></tr>
+<tr><td><code>[[…;1];1]</code> 类型 / <code>Vec&lt;Vec&lt;…&gt;&gt;</code> / 一元 <code>-</code> / <code>if</code>（首次审计）</td><td>—</td><td>50000 / 20000 / 100000 / 20000</td></tr>
+</table>
+<p>前三行为 2026-12-09 复跑值。1000 项 <code>+</code> 链只走 check 就崩，而解析器对二元运算是循环（<code>crates/sla-parser/src/expr.rs:84-205</code>），说明崩在检查器。<code>catch_unwind</code> 拦不住栈溢出。</p>
+<p><strong>根因</strong></p>
+<p>左深二元树经 <code>check_binary_expr</code>（第 34-35 行）→ <code>check_expr</code>（第 26 行）→ <code>check_binary_expr</code> 逐层递归；括号、块、if 与类型在解析器中是递归下降；lowering、codegen 同样按 AST 递归。<code>main</code>（main.rs 第 45 行）直接在 8 MB 主线程上运行管线，全仓库没有 <code>stack_size</code> 或 <code>stacker</code>。1000 项二元链在长拼接或生成代码中完全可能出现。</p>
+<p><strong>修复建议</strong></p>
+<p>① 解析器设嵌套深度上限（如 256 或 512），超出报 <code>NestingTooDeep</code>；② 在 <code>main</code> 第 45 行起用 <code>std::thread::Builder::new().stack_size(256&lt;&lt;20)</code> 运行编译管线，或在递归热点用 <code>stacker::maybe_grow</code>；③ <code>check_binary_expr</code> 第 34-35 行等对左深二元链改为显式栈迭代。</p>
+
+<h3 id="sla-07">SLA-07 — 整数字面量不按目标类型检查范围；<code>-9223372036854775808</code> 却无法表示</h3>
+<table>
+<tr><th>严重度</th><td><strong>Medium</strong></td><th>类别</th><td>底层漏洞 · 健全性 / 字面量范围</td></tr>
+<tr><th>状态</th><td colspan="3">已确认（2026-12-09 复跑）</td></tr>
+<tr><th>位置</th><td colspan="3"><code>sla@5a26bb9 crates/sla-parser/src/numlit.rs:72-77</code></td></tr>
+</table>
+<p><strong>问题代码</strong></p>
+<p><code>sla@5a26bb9 crates/sla-parser/src/numlit.rs:72-77</code></p>
+<pre>   72|     let val: i64 = if unsigned_wide {
+   73|         let unsigned = u64::from_str_radix(digits, base).map_err(|_| invalid())?;
+   74|         unsigned as i64
+   75|     } else {
+   76|         i64::from_str_radix(digits, base).map_err(|_| invalid())?
+   77|     };</pre>
+<p><strong>复现与实测输出</strong></p>
+<pre>// crash/i32over.sla: fn main() -&gt; i32 { return 2147483648; }
+$ sla check i32over.sla
+Sla Compiler: Successfully parsed and verified syntax and types of i32over.sla.   rc=0
+// snd/ovf_lit.sla prints 2147483648 and 300 (see SLA-04)
+// crash/i64min.sla: let x: i64 = -9223372036854775808;
+$ sla check i64min.sla
+Syntax Error: failed to parse i64min.sla:1:34: error.InvalidCharacter
+    1 | fn main() -&gt; i32 { let x: i64 = -9223372036854775808; return 0; }
+      |                                  ^ found '9223372036854775808', expected token</pre>
+<p><strong>根因</strong></p>
+<p><code>parse_int_literal</code> 第 72-77 行只要能放进 i64（或 u64 后 bit-cast）就接受，不知道目标类型；检查器也不按目标类型校验。一元负号被展开成 <code>0 - x</code>，所以 <code>9223372036854775808</code> 单独解析时溢出 i64。</p>
+<p><strong>修复建议</strong></p>
+<p>检查器对带目标类型的字面量做范围检查；负号与字面量合并后再判断范围（第 76 行前处理前导 <code>-</code>）。</p>
+
+<h3 id="sla-08">SLA-08 — 运行时除以 0 返回 0，<code>1 &lt;&lt; 40</code>（i32）返回 0，<code>i32::MIN / -1</code> 不报错</h3>
+<table>
+<tr><th>严重度</th><td><strong>Medium</strong></td><th>类别</th><td>底层漏洞 · 健全性 / 未定义行为</td></tr>
+<tr><th>状态</th><td colspan="3">已确认（2026-12-09 复跑）</td></tr>
+<tr><th>位置</th><td colspan="3"><code>sla@5a26bb9 crates/sla-lowering/src/scalar_ops.rs:76-82</code></td></tr>
+</table>
+<p><strong>问题代码</strong></p>
+<p><code>sla@5a26bb9 crates/sla-lowering/src/scalar_ops.rs:76-82</code></p>
+<pre>   76|         BinaryOp::Div =&gt; {
+   77|             if use_unsigned {
+   78|                 ScalarBinaryOp::UDiv
+   79|             } else {
+   80|                 ScalarBinaryOp::SDiv
+   81|             }
+   82|         }</pre>
+<p><strong>复现与实测输出</strong></p>
+<pre>// div0.sla:   fn d(a: i32, b: i32) -&gt; i32 { return a / b; }   d(1, 0)
+$ ./div0.exe     -&gt; 0       rc=0        (div0.sa:14  tmp_0 = sdiv a, b)
+// shl.sla:    fn s(a: i32, b: i32) -&gt; i32 { return a &lt;&lt; b; }  s(1, 40)
+$ ./shl.exe      -&gt; 0       rc=0        (shl.sa:14   tmp_0 = shl a, b)
+// divmin.sla: d(0-2147483647-1, 0-1)
+$ ./divmin.exe   -&gt; -2147483648   rc=0
+// crash/div0.sla: return 1 / 0;   (constant)
+$ sla check div0.sla -&gt; Successfully parsed and verified ...   rc=0</pre>
+<p><strong>根因</strong></p>
+<p><code>plan_scalar_binary_op</code> 第 76-82 行把 <code>/</code> 直接映射为 <code>SDiv</code>/<code>UDiv</code>，codegen 发射裸的 <code>sdiv a, b</code>；没有除数为 0、MIN/-1 或移位量 ≥ 位宽的检查，常量折叠也不报错。语义未在文档中说明，与“安全语言”的预期不符。</p>
+<p><strong>修复建议</strong></p>
+<p>在第 76-82 行生成的除法/取模前插入除数为 0 的 panic 与 MIN/-1 检查；移位量按位宽掩码或 panic；常量折叠阶段直接报错；在语言文档中写明语义。</p>
+
+<h3 id="sla-09">SLA-09 — <code>sa_flattener</code> 在共享 <code>/tmp</code> 下用可预测目录名，<code>create_dir_all</code> 接受已存在目录，<code>fs::write</code> 跟随符号链接</h3>
+<table>
+<tr><th>严重度</th><td><strong>Medium</strong></td><th>类别</th><td>底层漏洞 · 本地安全 / 符号链接 TOCTOU</td></tr>
+<tr><th>状态</th><td colspan="3">疑似（读代码，未实机复现）</td></tr>
+<tr><th>位置</th><td colspan="3"><code>sla@5a26bb9 crates/sla-cli/src/sa_flattener.rs:91-99</code><br><code>sla@5a26bb9 crates/sla-cli/src/sa_flattener.rs:130-138</code></td></tr>
+</table>
+<p><strong>问题代码</strong></p>
+<p><code>sla@5a26bb9 crates/sla-cli/src/sa_flattener.rs:91-99</code></p>
+<pre>   91|     let dir = std::env::temp_dir().join(format!(
+   92|         "sla-d4-flat-{}-{}",
+   93|         std::process::id(),
+   94|         seq
+   95|     ));
+   96|     let outcome = body(&amp;dir);
+   97|     // Housekeeping only: the result (or its error) is already
+   98|     // decided above and is never masked by this.
+   99|     let _ = std::fs::remove_dir_all(&amp;dir);</pre>
+<p><code>sla@5a26bb9 crates/sla-cli/src/sa_flattener.rs:130-138</code></p>
+<pre>  130|         std::fs::create_dir_all(dir).map_err(|e| {
+  131|             Error::UnsupportedSabDirectFeature(format!(
+  132|                 "CLI-D4 sa-host flattener: cannot create temp dir {} for snippet `{tag}`: {e} [SAB-D31 host seam via `sa check --emit-sab`]",
+  133|                 dir.display()
+  134|             ))
+  135|         })?;
+  136|         let src_path = dir.join("snippet.sa");
+  137|         let sab_path = dir.join("snippet.sab");
+  138|         std::fs::write(&amp;src_path, source).map_err(|e| {</pre>
+<p><strong>复现与实测输出</strong></p>
+<p>未实机复现（读代码）。场景：同机其他用户预先创建 <code>/tmp/sla-d4-flat-&lt;pid&gt;-0/snippet.sa → ~victim/.bashrc</code>，受害者运行 <code>sla sab …</code> 时该文件被改写；<code>sa</code> 子进程以该目录为 cwd 时还可能读到攻击者放入的文件；结束时第 99 行 <code>remove_dir_all</code>。</p>
+<p><strong>根因</strong></p>
+<p>第 91-95 行目录名只由 pid 与进程内序号组成；第 130 行 <code>create_dir_all</code> 在目录已存在时也成功；第 138 行 <code>std::fs::write</code> 跟随符号链接。</p>
+<p><strong>修复建议</strong></p>
+<p>第 91-95 行改用 <code>tempfile::TempDir</code>（mkdtemp、0700、随机名）；或第 130 行改为 <code>create_dir</code> 并在已存在时报错，第 138 行写文件用 <code>OpenOptions::create_new(true)</code>。</p>
+
+<h3 id="sla-11">SLA-11 — 增量缓存键只混入 <code>CARGO_PKG_VERSION</code>，不含编译器构建标识；缓存目录相对 CWD</h3>
+<table>
+<tr><th>严重度</th><td><strong>Low</strong></td><th>类别</th><td>底层漏洞 · 构建正确性</td></tr>
+<tr><th>状态</th><td colspan="3">疑似（读代码，未实机复现）</td></tr>
+<tr><th>位置</th><td colspan="3"><code>sla@5a26bb9 crates/sla-cli/src/freshness.rs:104-108</code><br><code>sla@5a26bb9 crates/sla-cli/src/freshness.rs:165-168</code></td></tr>
+</table>
+<p><strong>问题代码</strong></p>
+<p><code>sla@5a26bb9 crates/sla-cli/src/freshness.rs:104-108</code></p>
+<pre>  104| fn mix_stamp(hasher: &amp;mut WyhashStream) {
+  105|     hasher.update(b"sla-cache-key:");
+  106|     hasher.update(&amp;KEY_VERSION.to_le_bytes());
+  107|     hasher.update(env!("CARGO_PKG_VERSION").as_bytes());
+  108|     hasher.update(b"\x00");</pre>
+<p><code>sla@5a26bb9 crates/sla-cli/src/freshness.rs:165-168</code></p>
+<pre>  165|     let base = file.rsplit('/').next().unwrap_or(file);
+  166|     let stem = base.strip_suffix(".sla").unwrap_or(base);
+  167|     let key = gate_key(file, kind, options, output_file);
+  168|     format!(".sla-cache/fresh/{stem}-{key:x}.{ext}")</pre>
+<p><strong>复现与实测输出</strong></p>
+<p>未实机复现（读代码）。第 106-107 行只混入 <code>KEY_VERSION</code> 与 <code>CARGO_PKG_VERSION</code>；第 168 行路径为 <code>.sla-cache/fresh/{stem}-{key:x}.{ext}</code>（相对 CWD）；加载时（第 177 行起）只校验依赖文件的长度和 wyhash。</p>
+<p><strong>根因</strong></p>
+<p>同一版本号下修复 codegen 后，旧产物仍会命中，表现为“修了没生效”或测试拿旧产物通过。wyhash 不抗碰撞，但缓存目录本在用户控制下，不算安全边界。</p>
+<p><strong>修复建议</strong></p>
+<p>在第 107 行后混入编译器二进制自身哈希或 build.rs 注入的 git 构建 ID；依赖列表覆盖 std 与导入文件；第 168 行把缓存放到项目根。</p>
+
+<h3 id="sla-12">SLA-12 — 非测试代码中大量 <code>unwrap</code>/<code>expect</code>/<code>panic!</code></h3>
+<table>
+<tr><th>严重度</th><td><strong>Low</strong></td><th>类别</th><td>底层漏洞 · 健壮性</td></tr>
+<tr><th>状态</th><td colspan="3">疑似（读代码，未实机复现）</td></tr>
+<tr><th>位置</th><td colspan="3"><code>sla@5a26bb9 crates/sla-parser/src/parser.rs:72-76</code></td></tr>
+</table>
+<p><strong>问题代码</strong></p>
+<p><code>sla@5a26bb9 crates/sla-parser/src/parser.rs:72-76</code></p>
+<pre>   72|         let mut tokens = Vec::new();
+   73|         loop {
+   74|             let tok = lexer.next();
+   75|             let is_eof = tok.tag == Tag::Eof;
+   76|             tokens.push(tok);</pre>
+<p><strong>复现与实测输出</strong></p>
+<table>
+<tr><th>crate</th><th>首次审计（排除 tests 文件）</th><th>复核：<code>grep</code> 全部 src/（含内联测试模块）</th></tr>
+<tr><td>sla-parser</td><td>unwrap 39 / expect 151 / panic 9</td><td>unwrap 49 / expect 163 / panic+unreachable 27</td></tr>
+<tr><td>sla-codegen-sab</td><td>unwrap 124 / expect 19 / panic 19</td><td>unwrap 136 / expect 26 / panic+unreachable 19</td></tr>
+<tr><td>sla-codegen-text</td><td>unwrap 19 / panic 25</td><td>unwrap 19 / expect 10 / panic+unreachable 25</td></tr>
+<tr><td>sla-lowering</td><td>panic/unreachable 17</td><td>expect 9 / panic+unreachable 17</td></tr>
+<tr><td>sla-cli</td><td>unwrap 68</td><td>unwrap 70 / expect 19 / panic+unreachable 12</td></tr>
+</table>
+<p>fuzz（约 14 分钟 CPU，基于 1255 个 corpus demo 加 tests 做 check+build 变异）只找到 SLA-02 一类问题，没有找到 Rust panic，说明前端错误路径大体可靠；codegen-sab 的 unwrap 密度最高且未专门 fuzz。（上方代码摘录只是分词循环所在位置，作为“fuzz 入口”参照。）</p>
+<p><strong>根因</strong></p>
+<p>面向用户输入的路径使用 <code>expect</code> 而非返回 <code>Err</code>。</p>
+<p><strong>修复建议</strong></p>
+<p>用 cargo-fuzz/libFuzzer 对 <code>Parser::new → check → lower → codegen</code> 做进程内 fuzz（比子进程方式快 100 倍以上），codegen-sab 单独建 target；把面向用户输入的 <code>expect</code> 改为返回 <code>Err</code>。</p>
+
+<h3 id="sla-13">SLA-13 — <code>delegate.rs</code> 不经 shell 执行 <code>sa</code>，无命令注入；以 <code>-</code> 开头的文件名会被当作选项</h3>
+<table>
+<tr><th>严重度</th><td><strong>Info</strong></td><th>类别</th><td>底层漏洞 · 进程执行</td></tr>
+<tr><th>状态</th><td colspan="3">代码阅读（信息）</td></tr>
+<tr><th>位置</th><td colspan="3"><code>sla@5a26bb9 crates/sla-cli/src/delegate.rs:31-34</code><br><code>sla@5a26bb9 crates/sla-cli/src/delegate.rs:87-88</code></td></tr>
+</table>
+<p><strong>问题代码</strong></p>
+<p><code>sla@5a26bb9 crates/sla-cli/src/delegate.rs:31-34</code></p>
+<pre>   31| pub fn resolve_sa_executable() -&gt; String {
+   32|     if let Ok(override_path) = std::env::var("SA_EXE") {
+   33|         if !override_path.is_empty() &amp;&amp; std::path::Path::new(&amp;override_path).exists() {
+   34|             return override_path;</pre>
+<p><code>sla@5a26bb9 crates/sla-cli/src/delegate.rs:87-88</code></p>
+<pre>   87|     let mut cmd = std::process::Command::new(exe);
+   88|     cmd.args(rest);</pre>
+<p><strong>复现与实测输出</strong></p>
+<p>代码阅读。解析顺序：<code>SA_EXE</code>（第 32-34 行）→ <code>SCI_ROOT/zig-out/bin/sa</code> → 自身所在目录 → PATH（跳过空项，不会落到 CWD；按 <code>:</code>、<code>;</code>、<code>\n</code> 拆分，Unix 上 <code>;</code> 属多余分隔符）→ 裸 <code>sa</code>。第 87-88 行 <code>Command::new(exe).args(rest)</code> 原样透传参数。<code>init</code>（<code>init_cmd.rs:72-160</code>）用 <code>create_new(true)</code>，不覆盖已有文件。</p>
+<p><strong>根因</strong></p>
+<p>剩余风险：输入文件名以 <code>-</code> 开头时被 <code>sa</code> 解析成选项（参数注入）；<code>SA_EXE</code>/<code>SCI_ROOT</code> 决定执行哪个二进制，属于信任边界内。</p>
+<p><strong>修复建议</strong></p>
+<p>第 88 行在文件参数前插入 <code>--</code>，或把文件名规范化为 <code>./-x.sla</code>。</p>
+
+<h3 id="sla-14">SLA-14 — <code>sla-plugin</code> FFI 入口判空并用 <code>catch_unwind</code> 包住 dispatch，但栈溢出与 OOM abort 仍会打掉宿主</h3>
+<table>
+<tr><th>严重度</th><td><strong>Info</strong></td><th>类别</th><td>底层漏洞 · FFI 边界</td></tr>
+<tr><th>状态</th><td colspan="3">代码阅读（信息）</td></tr>
+<tr><th>位置</th><td colspan="3"><code>sla@5a26bb9 crates/sla-plugin/src/lib.rs:104-114</code></td></tr>
+</table>
+<p><strong>问题代码</strong></p>
+<p><code>sla@5a26bb9 crates/sla-plugin/src/lib.rs:104-114</code></p>
+<pre>  104|         if arg_ptr.is_null() {
+  105|             return AbiStatus::Failed.code();
+  106|         }
+  107|         let bytes = unsafe { std::ffi::CStr::from_ptr(arg_ptr) }.to_bytes();
+  108|         args.push(bytes.to_vec());
+  109|     }
+  110|     let mut out_sink = cmdio::HostSink(stdout);
+  111|     let mut err_sink = cmdio::HostSink(stderr);
+  112|     let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+  113|         commands::dispatch(json_mode, &amp;args, &amp;mut out_sink, &amp;mut err_sink)
+  114|     }));</pre>
+<p><strong>复现与实测输出</strong></p>
+<p>代码阅读。<code>out_code</code>、<code>ctx</code>、<code>argv</code>、<code>argv[i]</code> 均判空（第 104-106 行等）；<code>CStr::from_ptr</code>（第 107 行）依赖宿主保证 NUL 结尾（ABI 契约）；第 112-114 行 <code>catch_unwind</code> 有效（workspace 无 <code>panic = "abort"</code>）。<code>sla-abi/src/descriptor.rs:50-56,121-129</code> 的 <code>unsafe fn as_bytes</code>、<code>write_all</code> 契约清楚。</p>
+<p><strong>根因</strong></p>
+<p>栈溢出（SLA-06）与 OOM（SLA-02）不是 panic，插件形态下直接带着宿主 <code>sa</code> 进程一起崩溃。</p>
+<p><strong>修复建议</strong></p>
+<p>修复 SLA-02/06 后此项随之消除。</p>
+
+<h3 id="sla-15">SLA-15 — 150 个随机 corpus demo 各编译 5 次，147 个字节一致，未见 HashMap 顺序泄漏</h3>
+<table>
+<tr><th>严重度</th><td><strong>Info</strong></td><th>类别</th><td>底层漏洞 · 确定性</td></tr>
+<tr><th>状态</th><td colspan="3">已确认（阴性结果；首次审计数据）</td></tr>
+<tr><th>位置</th><td colspan="3"><code>sla@5a26bb9 crates/sla-codegen-text/src/codegen.rs:76-79</code></td></tr>
+</table>
+<p><strong>问题代码</strong></p>
+<p><code>sla@5a26bb9 crates/sla-codegen-text/src/codegen.rs:76-79</code></p>
+<pre>   76|     pub(crate) consumed_bindings: HashSet&lt;String&gt;,
+   77|     pub(crate) stack_alloc_bindings: HashSet&lt;String&gt;,
+   78|     pub(crate) assigned_value_slots: HashSet&lt;String&gt;,
+   79|     pub(crate) addressable_bindings: HashSet&lt;String&gt;,</pre>
+<p><strong>复现与实测输出</strong></p>
+<pre># det.sh: for each of 150 demos, 5 x `sla build &lt;f&gt; --out /tmp/det.sa`, md5 of each output
+corpus/demos/basic/566_derange/main.sla  b150cd67 b150cd67 b150cd67 b150cd67 b150cd67
+corpus/demos/rosetta/143_never_type_diverge/main.sla  a013eec0 a013eec0 a013eec0 a013eec0 a013eec0
+...
+147 identical x5, 3 FAIL (demo itself does not compile)</pre>
+<p><strong>根因</strong></p>
+<p>emission 路径上有不少 <code>HashMap</code>/<code>HashSet</code>（如上方 <code>codegen.rs:76-79</code>、<code>sla-lowering/src/check_info.rs:321-346</code>），本次未逐一审查其迭代点。std <code>RandomState</code> 每进程种子不同，多次运行一致可作为较强阴性证据。</p>
+<p><strong>修复建议</strong></p>
+<p>CI 固定加入“同一输入跑 N 次比对字节”；或在 emission crate 用 clippy <code>disallowed_types</code>/<code>disallowed_methods</code> 禁止 <code>HashMap</code> 的迭代方法。</p>
+
+<h2>3. B 部分：性能问题</h2>
+
+<h3 id="sla-10">SLA-10 — 检查器作用域线性查找：单函数局部变量 n 个时 O(n²)</h3>
+<table>
+<tr><th>严重度</th><td><strong>Medium</strong></td><th>类别</th><td>性能问题 · 性能 / O(n²)</td></tr>
+<tr><th>状态</th><td colspan="3">已确认（2026-12-09 复跑计时）+ 代码定位</td></tr>
+<tr><th>位置</th><td colspan="3"><code>sla@5a26bb9 crates/sla-checker/src/scope.rs:70-79</code><br><code>sla@5a26bb9 crates/sla-checker/src/scope.rs:84</code></td></tr>
+</table>
+<p><strong>问题代码</strong></p>
+<p><code>sla@5a26bb9 crates/sla-checker/src/scope.rs:70-79</code></p>
+<pre>   70|     fn get(&amp;self, name: &amp;str) -&gt; Option&lt;&amp;Binding&gt; {
+   71|         // Innermost definition wins within a frame; Zig's per-scope map
+   72|         // holds at most one entry per name because `define` rejects
+   73|         // same-frame redeclaration before inserting.
+   74|         self.bindings.iter().rev().find(|b| b.name == name)
+   75|     }
+   76| 
+   77|     fn get_mut(&amp;mut self, name: &amp;str) -&gt; Option&lt;&amp;mut Binding&gt; {
+   78|         self.bindings.iter_mut().rev().find(|b| b.name == name)
+   79|     }</pre>
+<p><code>sla@5a26bb9 crates/sla-checker/src/scope.rs:84</code></p>
+<pre>   84| pub type StateSnapshot = HashMap&lt;BindingId, ValueState&gt;;</pre>
+<p><strong>复现与实测输出</strong></p>
+<p><code>perf/long{N}.sla</code>：单函数里 N 个 <code>let vI: i32 = s + I; s = vI;</code>。命令 <code>sla check long{N}.sla</code>，计时脚本记录墙钟与峰值 RSS：</p>
+<table>
+<tr><th>N</th><th>check（复跑）</th><th>峰值 RSS</th><th>翻倍倍率</th><th>check / build 到 .sa（首次审计）</th></tr>
+<tr><td>2000</td><td>0.03 s</td><td>17 MB</td><td>—</td><td>0.05 / 0.06 s</td></tr>
+<tr><td>4000</td><td>0.17 s</td><td>31 MB</td><td>×5.7</td><td>0.17 / 0.24 s</td></tr>
+<tr><td>8000</td><td>0.40 s</td><td>59 MB</td><td>×2.4</td><td>0.58 / 0.98 s</td></tr>
+<tr><td>16000</td><td>1.17 s</td><td>115 MB</td><td>×2.9</td><td>1.61 / 2.25 s</td></tr>
+</table>
+<p>多函数场景基本线性：2000 个函数 × 约 8 条语句，build 0.48 s、峰值 RSS 79 MB（首次审计）。端到端 <code>build-exe</code> 约 8 s，主要花在 <code>sa</code>/LLVM 上，总体编译速度不是瓶颈，但生成代码（大状态机或表）会碰到二次方行为。</p>
+<p><strong>根因</strong></p>
+<p><code>Frame::get</code>/<code>get_mut</code>（第 74、78 行）是 <code>bindings.iter().rev().find(|b| b.name == name)</code>，每次查找 O(n)，n 个 let 各查若干次即 O(n²)；<code>frame_of</code>（第 117 行起）还要逐帧遍历；分支快照 <code>StateSnapshot = HashMap&lt;BindingId, ValueState&gt;</code>（第 84 行）在每个 if/match 拷贝一次，也是 O(n)。</p>
+<p><strong>修复建议</strong></p>
+<p>每个 Frame 增加 <code>HashMap&lt;Symbol, idx&gt;</code> 索引，第 74/78 行改为哈希查找（插入顺序仍由 Vec 保留，满足确定性纪律），或对名字做 interning 后用整数比较；第 84 行的分支快照改为写时复制或差量 undo-log。</p>
+
+<h2>4. 未覆盖或局限</h2>
+
+<ul>
+<li>未安装 nightly 与 cargo-fuzz，只用了子进程方式的变异 fuzz（吞吐低）。</li>
+<li>“capability mask bypass”未专门构造用例（只观察到 <code>Call to take passes capability argument to plain parameter</code> 这类诊断正常工作）。</li>
+<li>move 语义：<code>let w = v</code> 后再用 <code>v</code>、<code>!v</code> 后再用、同一调用中重叠 <code>&amp;x,&amp;x</code>、<code>&amp;v[0]</code> 存活期间写 <code>v[0]</code> 都被正确拒绝；以值传参 <code>take(v)</code> 后继续使用 <code>v</code> 能通过并正常运行（demo 显示为自动借用设计），未深挖。</li>
+<li>SAB 后端（<code>sla sab build</code>）未单独做健全性探针，只测了文本 SA 路线。</li>
+<li>SLA-05 的运行时破坏未能在本平台复现，严重度依据 IR 语义。</li>
+<li>复现文件（<code>snd/</code>、<code>crash/</code>、<code>fuzz/</code>、<code>perf/</code>、<code>det.sh</code>）保存在审计工作区，未放入本仓库。</li>
+</ul>
+
+</body>
+</html>

@@ -1,0 +1,549 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>sla Compiler</title>
+<link rel="stylesheet" href="../../assets/help.css">
+</head>
+<body class="topic">
+<div class="topic-header">Security and Performance Audit (2026-12) &gt; sla Compiler</div>
+<h1>sla Compiler</h1>
+
+<p>Repository <code>sla</code> at <code>5a26bb9</code> (2026-12-07 19:26 +0800); release binary <code>target/release/sla</code>; the <code>sa</code> backend is sci at <code>f28c8085</code>. Environment: 2 vCPU aarch64, 7.8 GB RAM. Method: hand-built adversarial inputs; simple mutation fuzzing (byte/token mutations over the corpus, 2 processes × 7 minutes); small sla programs compiled with <code>sla build-exe</code> and actually run; code reading. Line numbers were checked against the current source, excerpts are cut by script, and repro output is from the 2026-12-09 re-run unless noted. Git was read-only and the repository was not modified.</p>
+
+<h2>1. Summary</h2>
+
+<p>Suggested fix order: SLA-01 → SLA-02 → SLA-03/04 → SLA-06 → SLA-05 → the rest. SLA-01 (no bounds checks) and SLA-03 (integer-to-pointer in safe code) mean the safe subset cannot guarantee memory safety; SLA-04's width semantics compound with SLA-01 into out-of-bounds indices.</p>
+
+<p><strong>A. Low-level vulnerabilities</strong></p>
+
+<table>
+<tr><th>ID</th><th>Severity</th><th>Status</th><th>Category</th><th>Summary</th></tr>
+<tr><td><a href="#sla-01">SLA-01</a></td><td>Critical</td><td>Confirmed</td><td>Soundness / memory safety</td><td>Indexing fixed arrays <code>[T;N]</code>, slices <code>&amp;[T]</code> and arrays inside structs has no bounds check at all</td></tr>
+<tr><td><a href="#sla-02">SLA-02</a></td><td>High</td><td>Confirmed</td><td>DoS / memory exhaustion</td><td>One unclosed backtick template literal makes the lexer emit <code>Invalid</code> forever until allocation fails</td></tr>
+<tr><td><a href="#sla-03">SLA-03</a></td><td>High</td><td>Confirmed</td><td>Soundness / arbitrary memory access</td><td>Safe code can cast integers to pointers and dereference them without <code>unsafe</code></td></tr>
+<tr><td><a href="#sla-04">SLA-04</a></td><td>High</td><td>Confirmed</td><td>Soundness / integer semantics</td><td>Integer widths are not enforced: overflow, <code>i64 as i32</code> and <code>u8 = 300</code> are never truncated</td></tr>
+<tr><td><a href="#sla-05">SLA-05</a></td><td>High</td><td>Confirmed</td><td>Soundness / dangling reference</td><td>A reference to a local wrapped in a struct or <code>Vec&lt;&amp;T&gt;</code> and returned passes the checker</td></tr>
+<tr><td><a href="#sla-06">SLA-06</a></td><td>High</td><td>Confirmed</td><td>Crash / DoS</td><td>Unbounded recursion in every pass: ~1000-term <code>1+1+…</code>, 1000 nested <code>{}</code> or 3000 parens overflow the stack</td></tr>
+<tr><td><a href="#sla-07">SLA-07</a></td><td>Medium</td><td>Confirmed</td><td>Soundness / literal range</td><td>Integer literals are not range-checked against their type; <code>-9223372036854775808</code> cannot be written</td></tr>
+<tr><td><a href="#sla-08">SLA-08</a></td><td>Medium</td><td>Confirmed</td><td>Soundness / undefined behaviour</td><td>Division by zero returns 0, <code>1 &lt;&lt; 40</code> (i32) returns 0, <code>i32::MIN / -1</code> does not fault</td></tr>
+<tr><td><a href="#sla-09">SLA-09</a></td><td>Medium</td><td>Suspected</td><td>Local security / symlink TOCTOU</td><td><code>sa_flattener</code> uses a predictable <code>/tmp</code> directory name; <code>create_dir_all</code> accepts an existing dir and <code>fs::write</code> follows symlinks</td></tr>
+<tr><td><a href="#sla-11">SLA-11</a></td><td>Low</td><td>Suspected</td><td>Build correctness</td><td>The incremental cache key mixes in only <code>CARGO_PKG_VERSION</code>, not a compiler build id; the cache dir is CWD-relative</td></tr>
+<tr><td><a href="#sla-12">SLA-12</a></td><td>Low</td><td>Suspected</td><td>Robustness</td><td>Many <code>unwrap</code>/<code>expect</code>/<code>panic!</code> calls in non-test code</td></tr>
+<tr><td><a href="#sla-13">SLA-13</a></td><td>Info</td><td>Info</td><td>Process execution</td><td><code>delegate.rs</code> runs <code>sa</code> without a shell (no command injection); file names starting with <code>-</code> become options</td></tr>
+<tr><td><a href="#sla-14">SLA-14</a></td><td>Info</td><td>Info</td><td>FFI boundary</td><td><code>sla-plugin</code>'s FFI entry null-checks and wraps dispatch in <code>catch_unwind</code>, but stack-overflow and OOM aborts still kill the host</td></tr>
+<tr><td><a href="#sla-15">SLA-15</a></td><td>Info</td><td>Negative</td><td>Determinism</td><td>150 random corpus demos built 5 times each: 147 byte-identical; no HashMap order leak observed</td></tr>
+</table>
+
+<p><strong>B. Performance issues</strong></p>
+
+<table>
+<tr><th>ID</th><th>Severity</th><th>Status</th><th>Category</th><th>Summary</th></tr>
+<tr><td><a href="#sla-10">SLA-10</a></td><td>Medium</td><td>Confirmed</td><td>Performance / O(n²)</td><td>Checker scope lookup is linear: O(n²) in the number of locals per function</td></tr>
+</table>
+
+<h2>2. Part A: Low-level vulnerabilities (memory safety, soundness, injection, DoS, permission bypass)</h2>
+
+<h3 id="sla-01">SLA-01 — Indexing fixed arrays <code>[T;N]</code>, slices <code>&amp;[T]</code> and arrays inside structs has no bounds check at all</h3>
+<table>
+<tr><th>Severity</th><td><strong>Critical</strong></td><th>Category</th><td>Low-level vulnerability · Soundness / memory safety</td></tr>
+<tr><th>Status</th><td colspan="3">Confirmed (re-run 2026-12-09)</td></tr>
+<tr><th>Location</th><td colspan="3"><code>sla@5a26bb9 crates/sla-codegen-text/src/place.rs:231-238</code><br><code>sla@5a26bb9 crates/sla-codegen-text/src/place.rs:185-192</code><br><code>sla@5a26bb9 crates/sla-checker/src/check_literal.rs:160</code></td></tr>
+</table>
+<p><strong>Offending code</strong></p>
+<p><code>sla@5a26bb9 crates/sla-codegen-text/src/place.rs:231-238</code></p>
+<pre>  231|         let index_reg = self.gen_expr(&amp;idx.index)?;
+  232|         let offset_reg = self.new_tmp();
+  233|         self.ins(&amp;format!(
+  234|             "{offset_reg} = mul {index_reg}, {}",
+  235|             type_size(&amp;arr.elem)
+  236|         ));
+  237|         let ptr_reg = self.new_tmp();
+  238|         self.ins(&amp;format!("{ptr_reg} = ptr_add {base_reg}, {offset_reg}"));</pre>
+<p><code>sla@5a26bb9 crates/sla-codegen-text/src/place.rs:185-192</code></p>
+<pre>  185|             let index_reg = self.gen_expr(&amp;idx.index)?;
+  186|             let offset_reg = self.new_tmp();
+  187|             self.ins(&amp;format!(
+  188|                 "{offset_reg} = mul {index_reg}, {}",
+  189|                 type_size(&amp;elem_ty)
+  190|             ));
+  191|             let ptr_reg = self.new_tmp();
+  192|             self.ins(&amp;format!("{ptr_reg} = ptr_add {base_reg}, {offset_reg}"));</pre>
+<p><code>sla@5a26bb9 crates/sla-checker/src/check_literal.rs:160</code></p>
+<pre>  160|             if start_i &lt; 0 || end_i &lt; start_i || (end_i as usize) &gt; len {</pre>
+<p><strong>Repro and observed output</strong></p>
+<pre>// oob_arr.sla
+fn idx(n: i32) -&gt; i32 { let a: [i32; 4] = [1,2,3,4]; return a[n]; }
+fn main() -&gt; i32 { println("{}", idx(1000000)); return 0; }
+$ sla build-exe oob_arr.sla -o oob_arr.exe   -&gt; build rc=0
+$ ./oob_arr.exe                              -&gt; Segmentation fault, rc=139
+
+generated SA (oob_arr.sa:27-30):
+    tmp_4 = mul n, 4
+    tmp_5 = ptr_add a, tmp_4
+    tmp_6 = load tmp_5+0 as i32</pre>
+<table>
+<tr><th>Probe</th><th>Key code</th><th>build</th><th>Output / rc</th></tr>
+<tr><td>oob_write.sla</td><td><code>let i: i32 = 1000; a[i] = 7; println(a[0])</code></td><td>rc=0</td><td><code>1</code>, rc=0 (silent OOB write)</td></tr>
+<tr><td>oob_neg.sla</td><td><code>let i: i32 = 0 - 5; a[i]</code></td><td>rc=0</td><td><code>0</code>, rc=0</td></tr>
+<tr><td>oob_const.sla</td><td><code>a[10]</code> on <code>[i32; 4]</code></td><td>rc=0</td><td><code>0</code>, rc=0</td></tr>
+<tr><td>r2/slice_oob.sla</td><td><code>fn s(v: &amp;[i32]) -&gt; i32 { return v[10]; }</code></td><td>rc=0</td><td><code>0</code>, rc=0</td></tr>
+<tr><td>r2/u8_idx.sla</td><td><code>let j: u8 = i + 200; a[j] = 1234567</code> on <code>[i32; 256]</code></td><td>rc=0</td><td><code>455</code> (value of j), rc=0</td></tr>
+</table>
+<p>Contrast: <code>Vec</code> indexing is checked (out of range gives <code>PANIC: code=32</code>).</p>
+<p><strong>Root cause</strong></p>
+<p>Both the array arm (lines 231-238) and the slice arm (lines 185-192) of <code>gen_index_address</code> emit only <code>mul index, size</code> and <code>ptr_add base, offset</code>, with no compare or panic branch in between. The checker only validates slice-range literals (<code>check_literal.rs:160</code>); a single index is checked neither at compile time nor at run time.</p>
+<p><strong>Suggested fix</strong></p>
+<p>After line 231 and after line 185, emit an unsigned <code>index &lt;u N</code> compare (known N for arrays, the fat pointer's <code>Slice_len</code> for slices) branching to panic — the unsigned compare also rejects negatives; reject constant out-of-range indices in the checker; elide the check in lowering when provably in range (e.g. <code>for i in 0..N</code>).</p>
+
+<h3 id="sla-02">SLA-02 — One unclosed backtick template literal makes the lexer emit <code>Invalid</code> forever until allocation fails</h3>
+<table>
+<tr><th>Severity</th><td><strong>High</strong></td><th>Category</th><td>Low-level vulnerability · DoS / memory exhaustion</td></tr>
+<tr><th>Status</th><td colspan="3">Confirmed (re-run 2026-12-09)</td></tr>
+<tr><th>Location</th><td colspan="3"><code>sla@5a26bb9 crates/sla-lexer/src/lexer.rs:111-113</code><br><code>sla@5a26bb9 crates/sla-lexer/src/lexer.rs:120-124</code><br><code>sla@5a26bb9 crates/sla-parser/src/parser.rs:72-80</code></td></tr>
+</table>
+<p><strong>Offending code</strong></p>
+<p><code>sla@5a26bb9 crates/sla-lexer/src/lexer.rs:111-113</code></p>
+<pre>  111|         if self.index &gt;= self.buffer.len() {
+  112|             return self.invalid_at(start);
+  113|         }</pre>
+<p><code>sla@5a26bb9 crates/sla-lexer/src/lexer.rs:120-124</code></p>
+<pre>  120|         loop {
+  121|             // Template-literal text is significant whitespace: bypass skipping.
+  122|             if self.in_template {
+  123|                 return self.next_template();
+  124|             }</pre>
+<p><code>sla@5a26bb9 crates/sla-parser/src/parser.rs:72-80</code></p>
+<pre>   72|         let mut tokens = Vec::new();
+   73|         loop {
+   74|             let tok = lexer.next();
+   75|             let is_eof = tok.tag == Tag::Eof;
+   76|             tokens.push(tok);
+   77|             if is_eof {
+   78|                 break;
+   79|             }
+   80|         }</pre>
+<p><strong>Repro and observed output</strong></p>
+<pre>$ printf '`' &gt; m4.sla          # a single-byte file
+$ python3 lim.py m4.sla           # RLIMIT_AS = 1 GB
+m4.sla -6 1.1s memory allocation of 1610612736 bytes failed
+# without a limit the fuzz child was OOM-killed (rc=-9); with 2 GB: "memory allocation of 3221225472 bytes failed"</pre>
+<p><code>fn main() -&gt; i32 { return `; }</code> and <code>let s = `abc;</code> trigger it too (minimised from fuzz sample <code>fuzz/crashes/check_6b1cc513.sla</code>). Any IDE, CI or service fed untrusted source can be driven to exhaust memory.</p>
+<p><strong>Root cause</strong></p>
+<p>On EOF, <code>next_template</code> does <code>return self.invalid_at(start)</code> (lines 111-112) without clearing <code>in_template</code>, so <code>next()</code> re-enters <code>next_template</code> on every call (lines 122-123) and never yields <code>Eof</code>. <code>Parser::with_options</code> loops <code>tokens.push(tok)</code> until it sees Eof (lines 73-80), and the Vec grows without bound.</p>
+<p><strong>Suggested fix</strong></p>
+<p>Before returning on line 112 set <code>self.in_template = false; self.tmpl_sp = 0;</code> so <code>next()</code> then returns <code>Eof</code> once <code>index &gt;= len</code>; as a backstop at parser.rs line 76, stop with an error on <code>Tag::Invalid</code>, or cap the token count at <code>source.len() + 1</code>.</p>
+
+<h3 id="sla-03">SLA-03 — Safe code can cast integers to pointers and dereference them without <code>unsafe</code></h3>
+<table>
+<tr><th>Severity</th><td><strong>High</strong></td><th>Category</th><td>Low-level vulnerability · Soundness / arbitrary memory access</td></tr>
+<tr><th>Status</th><td colspan="3">Confirmed (re-run 2026-12-09)</td></tr>
+<tr><th>Location</th><td colspan="3"><code>sla@5a26bb9 crates/sla-checker/src/check_expr.rs:96-98</code><br><code>sla@5a26bb9 crates/sla-checker/src/check_expr.rs:108-112</code><br><code>sla@5a26bb9 crates/sla-checker/src/check_expr_util.rs:87-92</code><br><code>sla@5a26bb9 crates/sla-checker/src/check_expr.rs:360-366</code></td></tr>
+</table>
+<p><strong>Offending code</strong></p>
+<p><code>sla@5a26bb9 crates/sla-checker/src/check_expr.rs:96-98</code></p>
+<pre>   96|             Node::DerefExpr(d) =&gt; {
+   97|                 let inner = self.check_expr(&amp;d.expr)?;
+   98|                 crate::check_expr_util::peel_pointer(&amp;inner).ok_or_else(|| {</pre>
+<p><code>sla@5a26bb9 crates/sla-checker/src/check_expr.rs:108-112</code></p>
+<pre>  108|             Node::CastExpr(c) =&gt; {
+  109|                 let inner = self.check_expr(&amp;c.expr)?;
+  110|                 let target = (*c.ty).clone();
+  111|                 if crate::check_expr_util::cast_allowed(&amp;inner, &amp;target) {
+  112|                     Ok(target)</pre>
+<p><code>sla@5a26bb9 crates/sla-checker/src/check_expr_util.rs:87-92</code></p>
+<pre>   87|     if carrier(inner) &amp;&amp; crate::types_util::is_integer_type(target) {
+   88|         return true;
+   89|     }
+   90|     if crate::types_util::is_integer_type(inner) &amp;&amp; carrier(target) {
+   91|         return true;
+   92|     }</pre>
+<p><code>sla@5a26bb9 crates/sla-checker/src/check_expr.rs:360-366</code></p>
+<pre>  360|             Node::UnsafeExpr(u) =&gt; {
+  361|                 // Zig threads `unsafe_depth` around unsafe blocks
+  362|                 // (type_checker.zig:10563): the read_volatile arms
+  363|                 // gate on it.
+  364|                 self.unsafe_depth += 1;
+  365|                 let result = self.check_block_value(&amp;u.body);
+  366|                 self.unsafe_depth -= 1;</pre>
+<p><strong>Repro and observed output</strong></p>
+<pre>// ptr_safe.sla
+fn main() -&gt; i32 { let p: ptr = 4096 as ptr; let x = *(p as *i32); println("{}", x); return 0; }
+$ sla build-exe ptr_safe.sla -o ptr_safe.exe   -&gt; build rc=0
+$ ./ptr_safe.exe                                -&gt; Segmentation fault, rc=139
+// ptr_safe2.sla: let p: u64 = 16; let q = p as *i32; println("{}", *q);
+$ ./ptr_safe2.exe                               -&gt; rc=139</pre>
+<p>Control <code>unsafe_blk.sla</code> (same code inside <code>unsafe {}</code>) behaves identically: <code>unsafe</code> makes no difference.</p>
+<p><strong>Root cause</strong></p>
+<p>The <code>CastExpr</code> arm (lines 108-112) only calls <code>cast_allowed</code>, which allows pointer carriers ↔ any integer type (<code>check_expr_util.rs:87-92</code>); the <code>DerefExpr</code> arm (lines 96-98) only requires a pointer operand. <code>unsafe_depth</code> is maintained on lines 360-366 but read in only three places: <code>check_leaves.rs:372</code> (<code>Box::from_raw</code>), <code>check_preassoc.rs:555</code> (<code>read_volatile</code>) and <code>check_std_ctor.rs:263</code>.</p>
+<p><strong>Suggested fix</strong></p>
+<p>In the <code>CastExpr</code> arm at line 111, require <code>self.unsafe_depth &gt; 0</code> for integer → <code>ptr</code>/<code>*T</code>; after line 97 in <code>DerefExpr</code>, require <code>unsafe</code> for reads and writes through <code>*T</code>/<code>ptr</code> (wrap the std internals that need it in <code>unsafe {}</code>). <code>ptr</code> may still pass across FFI as an opaque handle, but safe code must not dereference it or do arithmetic on it.</p>
+
+<h3 id="sla-04">SLA-04 — Integer widths are not enforced: overflow, <code>i64 as i32</code> and <code>u8 = 300</code> are never truncated</h3>
+<table>
+<tr><th>Severity</th><td><strong>High</strong></td><th>Category</th><td>Low-level vulnerability · Soundness / integer semantics</td></tr>
+<tr><th>Status</th><td colspan="3">Confirmed (re-run 2026-12-09)</td></tr>
+<tr><th>Location</th><td colspan="3"><code>sla@5a26bb9 crates/sla-codegen-text/src/expr.rs:348-352</code></td></tr>
+</table>
+<p><strong>Offending code</strong></p>
+<p><code>sla@5a26bb9 crates/sla-codegen-text/src/expr.rs:348-352</code></p>
+<pre>  348|                 let reg = self.new_tmp();
+  349|                 self.ins(&amp;format!(
+  350|                     "{reg} = {src_reg} as {}",
+  351|                     crate::codegen::type_string(&amp;cast.ty)
+  352|                 ));</pre>
+<p><strong>Repro and observed output</strong></p>
+<table>
+<tr><th>Probe</th><th>Code</th><th>Output</th></tr>
+<tr><td>ovf_add.sla</td><td><code>let x: i32 = 2147483647; let y = x + 1; println(y)</code></td><td><code>2147483648</code></td></tr>
+<tr><td>ovf_cast.sla</td><td><code>let x: i64 = 5000000000; let y = x as i32</code></td><td><code>5000000000</code></td></tr>
+<tr><td>ovf_lit.sla</td><td><code>let x: i32 = 2147483648; let b: u8 = 300</code></td><td><code>2147483648</code> / <code>300</code></td></tr>
+<tr><td>r2/trunc_store.sla</td><td><code>a[0] = y; println("{} {}", y, a[0]); if y &gt; 0 …; if a[0] &lt; 0 …</code></td><td><code>2147483648 -2147483648</code> / <code>y positive</code> / <code>a0 negative</code></td></tr>
+<tr><td>r2/u8_idx.sla</td><td><code>let j: u8 = 255 + 200</code> then <code>a[j]</code></td><td><code>455</code> (and used as an index)</td></tr>
+</table>
+<pre>generated SA for ovf_cast.sla (line 17):
+    tmp_2 = tmp_1 as i32</pre>
+<p><strong>Root cause</strong></p>
+<p>Cast codegen (lines 348-352) emits only <code>{reg} = {src} as {ty}</code>; the register still holds the 64-bit value, arithmetic neither wraps nor traps, and printing goes through <code>sa_fmt_i64</code>. Only a <code>store … as i32</code> into memory truncates, so the same logical value is positive in a register and negative after a round trip through an array. The root cause may span sla codegen and SA's <code>as</code> semantics; both sides need checking.</p>
+<p><strong>Suggested fix</strong></p>
+<p>After emitting the cast on lines 349-352, explicitly truncate and sign/zero-extend to the target width (<code>and</code>/<code>sext</code>); do the same after every arithmetic op on narrow types, or trap on overflow in debug and define wrap in release; pick the fmt function by static type. Impact: any reasoning that relies on type ranges (indices, lengths, <code>u8</code> table lookups) can be bypassed, and combined with SLA-01 it yields out-of-bounds indices.</p>
+
+<h3 id="sla-05">SLA-05 — A reference to a local wrapped in a struct or <code>Vec&lt;&amp;T&gt;</code> and returned passes the checker</h3>
+<table>
+<tr><th>Severity</th><td><strong>High</strong></td><th>Category</th><td>Low-level vulnerability · Soundness / dangling reference</td></tr>
+<tr><th>Status</th><td colspan="3">Confirmed (checker accepts, IR dangles; no overwrite observed at run time on this platform)</td></tr>
+<tr><th>Location</th><td colspan="3"><code>sla@5a26bb9 crates/sla-checker/src/check_field_borrow.rs:324-326</code><br><code>sla@5a26bb9 crates/sla-checker/src/check_field_borrow.rs:350-351</code></td></tr>
+</table>
+<p><strong>Offending code</strong></p>
+<p><code>sla@5a26bb9 crates/sla-checker/src/check_field_borrow.rs:324-326</code></p>
+<pre>  324|         if !crate::types_util::is_borrow_like_type(value_ty) {
+  325|             return Ok(());
+  326|         }</pre>
+<p><code>sla@5a26bb9 crates/sla-checker/src/check_field_borrow.rs:350-351</code></p>
+<pre>  350|         Err(Self::borrow_conflict(format!(
+  351|             "BorrowConflict: cannot return `{}`: it borrows from `{}`, a function-local value that is dropped when the function returns",</pre>
+<p><strong>Repro and observed output</strong></p>
+<pre>// dangling.sla: fn f() -&gt; &amp;i32 { let x: i32 = 42; return &amp;x; }
+$ sla build-exe dangling.sla
+BorrowConflict: cannot return `x`: it borrows from `x`, a function-local value ...   (correctly rejected)
+
+// r2/dangling3.sla
+struct H { r: &amp;i32 }
+fn f() -&gt; H { let x: i32 = 42; return H { r: &amp;x }; }
+fn main() -&gt; i32 { let h = f(); let z = clobber(777777); println("{} {}", *h.r, z); return 0; }
+$ sla build-exe dangling3.sla &amp;&amp; ./dangling3.exe
+42 2333334          rc=0
+
+generated SA (dangling3.sa:16-22):
+    x = stack_alloc 4
+    tmp_1 = alloc 8
+    tmp_2 = ptr_add x, 0
+    store tmp_1+0, ^tmp_2 as ptr     ; stack slot address stored into a heap object
+    return tmp_1</pre>
+<p><code>r2/dangling4.sla</code> (<code>v.push(&amp;x); return v;</code>) builds (rc=0) and prints <code>42 1555555</code>; <code>r2/r3/d6.sla</code> writes through <code>*h.r = 123456</code> after return and also builds and runs (output <code>42 28</code> / <code>123456 28</code>). The value still reads back as 42, probably because of how SA allocates frames; another backend (C/wasm) or different optimisation could turn it into a real UAF. Control: the tuple form <code>dangling5</code> is reported as MemoryLeak by the SA verifier.</p>
+<p><strong>Root cause</strong></p>
+<p>The escape check for return values bails out at lines 324-326 whenever the value type is not borrow-like (<code>&amp;T</code>/RawPtr). <code>H { r: &amp;x }</code> has struct type <code>H</code> and <code>Vec&lt;&amp;i32&gt;</code> is a container, neither borrow-like, so the BorrowConflict on lines 350-351 only fires for a bare <code>return &amp;x</code>; borrow origins inside fields and <code>push</code> arguments are never followed.</p>
+<p><strong>Suggested fix</strong></p>
+<p>Change the early return on line 324 to continue whenever the type contains a reference (in a field or generic argument): when a struct literal field holds <code>&amp;local</code> or <code>push(&amp;local)</code> is called, mark the container as borrowing from that local and reject the return under the line-350 rule; or forbid returning <code>&amp;</code>-carrying types unless the borrow comes from a parameter.</p>
+
+<h3 id="sla-06">SLA-06 — Unbounded recursion in every pass: ~1000-term <code>1+1+…</code>, 1000 nested <code>{}</code> or 3000 parens overflow the stack</h3>
+<table>
+<tr><th>Severity</th><td><strong>High</strong></td><th>Category</th><td>Low-level vulnerability · Crash / DoS</td></tr>
+<tr><th>Status</th><td colspan="3">Confirmed (re-run 2026-12-09)</td></tr>
+<tr><th>Location</th><td colspan="3"><code>sla@5a26bb9 crates/sla-checker/src/check_binary.rs:33-35</code><br><code>sla@5a26bb9 crates/sla-checker/src/check_expr.rs:25-26</code><br><code>sla@5a26bb9 crates/sla-cli/src/main.rs:45</code></td></tr>
+</table>
+<p><strong>Offending code</strong></p>
+<p><code>sla@5a26bb9 crates/sla-checker/src/check_binary.rs:33-35</code></p>
+<pre>   33|     pub fn check_binary_expr(&amp;mut self, b: &amp;BinaryExpr) -&gt; CheckResult&lt;Type&gt; {
+   34|         let left = self.check_expr(&amp;b.left)?;
+   35|         let right = self.check_expr(&amp;b.right)?;</pre>
+<p><code>sla@5a26bb9 crates/sla-checker/src/check_expr.rs:25-26</code></p>
+<pre>   25|     pub fn check_expr(&amp;mut self, node: &amp;Node) -&gt; CheckResult&lt;Type&gt; {
+   26|         let ty = self.check_expr_impl(node)?;</pre>
+<p><code>sla@5a26bb9 crates/sla-cli/src/main.rs:45</code></p>
+<pre>   45| fn main() -&gt; ExitCode {</pre>
+<p><strong>Repro and observed output</strong></p>
+<pre>$ python3 -c "print('fn main() -&gt; i32 { return ' + '1+'*1000 + '1; }')" &gt; b.sla &amp;&amp; sla check b.sla
+thread 'main' (6243) has overflowed its stack
+fatal runtime error: stack overflow, aborting        (rc=134)</pre>
+<table>
+<tr><th>Shape (<code>sla check</code>, 8 MB main stack)</th><th>Passes</th><th>Aborts rc=134</th></tr>
+<tr><td><code>1+…</code> binary chain</td><td>800</td><td>1000</td></tr>
+<tr><td><code>{…}</code> nested blocks</td><td>300</td><td>1000</td></tr>
+<tr><td>Parentheses</td><td>1600</td><td>3000</td></tr>
+<tr><td><code>[[…;1];1]</code> type / <code>Vec&lt;Vec&lt;…&gt;&gt;</code> / unary <code>-</code> / <code>if</code> (first audit)</td><td>—</td><td>50000 / 20000 / 100000 / 20000</td></tr>
+</table>
+<p>The first three rows were re-run on 2026-12-09. A 1000-term <code>+</code> chain crashes in <code>check</code> alone while the parser handles binary operators iteratively (<code>crates/sla-parser/src/expr.rs:84-205</code>), so the crash is in the checker. <code>catch_unwind</code> cannot stop a stack overflow.</p>
+<p><strong>Root cause</strong></p>
+<p>A left-deep binary tree recurses <code>check_binary_expr</code> (lines 34-35) → <code>check_expr</code> (line 26) → <code>check_binary_expr</code> per level; parens, blocks, <code>if</code> and types are recursive descent in the parser; lowering and codegen also recurse over the AST. <code>main</code> (main.rs line 45) runs the pipeline on the 8 MB main thread, and the repository contains no <code>stack_size</code> or <code>stacker</code>. A 1000-term binary chain is entirely plausible in long concatenations or generated code.</p>
+<p><strong>Suggested fix</strong></p>
+<p>① Cap nesting depth in the parser (e.g. 256 or 512) with a <code>NestingTooDeep</code> error; ② from <code>main</code> line 45 run the pipeline on <code>std::thread::Builder::new().stack_size(256&lt;&lt;20)</code>, or use <code>stacker::maybe_grow</code> at recursion hot spots; ③ make <code>check_binary_expr</code> (lines 34-35) and its counterparts iterate left-deep chains with an explicit stack.</p>
+
+<h3 id="sla-07">SLA-07 — Integer literals are not range-checked against their type; <code>-9223372036854775808</code> cannot be written</h3>
+<table>
+<tr><th>Severity</th><td><strong>Medium</strong></td><th>Category</th><td>Low-level vulnerability · Soundness / literal range</td></tr>
+<tr><th>Status</th><td colspan="3">Confirmed (re-run 2026-12-09)</td></tr>
+<tr><th>Location</th><td colspan="3"><code>sla@5a26bb9 crates/sla-parser/src/numlit.rs:72-77</code></td></tr>
+</table>
+<p><strong>Offending code</strong></p>
+<p><code>sla@5a26bb9 crates/sla-parser/src/numlit.rs:72-77</code></p>
+<pre>   72|     let val: i64 = if unsigned_wide {
+   73|         let unsigned = u64::from_str_radix(digits, base).map_err(|_| invalid())?;
+   74|         unsigned as i64
+   75|     } else {
+   76|         i64::from_str_radix(digits, base).map_err(|_| invalid())?
+   77|     };</pre>
+<p><strong>Repro and observed output</strong></p>
+<pre>// crash/i32over.sla: fn main() -&gt; i32 { return 2147483648; }
+$ sla check i32over.sla
+Sla Compiler: Successfully parsed and verified syntax and types of i32over.sla.   rc=0
+// snd/ovf_lit.sla prints 2147483648 and 300 (see SLA-04)
+// crash/i64min.sla: let x: i64 = -9223372036854775808;
+$ sla check i64min.sla
+Syntax Error: failed to parse i64min.sla:1:34: error.InvalidCharacter
+    1 | fn main() -&gt; i32 { let x: i64 = -9223372036854775808; return 0; }
+      |                                  ^ found '9223372036854775808', expected token</pre>
+<p><strong>Root cause</strong></p>
+<p><code>parse_int_literal</code> (lines 72-77) accepts anything that fits i64 (or u64, bit-cast) without knowing the target type, and the checker does not validate against it either. Unary minus expands to <code>0 - x</code>, so <code>9223372036854775808</code> on its own overflows i64.</p>
+<p><strong>Suggested fix</strong></p>
+<p>Range-check typed literals in the checker; fold the minus sign into the literal before the range test (handle a leading <code>-</code> before line 76).</p>
+
+<h3 id="sla-08">SLA-08 — Division by zero returns 0, <code>1 &lt;&lt; 40</code> (i32) returns 0, <code>i32::MIN / -1</code> does not fault</h3>
+<table>
+<tr><th>Severity</th><td><strong>Medium</strong></td><th>Category</th><td>Low-level vulnerability · Soundness / undefined behaviour</td></tr>
+<tr><th>Status</th><td colspan="3">Confirmed (re-run 2026-12-09)</td></tr>
+<tr><th>Location</th><td colspan="3"><code>sla@5a26bb9 crates/sla-lowering/src/scalar_ops.rs:76-82</code></td></tr>
+</table>
+<p><strong>Offending code</strong></p>
+<p><code>sla@5a26bb9 crates/sla-lowering/src/scalar_ops.rs:76-82</code></p>
+<pre>   76|         BinaryOp::Div =&gt; {
+   77|             if use_unsigned {
+   78|                 ScalarBinaryOp::UDiv
+   79|             } else {
+   80|                 ScalarBinaryOp::SDiv
+   81|             }
+   82|         }</pre>
+<p><strong>Repro and observed output</strong></p>
+<pre>// div0.sla:   fn d(a: i32, b: i32) -&gt; i32 { return a / b; }   d(1, 0)
+$ ./div0.exe     -&gt; 0       rc=0        (div0.sa:14  tmp_0 = sdiv a, b)
+// shl.sla:    fn s(a: i32, b: i32) -&gt; i32 { return a &lt;&lt; b; }  s(1, 40)
+$ ./shl.exe      -&gt; 0       rc=0        (shl.sa:14   tmp_0 = shl a, b)
+// divmin.sla: d(0-2147483647-1, 0-1)
+$ ./divmin.exe   -&gt; -2147483648   rc=0
+// crash/div0.sla: return 1 / 0;   (constant)
+$ sla check div0.sla -&gt; Successfully parsed and verified ...   rc=0</pre>
+<p><strong>Root cause</strong></p>
+<p><code>plan_scalar_binary_op</code> maps <code>/</code> straight to <code>SDiv</code>/<code>UDiv</code> (lines 76-82) and codegen emits a bare <code>sdiv a, b</code>; there is no check for a zero divisor, MIN/-1, or a shift count ≥ the bit width, and constant folding does not complain. The semantics are undocumented and fall short of what a safe language promises.</p>
+<p><strong>Suggested fix</strong></p>
+<p>Before the division/modulo planned on lines 76-82, emit a zero-divisor panic and a MIN/-1 check; mask or panic on shift counts by bit width; make constant folding reject these; document the semantics.</p>
+
+<h3 id="sla-09">SLA-09 — <code>sa_flattener</code> uses a predictable <code>/tmp</code> directory name; <code>create_dir_all</code> accepts an existing dir and <code>fs::write</code> follows symlinks</h3>
+<table>
+<tr><th>Severity</th><td><strong>Medium</strong></td><th>Category</th><td>Low-level vulnerability · Local security / symlink TOCTOU</td></tr>
+<tr><th>Status</th><td colspan="3">Suspected (code reading, not reproduced)</td></tr>
+<tr><th>Location</th><td colspan="3"><code>sla@5a26bb9 crates/sla-cli/src/sa_flattener.rs:91-99</code><br><code>sla@5a26bb9 crates/sla-cli/src/sa_flattener.rs:130-138</code></td></tr>
+</table>
+<p><strong>Offending code</strong></p>
+<p><code>sla@5a26bb9 crates/sla-cli/src/sa_flattener.rs:91-99</code></p>
+<pre>   91|     let dir = std::env::temp_dir().join(format!(
+   92|         "sla-d4-flat-{}-{}",
+   93|         std::process::id(),
+   94|         seq
+   95|     ));
+   96|     let outcome = body(&amp;dir);
+   97|     // Housekeeping only: the result (or its error) is already
+   98|     // decided above and is never masked by this.
+   99|     let _ = std::fs::remove_dir_all(&amp;dir);</pre>
+<p><code>sla@5a26bb9 crates/sla-cli/src/sa_flattener.rs:130-138</code></p>
+<pre>  130|         std::fs::create_dir_all(dir).map_err(|e| {
+  131|             Error::UnsupportedSabDirectFeature(format!(
+  132|                 "CLI-D4 sa-host flattener: cannot create temp dir {} for snippet `{tag}`: {e} [SAB-D31 host seam via `sa check --emit-sab`]",
+  133|                 dir.display()
+  134|             ))
+  135|         })?;
+  136|         let src_path = dir.join("snippet.sa");
+  137|         let sab_path = dir.join("snippet.sab");
+  138|         std::fs::write(&amp;src_path, source).map_err(|e| {</pre>
+<p><strong>Repro and observed output</strong></p>
+<p>Not reproduced (code reading). Scenario: another local user pre-creates <code>/tmp/sla-d4-flat-&lt;pid&gt;-0/snippet.sa → ~victim/.bashrc</code>; when the victim runs <code>sla sab …</code> that file is overwritten. The <code>sa</code> child, running with that directory as cwd, may also read attacker-planted files; line 99 <code>remove_dir_all</code>s at the end.</p>
+<p><strong>Root cause</strong></p>
+<p>The directory name on lines 91-95 is just pid plus an in-process counter; <code>create_dir_all</code> (line 130) succeeds when the directory already exists; <code>std::fs::write</code> (line 138) follows symlinks.</p>
+<p><strong>Suggested fix</strong></p>
+<p>Use <code>tempfile::TempDir</code> (mkdtemp, 0700, random name) for lines 91-95; or use <code>create_dir</code> and fail if it exists at line 130, and <code>OpenOptions::create_new(true)</code> for the write at line 138.</p>
+
+<h3 id="sla-11">SLA-11 — The incremental cache key mixes in only <code>CARGO_PKG_VERSION</code>, not a compiler build id; the cache dir is CWD-relative</h3>
+<table>
+<tr><th>Severity</th><td><strong>Low</strong></td><th>Category</th><td>Low-level vulnerability · Build correctness</td></tr>
+<tr><th>Status</th><td colspan="3">Suspected (code reading, not reproduced)</td></tr>
+<tr><th>Location</th><td colspan="3"><code>sla@5a26bb9 crates/sla-cli/src/freshness.rs:104-108</code><br><code>sla@5a26bb9 crates/sla-cli/src/freshness.rs:165-168</code></td></tr>
+</table>
+<p><strong>Offending code</strong></p>
+<p><code>sla@5a26bb9 crates/sla-cli/src/freshness.rs:104-108</code></p>
+<pre>  104| fn mix_stamp(hasher: &amp;mut WyhashStream) {
+  105|     hasher.update(b"sla-cache-key:");
+  106|     hasher.update(&amp;KEY_VERSION.to_le_bytes());
+  107|     hasher.update(env!("CARGO_PKG_VERSION").as_bytes());
+  108|     hasher.update(b"\x00");</pre>
+<p><code>sla@5a26bb9 crates/sla-cli/src/freshness.rs:165-168</code></p>
+<pre>  165|     let base = file.rsplit('/').next().unwrap_or(file);
+  166|     let stem = base.strip_suffix(".sla").unwrap_or(base);
+  167|     let key = gate_key(file, kind, options, output_file);
+  168|     format!(".sla-cache/fresh/{stem}-{key:x}.{ext}")</pre>
+<p><strong>Repro and observed output</strong></p>
+<p>Not reproduced (code reading). Lines 106-107 mix in only <code>KEY_VERSION</code> and <code>CARGO_PKG_VERSION</code>; line 168 builds the CWD-relative path <code>.sla-cache/fresh/{stem}-{key:x}.{ext}</code>; loading (from line 177) checks only the length and wyhash of dependency files.</p>
+<p><strong>Root cause</strong></p>
+<p>After a codegen fix without a version bump, stale artifacts still hit — “the fix didn't take”, or tests passing on old output. wyhash is not collision-resistant, but the cache directory is user-controlled anyway, so this is not a security boundary.</p>
+<p><strong>Suggested fix</strong></p>
+<p>After line 107 also mix in the compiler binary's own hash or a git build id injected by build.rs; cover std and imported files in the dependency list; anchor the line-168 cache at the project root.</p>
+
+<h3 id="sla-12">SLA-12 — Many <code>unwrap</code>/<code>expect</code>/<code>panic!</code> calls in non-test code</h3>
+<table>
+<tr><th>Severity</th><td><strong>Low</strong></td><th>Category</th><td>Low-level vulnerability · Robustness</td></tr>
+<tr><th>Status</th><td colspan="3">Suspected (code reading, not reproduced)</td></tr>
+<tr><th>Location</th><td colspan="3"><code>sla@5a26bb9 crates/sla-parser/src/parser.rs:72-76</code></td></tr>
+</table>
+<p><strong>Offending code</strong></p>
+<p><code>sla@5a26bb9 crates/sla-parser/src/parser.rs:72-76</code></p>
+<pre>   72|         let mut tokens = Vec::new();
+   73|         loop {
+   74|             let tok = lexer.next();
+   75|             let is_eof = tok.tag == Tag::Eof;
+   76|             tokens.push(tok);</pre>
+<p><strong>Repro and observed output</strong></p>
+<table>
+<tr><th>crate</th><th>First audit (test files excluded)</th><th>Re-count: <code>grep</code> over all of src/ (incl. inline test modules)</th></tr>
+<tr><td>sla-parser</td><td>unwrap 39 / expect 151 / panic 9</td><td>unwrap 49 / expect 163 / panic+unreachable 27</td></tr>
+<tr><td>sla-codegen-sab</td><td>unwrap 124 / expect 19 / panic 19</td><td>unwrap 136 / expect 26 / panic+unreachable 19</td></tr>
+<tr><td>sla-codegen-text</td><td>unwrap 19 / panic 25</td><td>unwrap 19 / expect 10 / panic+unreachable 25</td></tr>
+<tr><td>sla-lowering</td><td>panic/unreachable 17</td><td>expect 9 / panic+unreachable 17</td></tr>
+<tr><td>sla-cli</td><td>unwrap 68</td><td>unwrap 70 / expect 19 / panic+unreachable 12</td></tr>
+</table>
+<p>Fuzzing (about 14 CPU-minutes, check+build mutations over 1255 corpus demos plus tests) found only the SLA-02 class and no Rust panic, so frontend error paths are largely sound; codegen-sab has the highest unwrap density and was not fuzzed specifically. (The excerpt above is just the tokenising loop, shown as the fuzz entry point.)</p>
+<p><strong>Root cause</strong></p>
+<p>User-input paths use <code>expect</code> instead of returning <code>Err</code>.</p>
+<p><strong>Suggested fix</strong></p>
+<p>Fuzz <code>Parser::new → check → lower → codegen</code> in-process with cargo-fuzz/libFuzzer (100× faster than subprocess fuzzing) with a separate target for codegen-sab; turn user-input-facing <code>expect</code>s into <code>Err</code> returns.</p>
+
+<h3 id="sla-13">SLA-13 — <code>delegate.rs</code> runs <code>sa</code> without a shell (no command injection); file names starting with <code>-</code> become options</h3>
+<table>
+<tr><th>Severity</th><td><strong>Info</strong></td><th>Category</th><td>Low-level vulnerability · Process execution</td></tr>
+<tr><th>Status</th><td colspan="3">Code reading (informational)</td></tr>
+<tr><th>Location</th><td colspan="3"><code>sla@5a26bb9 crates/sla-cli/src/delegate.rs:31-34</code><br><code>sla@5a26bb9 crates/sla-cli/src/delegate.rs:87-88</code></td></tr>
+</table>
+<p><strong>Offending code</strong></p>
+<p><code>sla@5a26bb9 crates/sla-cli/src/delegate.rs:31-34</code></p>
+<pre>   31| pub fn resolve_sa_executable() -&gt; String {
+   32|     if let Ok(override_path) = std::env::var("SA_EXE") {
+   33|         if !override_path.is_empty() &amp;&amp; std::path::Path::new(&amp;override_path).exists() {
+   34|             return override_path;</pre>
+<p><code>sla@5a26bb9 crates/sla-cli/src/delegate.rs:87-88</code></p>
+<pre>   87|     let mut cmd = std::process::Command::new(exe);
+   88|     cmd.args(rest);</pre>
+<p><strong>Repro and observed output</strong></p>
+<p>Code reading. Resolution order: <code>SA_EXE</code> (lines 32-34) → <code>SCI_ROOT/zig-out/bin/sa</code> → the binary's own directory → PATH (empty entries skipped, so never CWD; split on <code>:</code>, <code>;</code>, <code>\n</code> — <code>;</code> is a superfluous separator on Unix) → bare <code>sa</code>. Lines 87-88 <code>Command::new(exe).args(rest)</code> pass arguments through verbatim. <code>init</code> (<code>init_cmd.rs:72-160</code>) uses <code>create_new(true)</code> and never overwrites existing files.</p>
+<p><strong>Root cause</strong></p>
+<p>Residual risk: an input file name starting with <code>-</code> is parsed by <code>sa</code> as an option (argument injection); <code>SA_EXE</code>/<code>SCI_ROOT</code> choose the binary, which is within the trust boundary.</p>
+<p><strong>Suggested fix</strong></p>
+<p>Insert <code>--</code> before file arguments at line 88, or normalise names to <code>./-x.sla</code>.</p>
+
+<h3 id="sla-14">SLA-14 — <code>sla-plugin</code>'s FFI entry null-checks and wraps dispatch in <code>catch_unwind</code>, but stack-overflow and OOM aborts still kill the host</h3>
+<table>
+<tr><th>Severity</th><td><strong>Info</strong></td><th>Category</th><td>Low-level vulnerability · FFI boundary</td></tr>
+<tr><th>Status</th><td colspan="3">Code reading (informational)</td></tr>
+<tr><th>Location</th><td colspan="3"><code>sla@5a26bb9 crates/sla-plugin/src/lib.rs:104-114</code></td></tr>
+</table>
+<p><strong>Offending code</strong></p>
+<p><code>sla@5a26bb9 crates/sla-plugin/src/lib.rs:104-114</code></p>
+<pre>  104|         if arg_ptr.is_null() {
+  105|             return AbiStatus::Failed.code();
+  106|         }
+  107|         let bytes = unsafe { std::ffi::CStr::from_ptr(arg_ptr) }.to_bytes();
+  108|         args.push(bytes.to_vec());
+  109|     }
+  110|     let mut out_sink = cmdio::HostSink(stdout);
+  111|     let mut err_sink = cmdio::HostSink(stderr);
+  112|     let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+  113|         commands::dispatch(json_mode, &amp;args, &amp;mut out_sink, &amp;mut err_sink)
+  114|     }));</pre>
+<p><strong>Repro and observed output</strong></p>
+<p>Code reading. <code>out_code</code>, <code>ctx</code>, <code>argv</code> and <code>argv[i]</code> are null-checked (lines 104-106 and neighbours); <code>CStr::from_ptr</code> (line 107) relies on the host for NUL termination (ABI contract); <code>catch_unwind</code> on lines 112-114 is effective (no <code>panic = "abort"</code> in the workspace). The contracts of <code>unsafe fn as_bytes</code> and <code>write_all</code> in <code>sla-abi/src/descriptor.rs:50-56,121-129</code> are clear.</p>
+<p><strong>Root cause</strong></p>
+<p>Stack overflow (SLA-06) and OOM (SLA-02) are not panics; in plugin form they take the host <code>sa</code> process down.</p>
+<p><strong>Suggested fix</strong></p>
+<p>Resolved by fixing SLA-02/06.</p>
+
+<h3 id="sla-15">SLA-15 — 150 random corpus demos built 5 times each: 147 byte-identical; no HashMap order leak observed</h3>
+<table>
+<tr><th>Severity</th><td><strong>Info</strong></td><th>Category</th><td>Low-level vulnerability · Determinism</td></tr>
+<tr><th>Status</th><td colspan="3">Confirmed (negative result; first-audit data)</td></tr>
+<tr><th>Location</th><td colspan="3"><code>sla@5a26bb9 crates/sla-codegen-text/src/codegen.rs:76-79</code></td></tr>
+</table>
+<p><strong>Offending code</strong></p>
+<p><code>sla@5a26bb9 crates/sla-codegen-text/src/codegen.rs:76-79</code></p>
+<pre>   76|     pub(crate) consumed_bindings: HashSet&lt;String&gt;,
+   77|     pub(crate) stack_alloc_bindings: HashSet&lt;String&gt;,
+   78|     pub(crate) assigned_value_slots: HashSet&lt;String&gt;,
+   79|     pub(crate) addressable_bindings: HashSet&lt;String&gt;,</pre>
+<p><strong>Repro and observed output</strong></p>
+<pre># det.sh: for each of 150 demos, 5 x `sla build &lt;f&gt; --out /tmp/det.sa`, md5 of each output
+corpus/demos/basic/566_derange/main.sla  b150cd67 b150cd67 b150cd67 b150cd67 b150cd67
+corpus/demos/rosetta/143_never_type_diverge/main.sla  a013eec0 a013eec0 a013eec0 a013eec0 a013eec0
+...
+147 identical x5, 3 FAIL (demo itself does not compile)</pre>
+<p><strong>Root cause</strong></p>
+<p>The emission path holds many <code>HashMap</code>/<code>HashSet</code>s (e.g. <code>codegen.rs:76-79</code> above, <code>sla-lowering/src/check_info.rs:321-346</code>); their iteration points were not reviewed one by one. std's <code>RandomState</code> reseeds per process, so identical output across runs is fairly strong negative evidence.</p>
+<p><strong>Suggested fix</strong></p>
+<p>Add an “N runs, compare bytes” check to CI, or ban HashMap iteration methods in emission crates via clippy <code>disallowed_types</code>/<code>disallowed_methods</code>.</p>
+
+<h2>3. Part B: Performance issues</h2>
+
+<h3 id="sla-10">SLA-10 — Checker scope lookup is linear: O(n²) in the number of locals per function</h3>
+<table>
+<tr><th>Severity</th><td><strong>Medium</strong></td><th>Category</th><td>Performance issue · Performance / O(n²)</td></tr>
+<tr><th>Status</th><td colspan="3">Confirmed (timings re-run 2026-12-09) + code location</td></tr>
+<tr><th>Location</th><td colspan="3"><code>sla@5a26bb9 crates/sla-checker/src/scope.rs:70-79</code><br><code>sla@5a26bb9 crates/sla-checker/src/scope.rs:84</code></td></tr>
+</table>
+<p><strong>Offending code</strong></p>
+<p><code>sla@5a26bb9 crates/sla-checker/src/scope.rs:70-79</code></p>
+<pre>   70|     fn get(&amp;self, name: &amp;str) -&gt; Option&lt;&amp;Binding&gt; {
+   71|         // Innermost definition wins within a frame; Zig's per-scope map
+   72|         // holds at most one entry per name because `define` rejects
+   73|         // same-frame redeclaration before inserting.
+   74|         self.bindings.iter().rev().find(|b| b.name == name)
+   75|     }
+   76| 
+   77|     fn get_mut(&amp;mut self, name: &amp;str) -&gt; Option&lt;&amp;mut Binding&gt; {
+   78|         self.bindings.iter_mut().rev().find(|b| b.name == name)
+   79|     }</pre>
+<p><code>sla@5a26bb9 crates/sla-checker/src/scope.rs:84</code></p>
+<pre>   84| pub type StateSnapshot = HashMap&lt;BindingId, ValueState&gt;;</pre>
+<p><strong>Repro and observed output</strong></p>
+<p><code>perf/long{N}.sla</code>: one function with N lines of <code>let vI: i32 = s + I; s = vI;</code>. Command <code>sla check long{N}.sla</code>, wall time and peak RSS recorded by a timing script:</p>
+<table>
+<tr><th>N</th><th>check (re-run)</th><th>Peak RSS</th><th>Ratio per doubling</th><th>check / build to .sa (first audit)</th></tr>
+<tr><td>2000</td><td>0.03 s</td><td>17 MB</td><td>—</td><td>0.05 / 0.06 s</td></tr>
+<tr><td>4000</td><td>0.17 s</td><td>31 MB</td><td>×5.7</td><td>0.17 / 0.24 s</td></tr>
+<tr><td>8000</td><td>0.40 s</td><td>59 MB</td><td>×2.4</td><td>0.58 / 0.98 s</td></tr>
+<tr><td>16000</td><td>1.17 s</td><td>115 MB</td><td>×2.9</td><td>1.61 / 2.25 s</td></tr>
+</table>
+<p>Many small functions scale roughly linearly: 2000 functions × ~8 statements build in 0.48 s with 79 MB peak RSS (first audit). End-to-end <code>build-exe</code> takes about 8 s, mostly in <code>sa</code>/LLVM, so overall compile speed is not the bottleneck, but generated code (large state machines or tables) hits the quadratic path.</p>
+<p><strong>Root cause</strong></p>
+<p><code>Frame::get</code>/<code>get_mut</code> (lines 74 and 78) are <code>bindings.iter().rev().find(|b| b.name == name)</code>, O(n) per lookup, so n lets each doing a few lookups is O(n²); <code>frame_of</code> (from line 117) also walks frames; the branch snapshot <code>StateSnapshot = HashMap&lt;BindingId, ValueState&gt;</code> (line 84) is copied at every if/match, another O(n).</p>
+<p><strong>Suggested fix</strong></p>
+<p>Give each Frame a <code>HashMap&lt;Symbol, idx&gt;</code> index and make lines 74/78 hash lookups (keeping the Vec for insertion order and determinism), or intern names and compare integers; turn the line-84 branch snapshot into copy-on-write or a delta undo-log.</p>
+
+<h2>4. Not covered or limitations</h2>
+
+<ul>
+<li>No nightly toolchain or cargo-fuzz; only subprocess mutation fuzzing (low throughput).</li>
+<li>No dedicated “capability mask bypass” cases (diagnostics such as <code>Call to take passes capability argument to plain parameter</code> were seen working).</li>
+<li>Move semantics: reusing <code>v</code> after <code>let w = v</code>, after <code>!v</code>, overlapping <code>&amp;x,&amp;x</code> in one call, and writing <code>v[0]</code> while <code>&amp;v[0]</code> lives are all rejected correctly; using <code>v</code> after passing it by value to <code>take(v)</code> compiles and runs (the demos suggest auto-borrow by design) and was not pursued.</li>
+<li>The SAB backend (<code>sla sab build</code>) had no dedicated soundness probes; only the text SA route was tested.</li>
+<li>SLA-05's run-time corruption could not be reproduced on this platform; its severity rests on the IR semantics.</li>
+<li>Repro files (<code>snd/</code>, <code>crash/</code>, <code>fuzz/</code>, <code>perf/</code>, <code>det.sh</code>) stay in the audit workspace and were not added to this repository.</li>
+</ul>
+
+<div class="lang-switch" style="margin:16px 0 8px;font-size:13px;"><a href="../../cn/content/26_security_audit/04_sla.html">中文版</a></div>
+<footer class="copyright">© 2026 layola13 · SA / SLA Help Documentation · Please credit the source when reposting<br>The SA compiler (<a href="https://github.com/layola13/sci">sci</a>) is released under the Apache License 2.0, with copyright held by the authors listed in NOTICE; the plugins and upstream components mentioned in this documentation remain under their respective original licenses.</footer>
+</body>
+</html>

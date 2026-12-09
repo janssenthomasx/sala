@@ -1,0 +1,885 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>slaredis 与 slanginx</title>
+<link rel="stylesheet" href="../../assets/help.css">
+</head>
+<body class="topic">
+<div class="topic-header">安全与性能审计（2026-12） &gt; slaredis 与 slanginx</div>
+<h1>slaredis 与 slanginx</h1>
+
+<p>仓库 <code>slaredis</code> @ <code>378e636</code>（2026-12-05）与 <code>slanginx</code> @ <code>141339e</code>（2026-11-22）；所用工具链为 sla @ <code>5a26bb9</code>、sci @ <code>f28c8085</code>。sci 运行时内被 slanginx 调用的部分（HTTP server/client、shared_dict 后端）按 sci @ <code>f28c8085</code> 引用；Zig std 指项目自带的 zig 0.17。行号已对照当前源码核实，代码摘录由脚本截取；复现输出除特别注明外为 2026-12-09 复跑值。仓库本身一行未改。</p>
+<div class="warning"><span class="label">警告</span>构建口径：两仓库在当前工具链上都编译不过（见 R8）。审计只在 scratch 副本里做了最小改动以便构建；goroutine 运行时只支持 x86_64（N14），所以 slaredis 只能以 <code>SLAREDIS_LOOP_MODEL=poll</code> 运行——<code>slaredis_bin</code> 走 owned-move 派发（会崩，R8），<code>slaredis_bin2</code> 改走借用派发 <code>exec_command</code>，用于其余 DoS 复现；slanginx 无法在本机做端到端 HTTP，其发现用 <code>sla test --test-backend sa</code> 直接调用 <code>webpath</code>/<code>config</code> 函数，加上对 Zig std 行为的独立验证，标为“组件级”。goroutine 模型（默认模型，<code>gserver.sla:1499-1575</code>）的输入处理与 poll 模型是同一套 <code>resp_parse</code> + “整段重新解析、<code>inoff&gt;=8192</code> 才压缩”的逻辑，所以 R1/R2 在默认模型下也应成立，但未实机复现。</div>
+
+<h2>1. 摘要</h2>
+
+<p>优先修：R1（query buffer 上限 + 未认证限制）、N1（代理转发原始 target 或重新编码，并拒绝控制字符）、R8（锁定工具链 + CI）。路径穿越（重点检查项）结论：slanginx 的静态文件穿越防护有效（N0，18/18），剩余风险是符号链接（N12）与代理路径注入（N1）。</p>
+
+<p><strong>A. 底层漏洞</strong></p>
+
+<table>
+<tr><th>ID</th><th>严重度</th><th>状态</th><th>类别</th><th>一句话</th></tr>
+<tr><td><a href="#r1">R1</a></td><td>Critical</td><td>已确认</td><td>slaredis · DoS（未认证远程 OOM）</td><td>AUTH 之前无上限缓存输入，内存放大约 50–100 倍：未认证客户端约 8 MB 即可让进程 OOM</td></tr>
+<tr><td><a href="#r5">R5</a></td><td>Medium</td><td>已确认</td><td>slaredis · DoS（哈希洪泛）</td><td>键空间哈希无随机种子（FNV-1a + 固定 mixer + 线性探测），2 万个构造键使 CPU ×23</td></tr>
+<tr><td><a href="#r6">R6</a></td><td>Medium</td><td>已确认</td><td>slaredis · DoS（连接耗尽）</td><td>poll 模型无 maxclients；fd 用尽（EMFILE）时 accept 忙等，新客户端饿死</td></tr>
+<tr><td><a href="#r8">R8</a></td><td>High</td><td>已确认</td><td>slaredis / slanginx · 可用性 / 内存安全</td><td>两仓库在当前工具链上编译失败；修复编译后 poll 模型中一条 SET/HSET/SADD 即打崩进程</td></tr>
+<tr><td><a href="#r9">R9</a></td><td>Low</td><td>疑似</td><td>slaredis · DoS</td><td>输出缓冲无上限</td></tr>
+<tr><td><a href="#r10">R10</a></td><td>Low</td><td>疑似</td><td>slaredis · 认证</td><td>AUTH 比较非常量时间，且无失败限速</td></tr>
+<tr><td><a href="#r11">R11</a></td><td>Low</td><td>已确认</td><td>slaredis · 文档 / 可维护性</td><td>README 仍写“线性扫描、尚无哈希表”，但代码已有开放寻址索引</td></tr>
+<tr><td><a href="#r12">R12</a></td><td>Low</td><td>疑似</td><td>slaredis · 数据竞争</td><td>goroutine 模型中 <code>inline_hit</code>/<code>inline_miss</code> 被多个连接非原子 <code>+1</code></td></tr>
+<tr><td><a href="#n0">N0</a></td><td>—</td><td>无漏洞</td><td>slanginx · 路径穿越（重点检查项）</td><td>18 种穿越向量均拿不到 <code>www/internal/secret.txt</code></td></tr>
+<tr><td><a href="#n1">N1</a></td><td>High</td><td>已确认（组件级）</td><td>slanginx · 注入（CRLF 请求拆分 / 头注入）</td><td>反向代理把已百分号解码的路径原样拼进上游 URL，<code>%0d%0a</code> 变成真正的 CRLF</td></tr>
+<tr><td><a href="#n2">N2</a></td><td>Medium</td><td>已确认（组件级）</td><td>slanginx · 访问控制绕过</td><td>ACL 对 IPv6 / IPv4-mapped 地址（<code>::ffff:10.0.0.1</code>）一律放行；拿不到对端地址时 fail-open</td></tr>
+<tr><td><a href="#n3">N3</a></td><td>Medium</td><td>疑似</td><td>slanginx · 正确性 / 重复执行</td><td>非幂等请求在传输错误后重试到下一个上游</td></tr>
+<tr><td><a href="#n6">N6</a></td><td>Low-Medium</td><td>已确认（组件级）</td><td>slanginx · 请求走私</td><td>Content-Length 解析过宽：接受 <code>+10</code>、<code>1_0</code>、<code>010</code></td></tr>
+<tr><td><a href="#n7">N7</a></td><td>Low</td><td>疑似</td><td>slanginx · 正确性</td><td><code>Transfer-Encoding: chunked</code> 请求体不被读取；TE+CL 同时出现不拒绝</td></tr>
+<tr><td><a href="#n8">N8</a></td><td>Low</td><td>疑似</td><td>slanginx · 正确性</td><td>代理 URL 在 1600 字节处被静默截断</td></tr>
+<tr><td><a href="#n9">N9</a></td><td>Low</td><td>疑似</td><td>slanginx · DoS（配置相关）</td><td><code>Outcome.cand: [u8; 1400]</code> 小于最坏情况 1666 字节</td></tr>
+<tr><td><a href="#n10">N10</a></td><td>Low</td><td>已确认</td><td>slanginx · 信息泄露</td><td><code>GET /__slanginx/status</code> 无访问控制</td></tr>
+<tr><td><a href="#n11">N11</a></td><td>Low</td><td>已确认</td><td>slanginx · 日志注入</td><td>access log 把 User-Agent 原样写进 <code>"…"</code>，不转义 <code>"</code> 与 <code>\</code></td></tr>
+<tr><td><a href="#n12">N12</a></td><td>Low</td><td>疑似</td><td>slanginx · 路径（符号链接）</td><td>静态文件跟随符号链接，<code>fs_len</code> 与 <code>open</code> 之间有 TOCTOU</td></tr>
+<tr><td><a href="#n13">N13</a></td><td>Medium</td><td>疑似</td><td>slanginx · DoS（slowloris）</td><td>16 个 worker 同步服务；请求头超时是“每次读”超时，慢速连接可占满 worker</td></tr>
+<tr><td><a href="#n14">N14</a></td><td>Info</td><td>已确认</td><td>slanginx · 可移植性</td><td>goroutine 运行时只支持 x86_64 Linux，aarch64 上启动即 <code>PANIC: code=60911</code></td></tr>
+</table>
+
+<p><strong>B. 性能问题</strong></p>
+
+<table>
+<tr><th>ID</th><th>严重度</th><th>状态</th><th>类别</th><th>一句话</th></tr>
+<tr><td><a href="#r2">R2</a></td><td>High</td><td>已确认</td><td>slaredis · 性能 / DoS</td><td>大多参数命令每轮从头重新解析并复制参数：CPU 与内存 O(n²)</td></tr>
+<tr><td><a href="#r3">R3</a></td><td>High</td><td>已确认</td><td>slaredis · 资源泄漏</td><td>每条命令约 0.9–1 KB 线性内存增长，不回落</td></tr>
+<tr><td><a href="#r4">R4</a></td><td>High</td><td>已确认</td><td>slaredis · 资源增长</td><td>list 头部弹出只推进 <code>lhead</code>，槽位永不回收：队列场景内存持续增长</td></tr>
+<tr><td><a href="#r7">R7</a></td><td>Medium</td><td>已确认</td><td>slaredis · 性能</td><td>主动过期每约 100 ms 全表扫描</td></tr>
+<tr><td><a href="#n4">N4</a></td><td>Medium</td><td>疑似</td><td>slanginx · 性能</td><td>上游没有连接复用：每个代理请求新建客户端且 <code>keep_alive = false</code></td></tr>
+<tr><td><a href="#n5">N5</a></td><td>Medium</td><td>疑似</td><td>slanginx · 性能 / 锁争用</td><td>shared_dict 背后是进程级全局互斥锁，键用 <code>page_allocator</code> 复制</td></tr>
+</table>
+
+<h2>2. A 部分：底层漏洞（内存安全、健全性、注入、DoS、权限绕过）</h2>
+
+<h3 id="r1">R1 — AUTH 之前无上限缓存输入，内存放大约 50–100 倍：未认证客户端约 8 MB 即可让进程 OOM</h3>
+<table>
+<tr><th>严重度</th><td><strong>Critical</strong></td><th>类别</th><td>底层漏洞 · slaredis · DoS（未认证远程 OOM）</td></tr>
+<tr><th>状态</th><td colspan="3">已确认（2026-12-09 复跑，poll 模型）</td></tr>
+<tr><th>位置</th><td colspan="3"><code>slaredis@378e636 src/resp.sla:25-26</code><br><code>slaredis@378e636 src/resp.sla:63-68</code><br><code>slaredis@378e636 src/resp.sla:139-144</code><br><code>slaredis@378e636 src/server.sla:159-168</code><br><code>slaredis@378e636 src/server.sla:194-198</code><br><code>slaredis@378e636 src/server.sla:210</code></td></tr>
+</table>
+<p><strong>问题代码</strong></p>
+<p><code>slaredis@378e636 src/resp.sla:25-26</code></p>
+<pre>   25| const RESP_MAX_BULK: u64 = 536870912;
+   26| const RESP_MAX_INLINE: u64 = 65536;</pre>
+<p><code>slaredis@378e636 src/resp.sla:63-68</code></p>
+<pre>   63|     if b0 == 42 {
+   64|         // multibulk: *&lt;n&gt;\r\n ( $&lt;len&gt;\r\n&lt;bytes&gt;\r\n ) * n
+   65|         let (found, cend, next) = find_line(buf, start + 1);
+   66|         if found != true {
+   67|             return parse_result(PARSE_INCOMPLETE, 0);
+   68|         };</pre>
+<p><code>slaredis@378e636 src/resp.sla:139-144</code></p>
+<pre>  139|     let (found2, cend2, next2) = find_line(buf, start);
+  140|     if found2 != true {
+  141|         if len(buf) - start &gt; RESP_MAX_INLINE {
+  142|             return parse_result(PARSE_ERROR, 0);
+  143|         };
+  144|         return parse_result(PARSE_INCOMPLETE, 0);</pre>
+<p><code>slaredis@378e636 src/server.sla:159-168</code></p>
+<pre>  159|         let st: i32 = sa_std_net_tcp_stream_read(conns[i].stream, bp, 4096, &amp;nread);
+  160|         if st != SA_STD_OK {
+  161|             break;
+  162|         };
+  163|         if nread == 0 {
+  164|             conns[i].eof = true;
+  165|             break;
+  166|         };
+  167|         let ib = conns[i].inbuf;
+  168|         conns[i].inbuf = sa_vec_u8_extend_packed(ib, bp, nread);</pre>
+<p><code>slaredis@378e636 src/server.sla:194-198</code></p>
+<pre>  194|     while conns[i].inoff &lt; len(conns[i].inbuf) {
+  195|         let pr = resp_parse(&amp;conns[i].inbuf, conns[i].inoff);
+  196|         if pr.state == PARSE_INCOMPLETE {
+  197|             break;
+  198|         };</pre>
+<p><code>slaredis@378e636 src/server.sla:210</code></p>
+<pre>  210|             if auth_gate_allows(auth, conns[i].authed, &amp;pr.args) != true {</pre>
+<p><strong>复现与实测输出</strong></p>
+<pre>$ SLAREDIS_PASSWORD=s3cret SLAREDIS_LOOP_MODEL=poll SLAREDIS_PORT=16399 ./slaredis_bin2 &amp;
+# dos3.py: send '*1\r\n$536870912\r\n' then 128 KB of '1' every 50 ms, never AUTH
+$ python3 dos3.py $PID 2097152 '*1\r\n$536870912\r\n' 131072
+sent 128 KB   rss 4 MB
+sent 512 KB   rss 31 MB
+sent 1024 KB  rss 72 MB
+sent 2048 KB  rss 152 MB
+final rss 350          # 1 s after the last byte
+
+# header line without LF: '*' followed by 1 MB of digits
+$ python3 dos3.py $PID 1048576 '*' 262144
+sent 256 KB  rss 10 MB ... final rss 135          # connection is not dropped</pre>
+<p>2 MB 输入对应约 350 MB RSS（约 170 倍，含重新解析的峰值）。首次审计中连续发 1 MB 块（dos1/dos2.py），发到 8 MB 以内进程即被 OOM killer 杀掉（本机可用内存约 2.2 GB）；该 OOM 用例这次未复跑，以免打满沙箱内存。对照：以 <code>GET </code> 开头的 inline 行在 64 KB 处被正确 reset。</p>
+<p><strong>根因</strong></p>
+<p>1) <code>RESP_MAX_BULK</code> 允许单个 bulk 到 512 MB（resp.sla 第 25 行），<code>*n</code> 最多 1024 个参数，理论上一条命令可达 512 GB；连接上没有 query buffer 上限，<code>conn_read</code> 每次读 4 KB 并 <code>sa_vec_u8_extend_packed</code> 追加到 <code>inbuf</code>（server.sla 第 159-168 行）。2) AUTH 检查在第 210 行，要等 <code>resp_parse</code> 返回 <code>PARSE_OK</code> 才执行；不完整时第 196-198 行直接 break 继续缓存，所以设置了 <code>SLAREDIS_PASSWORD</code> 也挡不住。goroutine 模型 <code>gserver.sla:1501/1517</code> 结构相同。3) multibulk 头行（<code>*&lt;n&gt;</code>/<code>$&lt;len&gt;</code>）没有长度上限：第 65-68 行 <code>find_line</code> 找不到 LF 就返回 INCOMPLETE；只有 inline 命令在第 141 行有 64 KB 上限。4) 每轮从头重扫并复制（见 R2）造成放大。Redis 6.2+/7 对未认证连接限制 multibulk ≤10 个参数、bulk ≤16 KB，正是为此（CVE-2021-32675）。</p>
+<p><strong>修复建议</strong></p>
+<ul>
+<li>server.sla 第 168 行追加后检查每连接 query buffer 上限（Redis 默认 1 GB，可配置），超限回 <code>-ERR</code> 并关闭。</li>
+<li>未认证连接（<code>conns[i].authed == false</code>）在 resp.sla 第 76 行处限制参数数 ≤10，在第 110 行处限制 bulk ≤16 KB。</li>
+<li>第 66-67 行：<code>*</code>/<code>$</code> 头行超过 64 KB 未见 LF 即 <code>PARSE_ERROR</code>（与第 141 行 inline 一致）。</li>
+<li>inbuf 几何扩容；大 bulk 预分配并直接读入目标参数缓冲。</li>
+</ul>
+
+<h3 id="r5">R5 — 键空间哈希无随机种子（FNV-1a + 固定 mixer + 线性探测），2 万个构造键使 CPU ×23</h3>
+<table>
+<tr><th>严重度</th><td><strong>Medium</strong></td><th>类别</th><td>底层漏洞 · slaredis · DoS（哈希洪泛）</td></tr>
+<tr><th>状态</th><td colspan="3">已确认（2026-12-09 复跑，poll 模型）</td></tr>
+<tr><th>位置</th><td colspan="3"><code>slaredis@378e636 src/bytes.sla:107-114</code><br><code>slaredis@378e636 src/store.sla:189-194</code></td></tr>
+</table>
+<p><strong>问题代码</strong></p>
+<p><code>slaredis@378e636 src/bytes.sla:107-114</code></p>
+<pre>  107| fn bytes_hash(a: &amp;Vec&lt;u8&gt;) -&gt; u64 {
+  108|     let h: u64 = 14695981039346656037u64;
+  109|     let i: u64 = 0;
+  110|     while i &lt; len(a) {
+  111|         h = (h ^ (a[i] as u64)) * 1099511628211;
+  112|         i = i + 1;
+  113|     }
+  114|     return h;</pre>
+<p><code>slaredis@378e636 src/store.sla:189-194</code></p>
+<pre>  189| fn idx_mix(h: u64) -&gt; u64 {
+  190|     let mz: u64 = h;
+  191|     mz = (mz ^ (mz &gt;&gt; 30)) * 13787848793156543929u64;
+  192|     mz = (mz ^ (mz &gt;&gt; 27)) * 10723151780598845931u64;
+  193|     return mz ^ (mz &gt;&gt; 31);
+  194| }</pre>
+<p><strong>复现与实测输出</strong></p>
+<pre># coll.c brute-forces keys with idx_mix(fnv(k)) &amp; 0x7fff == 0 (20000 keys, 28 s single core)
+$ SLAREDIS_LOOP_MODEL=poll SLAREDIS_PORT=16399 ./slaredis_bin2 &amp;
+$ python3 flood.py $PID rand_keys.txt 20000
+rand_keys.txt: 20000 SETs wall 0.27s server CPU 0.26s; one GET of last key 0.03 ms
+$ python3 flood.py $PID coll_keys.txt 20000          # fresh server
+coll_keys.txt: 20000 SETs wall 6.13s server CPU 6.11s; one GET of last key 0.51 ms</pre>
+<p>CPU 6.11 / 0.26 ≈ 23.5 倍（首次审计 6.67 / 0.28 s）；规模越大越接近二次方。默认无密码，任何能连上的客户端都能做。</p>
+<p><strong>根因</strong></p>
+<p><code>bytes_hash</code>（bytes.sla 第 107-114 行）是无种子 FNV-1a；<code>idx_mix</code>（store.sla 第 189-194 行）是固定常量的 splitmix 风格混合，之后取低位线性探测。低位全为 0 的键在 64…32768 每一档容量下都落在同一个桶。集合/哈希成员索引 <code>midx_*</code>（store.sla 365-660）用同一个哈希。</p>
+<p><strong>修复建议</strong></p>
+<p>把 bytes.sla 第 108 行起换成 SipHash-1-3 / aHash，并在进程启动时随机生成种子（Redis 即 siphash + 随机种子）；给探测长度设上限并告警。</p>
+
+<h3 id="r6">R6 — poll 模型无 maxclients；fd 用尽（EMFILE）时 accept 忙等，新客户端饿死</h3>
+<table>
+<tr><th>严重度</th><td><strong>Medium</strong></td><th>类别</th><td>底层漏洞 · slaredis · DoS（连接耗尽）</td></tr>
+<tr><th>状态</th><td colspan="3">已确认（2026-12-09 复跑，poll 模型）</td></tr>
+<tr><th>位置</th><td colspan="3"><code>slaredis@378e636 src/server.sla:590-604</code></td></tr>
+</table>
+<p><strong>问题代码</strong></p>
+<p><code>slaredis@378e636 src/server.sla:590-604</code></p>
+<pre>  590|         if poll_ok != true || (lis_ready &amp; SA_NET_POLL_READ) != 0 {
+  591|             let accepts: i64 = 0;
+  592|             while accepts &lt; 64 {
+  593|                 let h: u64 = 0;
+  594|                 let ast: i32 = sa_std_net_tcp_accept(listener, &amp;h);
+  595|                 if ast != SA_STD_OK {
+  596|                     break;
+  597|                 };
+  598|                 if h == 0 {
+  599|                     break;
+  600|                 };
+  601|                 let nb: i32 = sa_std_net_tcp_stream_set_nonblocking(h, 1);
+  602|                 conns.push(conn_new(h, auth.required != true));
+  603|                 progress = true;
+  604|                 accepts = accepts + 1;</pre>
+<p><strong>复现与实测输出</strong></p>
+<pre>$ (ulimit -n 64; SLAREDIS_LOOP_MODEL=poll SLAREDIS_PORT=16399 ./slaredis_bin2 &amp;)
+$ python3 conns.py $PID 100
+100 idle conns held; server CPU over 3s idle: 2.99s
+new client PING -&gt; TimeoutError('timed out')
+# control, 10 connections:
+10 idle conns held; server CPU over 3s idle: 0.00s
+new client PING -&gt; b'+PONG\r\n'</pre>
+<p><strong>根因</strong></p>
+<p>第 602 行 <code>conns.push</code> 无上限；第 601 行 <code>sa_std_net_tcp_stream_set_nonblocking</code> 的返回值 <code>nb</code> 被忽略。监听 socket 一直可读，但 accept（第 594 行）返回 EMFILE 后第 595-596 行 break，下一轮 poll 立即再次就绪，事件循环空转（3 s 内 2.99 s CPU）。也没有空闲超时（Redis 默认 <code>timeout 0</code> 同样没有，但 Redis 有 maxclients 与 EMFILE 处理）。</p>
+<p><strong>修复建议</strong></p>
+<p>第 602 行前检查可配置 maxclients（如 10000，并受 <code>RLIMIT_NOFILE</code> 约束），超过则 accept 后立即回 <code>-ERR max number of clients reached</code> 并关闭；EMFILE 时暂停监听或退避；第 601 行 <code>nb != OK</code> 时关闭该 fd。goroutine 模型 8192 槽上限（<code>gserver.sla:2378</code>）到顶时应确认没有同样的忙等。</p>
+
+<h3 id="r8">R8 — 两仓库在当前工具链上编译失败；修复编译后 poll 模型中一条 SET/HSET/SADD 即打崩进程</h3>
+<table>
+<tr><th>严重度</th><td><strong>High</strong></td><th>类别</th><td>底层漏洞 · slaredis / slanginx · 可用性 / 内存安全</td></tr>
+<tr><th>状态</th><td colspan="3">已确认（当前工具链；崩溃 2026-12-09 复跑）</td></tr>
+<tr><th>位置</th><td colspan="3"><code>slaredis@378e636 src/server.sla:272-273</code><br><code>slaredis@378e636 src/main.sla:52</code><br><code>slanginx@141339e src/settings.sla:211</code><br><code>slanginx@141339e src/main.sla:540</code></td></tr>
+</table>
+<p><strong>问题代码</strong></p>
+<p><code>slaredis@378e636 src/server.sla:272-273</code></p>
+<pre>  272|                             let args_mv = pr.args;
+  273|                             let (args_back, ob7) = exec_command_move(s, args_mv, now_ms, ob6);</pre>
+<p><code>slaredis@378e636 src/main.sla:52</code></p>
+<pre>   52|     let data: ptr = sa_env_buffer_data(h);</pre>
+<p><code>slanginx@141339e src/settings.sla:211</code></p>
+<pre>  211|     let data: ptr = sa_fs_read_buffer_data(handle);</pre>
+<p><code>slanginx@141339e src/main.sla:540</code></p>
+<pre>  540|     let ep: ptr = sa_env_buffer_data(eb);</pre>
+<p><strong>复现与实测输出</strong></p>
+<pre># slaredis_bin = scratch build, poll model, owned-move dispatch (exec_command_move), no password
+$ SLAREDIS_LOOP_MODEL=poll SLAREDIS_PORT=16399 ./slaredis_bin &amp;
+'PING'        -&gt; b'+PONG\r\n'               server alive
+'SET a b'     -&gt; connection closed (EOF)    server dead   stderr: free(): invalid pointer
+'HSET h f v'  -&gt; connection closed (EOF)    server dead
+'SADD s m'    -&gt; connection closed (EOF)    server dead
+# first audit: HSET -&gt; free(): invalid pointer, SADD -&gt; Segmentation fault;
+# ECHO/INCR/RPUSH/PING fine. slaredis_bin2 (borrow path exec_command) handles all of them.</pre>
+<p>编译错误（首次审计，sla @ 5a26bb9）：slanginx <code>settings.sla:211</code> 与 <code>main.sla:540</code>、slaredis <code>main.sla:52</code>——<code>sa_fs_read_buffer_data</code>/<code>sa_env_buffer_data</code> 现返回 <code>&amp;ptr</code>，与 <code>let x: ptr</code> 不兼容（TypeMismatch raw_ptr vs borrow）；slaredis <code>store.sla</code> 中 <code>entry_decode_pack</code>→<code>store_pack_zrows</code> 报 BorrowConflict；<code>gserver.sla</code> 有 19 处 <code>chan.send(...)</code> 当语句用而其现返回 i32，致 if 分支类型不一致；修完后 <code>g_io_accept</code> 又报 UseAfterMove。审计只在 scratch 副本里做了最小改动（去掉类型注解、把 zrows 解码抽成 <code>zrows_from_pack(&amp;pk)</code>、把 <code>send</code> 返回值绑定到变量）。</p>
+<p><strong>根因</strong></p>
+<p>崩溃在 owned-move 派发路径：<code>server.sla:272-273</code> 把 <code>pr.args</code> move 进 <code>exec_command_move</code> → <code>cmd_set_owned</code>/<code>cmd_hset_owned</code>/<code>cmd_sadd_owned</code>；换成借用路径 <code>exec_command</code> 即正常。根因很可能是编译器在 move 语义上的回归而非应用逻辑，但部署效果是：用当前工具链构建，任何客户端（默认无密码）一条 SET 即可远程打崩进程。</p>
+<p><strong>修复建议</strong></p>
+<p>在两仓库锁定工具链版本（commit/hash），CI 每次对 HEAD 工具链跑构建与验收；把 move 路径崩溃做成最小复现提交给 sla 线；修好之前可在 <code>server.sla:273</code> 默认走借用路径 <code>exec_command</code>。</p>
+
+<h3 id="r9">R9 — 输出缓冲无上限</h3>
+<table>
+<tr><th>严重度</th><td><strong>Low</strong></td><th>类别</th><td>底层漏洞 · slaredis · DoS</td></tr>
+<tr><th>状态</th><td colspan="3">疑似（读代码，未实机复现）</td></tr>
+<tr><th>位置</th><td colspan="3"><code>slaredis@378e636 src/server.sla:87</code><br><code>slaredis@378e636 src/gserver.sla:481</code></td></tr>
+</table>
+<p><strong>问题代码</strong></p>
+<p><code>slaredis@378e636 src/server.sla:87</code></p>
+<pre>   87|     outbuf: Vec&lt;u8&gt;,</pre>
+<p><code>slaredis@378e636 src/gserver.sla:481</code></p>
+<pre>  481|     outq: Vec&lt;Vec&lt;u8&gt;&gt;,</pre>
+<p><strong>复现与实测输出</strong></p>
+<p>未实机复现（读代码）。<code>Conn.outbuf: Vec&lt;u8&gt;</code>（server.sla 第 87 行）与 <code>DriverConn.outq: Vec&lt;Vec&lt;u8&gt;&gt;</code>（gserver.sla 第 481 行）都没有 client-output-buffer-limit；客户端流水线发大量 LRANGE/HGETALL 却不读响应，服务器内存持续增长。</p>
+<p><strong>根因</strong></p>
+<p>没有 hard/soft 输出上限。</p>
+<p><strong>修复建议</strong></p>
+<p>追加回复时检查 hard/soft 上限，超限断开（同 Redis）。</p>
+
+<h3 id="r10">R10 — AUTH 比较非常量时间，且无失败限速</h3>
+<table>
+<tr><th>严重度</th><td><strong>Low</strong></td><th>类别</th><td>底层漏洞 · slaredis · 认证</td></tr>
+<tr><th>状态</th><td colspan="3">疑似（读代码，未实机复现）</td></tr>
+<tr><th>位置</th><td colspan="3"><code>slaredis@378e636 src/auth.sla:97</code><br><code>slaredis@378e636 src/bytes.sla:21-33</code></td></tr>
+</table>
+<p><strong>问题代码</strong></p>
+<p><code>slaredis@378e636 src/auth.sla:97</code></p>
+<pre>   97|     return bytes_eq(&amp;args[len(args) - 1], &amp;cfg.password);</pre>
+<p><code>slaredis@378e636 src/bytes.sla:21-33</code></p>
+<pre>   21| fn bytes_eq(a: &amp;Vec&lt;u8&gt;, b: &amp;Vec&lt;u8&gt;) -&gt; bool {
+   22|     if len(a) != len(b) {
+   23|         return false;
+   24|     };
+   25|     let i: u64 = 0;
+   26|     while i &lt; len(a) {
+   27|         if a[i] != b[i] {
+   28|             return false;
+   29|         };
+   30|         i = i + 1;
+   31|     }
+   32|     return true;
+   33| }</pre>
+<p><strong>复现与实测输出</strong></p>
+<p>未实机复现（读代码）。<code>auth_attempt_succeeds</code> 第 97 行用 <code>bytes_eq</code> 比较口令，<code>bytes_eq</code> 第 27-28 行遇到第一个不同字节即返回。</p>
+<p><strong>根因</strong></p>
+<p>本地回环影响很小；绑定外网时可做计时侧信道和在线爆破。</p>
+<p><strong>修复建议</strong></p>
+<p>第 97 行改为常量时间比较（先比 SHA-256 再比较），并加失败计数与延迟。</p>
+
+<h3 id="r11">R11 — README 仍写“线性扫描、尚无哈希表”，但代码已有开放寻址索引</h3>
+<table>
+<tr><th>严重度</th><td><strong>Low</strong></td><th>类别</th><td>底层漏洞 · slaredis · 文档 / 可维护性</td></tr>
+<tr><th>状态</th><td colspan="3">已确认（代码阅读）</td></tr>
+<tr><th>位置</th><td colspan="3"><code>slaredis@378e636 README.md:117-120</code><br><code>slaredis@378e636 src/store.sla:196-197</code></td></tr>
+</table>
+<p><strong>问题代码</strong></p>
+<p><code>slaredis@378e636 README.md:117-120</code></p>
+<pre>  117| - Keyspace: one `Vec&lt;Entry&gt;` with a linear scan, an FNV-1a hash
+  118|   pre-filter before byte compares, tombstone slots, and a
+  119|   deep-copy compaction when tombstones dominate. No hash table
+  120|   yet.</pre>
+<p><code>slaredis@378e636 src/store.sla:196-197</code></p>
+<pre>  196| // Probe the index for `key`. Returns (entry_index, cell) with
+  197| // entry_index &gt;= 0 on a live hit (cell = the cell holding it),</pre>
+<p><strong>复现与实测输出</strong></p>
+<p>代码阅读：README 第 117-120 行与 <code>store.sla:187-360</code> 的 B1 开放寻址索引不符。</p>
+<p><strong>根因</strong></p>
+<p>文档过时，会误导容量评估。</p>
+<p><strong>修复建议</strong></p>
+<p>更新 README 的 Representation 一节。</p>
+
+<h3 id="r12">R12 — goroutine 模型中 <code>inline_hit</code>/<code>inline_miss</code> 被多个连接非原子 <code>+1</code></h3>
+<table>
+<tr><th>严重度</th><td><strong>Low</strong></td><th>类别</th><td>底层漏洞 · slaredis · 数据竞争</td></tr>
+<tr><th>状态</th><td colspan="3">疑似（读代码，未实机复现）</td></tr>
+<tr><th>位置</th><td colspan="3"><code>slaredis@378e636 src/gserver.sla:1538</code><br><code>slaredis@378e636 src/gserver.sla:1541</code></td></tr>
+</table>
+<p><strong>问题代码</strong></p>
+<p><code>slaredis@378e636 src/gserver.sla:1538</code></p>
+<pre> 1538|                                 (*(*job).ctx).inline_hit = (*(*job).ctx).inline_hit + 1;</pre>
+<p><code>slaredis@378e636 src/gserver.sla:1541</code></p>
+<pre> 1541|                                 (*(*job).ctx).inline_miss = (*(*job).ctx).inline_miss + 1;</pre>
+<p><strong>复现与实测输出</strong></p>
+<p>未实机复现（goroutine 运行时不支持 aarch64）。只影响统计；另外 <code>INLINESTATS</code> 是 README 未记载的命令（需认证）。</p>
+<p><strong>根因</strong></p>
+<p>普通读改写，无原子操作。</p>
+<p><strong>修复建议</strong></p>
+<p>第 1538/1541 行改为原子加或按 goroutine 分片计数。</p>
+
+<h3 id="n0">N0 — 18 种穿越向量均拿不到 <code>www/internal/secret.txt</code></h3>
+<table>
+<tr><th>严重度</th><td><strong>—</strong></td><th>类别</th><td>底层漏洞 · slanginx · 路径穿越（重点检查项）</td></tr>
+<tr><th>状态</th><td colspan="3">已确认：静态路径穿越防护有效（无漏洞，2026-12-09 复跑 18/18）</td></tr>
+<tr><th>位置</th><td colspan="3"><code>slanginx@141339e src/main.sla:274</code><br><code>slanginx@141339e src/main.sla:287-289</code><br><code>slanginx@141339e src/config.sla:74-78</code></td></tr>
+</table>
+<p><strong>问题代码</strong></p>
+<p><code>slanginx@141339e src/main.sla:274</code></p>
+<pre>  274|     let rrc: i32 = webpath_resolve(p_ptr, p_len, &amp;o.decbuf, &amp;o.resbuf);</pre>
+<p><code>slanginx@141339e src/main.sla:287-289</code></p>
+<pre>  287|     if config_path_denied(norm_ptr, o.resbuf.len) {
+  288|         o.status = 403;
+  289|         o.body_bytes = send_simple(req, 403, STR_PTR("forbidden\n"), STR_LEN("forbidden\n"));</pre>
+<p><code>slanginx@141339e src/config.sla:74-78</code></p>
+<pre>   74| fn config_path_denied(norm: ptr, norm_len: u64) -&gt; bool {
+   75|     if bytes_eq_lit(norm, norm_len, STR_PTR("internal"), STR_LEN("internal")) {
+   76|         return true;
+   77|     };
+   78|     return bytes_starts_with_lit(norm, norm_len, STR_PTR("internal/"), STR_LEN("internal/"));</pre>
+<p><strong>复现与实测输出</strong></p>
+<pre>$ cd ngt &amp;&amp; sla test wp_audit_test.sla --test-backend sa
+[PASS] A1 ../ internal        [PASS] A2 %2e%2e         [PASS] A3 encoded slash
+[PASS] A4 double slash        [PASS] A5 dot            [PASS] A6 assets dotdot
+[PASS] A7 %69nternal          [PASS] A8 double-encoded stays literal
+[PASS] A9 backslash is literal -linux-                 [PASS] A10 a/../internal
+[PASS] A11 internal exact     [PASS] A12 internal/     [PASS] A13 CRLF decodes allowed
+[PASS] A14 %3F decoded into path allowed               [PASS] A15 trailing percent short
+[PASS] A16 %00                [PASS] A17 internal. distinct -allowed by rule-
+[PASS] A18 trailing-percent at end exactly 3
+test result: ok. 18 passed; 0 failed; 0 skipped</pre>
+<p><strong>根因</strong></p>
+<p>测试直接调用 <code>webpath_resolve</code> + <code>config_path_denied</code>。拒绝规则（第 287-289 行）作用在 <code>webpath_resolve</code>（第 274 行）规范化之后的路径上，且排在代理路由和 assets 别名之前，顺序正确。<code>%252e%252e</code> 与反斜杠按字面处理，<code>%00</code> 与截断的 <code>%4</code> 返回 400。剩余风险是符号链接（N12）与代理路径注入（N1；A13/A14 即其证据）。</p>
+<p><strong>修复建议</strong></p>
+<p>无需修复；建议把 <code>wp_audit_test.sla</code> 纳入仓库测试。</p>
+
+<h3 id="n1">N1 — 反向代理把已百分号解码的路径原样拼进上游 URL，<code>%0d%0a</code> 变成真正的 CRLF</h3>
+<table>
+<tr><th>严重度</th><td><strong>High</strong></td><th>类别</th><td>底层漏洞 · slanginx · 注入（CRLF 请求拆分 / 头注入）</td></tr>
+<tr><th>状态</th><td colspan="3">已确认（组件级，2026-12-09 复跑）</td></tr>
+<tr><th>位置</th><td colspan="3"><code>slanginx@141339e src/proxy.sla:500-507</code><br><code>slanginx@141339e src/proxy.sla:364-366</code><br><code>sci@f28c8085 src/runtime/sa_http_client/v2_core.zig:357</code><br><code>zig 0.17 std lib/std/http/Client.zig:990-1002</code></td></tr>
+</table>
+<p><strong>问题代码</strong></p>
+<p><code>slanginx@141339e src/proxy.sla:500-507</code></p>
+<pre>  500|     tbuf.len = 0;
+  501|     tb_push_byte(tbuf, 47);
+  502|     tb_push(tbuf, norm_ptr, norm_len);
+  503|     if query_len &gt; 0 {
+  504|         tb_push_byte(tbuf, 63);
+  505|         tb_push(tbuf, query_ptr, query_len);
+  506|     };
+  507|     let target_ptr: ptr = PTR_BYTE_ADD(&amp;tbuf.bytes, 0);</pre>
+<p><code>slanginx@141339e src/proxy.sla:364-366</code></p>
+<pre>  364|     tb_push_byte(&amp;sc.url, 58);
+  365|     tb_push_dec(&amp;sc.url, pc.srv_ports[slot] as u64, &amp;sc.dec);
+  366|     tb_push(&amp;sc.url, target, target_len);</pre>
+<p><code>sci@f28c8085 src/runtime/sa_http_client/v2_core.zig:357</code></p>
+<pre>  357|     const uri = std.Uri.parse(request.url) catch |err| return mapHttpError(err, deadline, tracker);</pre>
+<p><code>zig 0.17 std lib/std/http/Client.zig:990-1002</code></p>
+<pre>  990|         try w.writeAll(@tagName(r.method));
+  991|         try w.writeByte(' ');
+  992| 
+  993|         if (r.method == .CONNECT) {
+  994|             try uri.writeToStream(w, .{ .authority = true });
+  995|         } else {
+  996|             try uri.writeToStream(w, .{
+  997|                 .scheme = connection.proxied,
+  998|                 .authentication = connection.proxied,
+  999|                 .authority = connection.proxied,
+ 1000|                 .path = true,
+ 1001|                 .query = true,
+ 1002|             });</pre>
+<p><strong>复现与实测输出</strong></p>
+<pre># 1) slanginx path layer (sla test --test-backend sa):
+@test "A13" verdict("/api/a%0d%0aX-Inj:%201") == 0     -&gt; [PASS] (decoded, normalised, allowed)
+@test "A14" verdict("/api/a%3Fadmin=1") == 0           -&gt; [PASS] (%3F decoded into a '?' inside the path)
+
+# 2) zt/u.zig with the project's zig 0.17 std: std.Uri.parse + writeToStream(.path,.query)
+$ zig run u.zig
+target=[/api/a\r\nX-Inj: 1\r\nfoo]          &lt;- CR/LF pass into the request target
+target=[/api/a b?q=1]                      &lt;- space passes
+target=[/api/a?admin=1]
+
+# sendHead writes "GET &lt;target&gt; HTTP/1.1\r\n", so the upstream receives:
+GET /api/a
+X-Inj: 1
+foo HTTP/1.1</pre>
+<p>端到端 HTTP 未能在本机运行（goroutine 运行时仅 x86_64，见 N14）；需在 x86_64 上用 <code>curl --path-as-is 'http://127.0.0.1:18090/api/a%0d%0aX-Inj:%201'</code> 加 <code>nc -l</code> 上游确认。</p>
+<p><strong>根因</strong></p>
+<p>proxy.sla 第 502 行 <code>tb_push(tbuf, norm_ptr, norm_len)</code> 推入的是 <code>webpath_resolve</code> 的解码结果（第 495-496 行注释说明未解码的 raw_ptr 只为签名对称保留），第 504-505 行再拼查询串；第 364-366 行拼成 <code>http://host:port</code> + target。sci 侧 <code>v2_core.zig:357</code> 用 <code>std.Uri.parse</code>，Zig std <code>Client.zig</code> 第 996-1002 行 <code>uri.writeToStream(.path, .query)</code> 原样输出。攻击者可注入任意头（伪造 <code>X-Forwarded-For</code>、<code>Authorization</code>、<code>Host</code>），甚至拆分出第二个请求；<code>%3F</code>/<code>%23</code>/<code>%2F</code> 解码后还会改变上游看到的路径与查询结构，绕过上游基于路径的鉴权。</p>
+<p><strong>修复建议</strong></p>
+<ul>
+<li>proxy.sla 第 502 行改为转发<strong>原始（未解码）</strong> request-target（规范化路径只用于路由匹配），或按 RFC 3986 pchar 重新百分号编码（<code>%</code>、<code>?</code>、<code>#</code>、空格、所有 &lt;0x21 与 0x7f 字节必须编码）。</li>
+<li><code>webpath_resolve</code> 遇到解码后的控制字符（&lt;0x20、0x7f）直接返回 400。</li>
+<li>纵深防御：sci 的 <code>sa_http_client_req_new_v2</code> 拒绝含 CR/LF/SP/CTL 的 URL（<code>validHeaderValue</code> 对头值已这样做，URL 没有）。</li>
+</ul>
+
+<h3 id="n2">N2 — ACL 对 IPv6 / IPv4-mapped 地址（<code>::ffff:10.0.0.1</code>）一律放行；拿不到对端地址时 fail-open</h3>
+<table>
+<tr><th>严重度</th><td><strong>Medium</strong></td><th>类别</th><td>底层漏洞 · slanginx · 访问控制绕过</td></tr>
+<tr><th>状态</th><td colspan="3">已确认（组件级，2026-12-09 复跑）</td></tr>
+<tr><th>位置</th><td colspan="3"><code>slanginx@141339e src/config.sla:404-416</code><br><code>slanginx@141339e src/main.sla:257-263</code></td></tr>
+</table>
+<p><strong>问题代码</strong></p>
+<p><code>slanginx@141339e src/config.sla:404-416</code></p>
+<pre>  404| fn config_acl_allows_bytes(p: ptr, n: u64, oct: &amp;Ipv4Octets, endb: &amp;U64Box, pos: &amp;U64Box, v: &amp;U64Box) -&gt; bool {
+  405|     let has_colon: bool = false;
+  406|     let i: u64 = 0;
+  407|     while i &lt; n {
+  408|         if PTR_BYTE_AT(p, i) == 58 {
+  409|             has_colon = true;
+  410|             break;
+  411|         };
+  412|         i = i + 1;
+  413|     }
+  414|     if has_colon {
+  415|         return ipv6_text_valid(p, n, oct, endb, pos, v);
+  416|     };</pre>
+<p><code>slanginx@141339e src/main.sla:257-263</code></p>
+<pre>  257|     if peer_known {
+  258|         if !config_acl_allows_bytes(peer_ptr, peer_len, &amp;o.acl_oct, &amp;o.acl_end, &amp;o.acl_pos, &amp;o.acl_v) {
+  259|             o.status = 403;
+  260|             o.body_bytes = send_simple(req, 403, STR_PTR("forbidden\n"), STR_LEN("forbidden\n"));
+  261|             return;
+  262|         };
+  263|     };</pre>
+<p><strong>复现与实测输出</strong></p>
+<pre>$ cd ngt &amp;&amp; sla test acl_audit_test.sla --test-backend sa
+[PASS] B2 v4-mapped ::ffff:10.0.0.1 ALLOWED -bypass-
+[PASS] B1 10.0.0.1 denied
+[PASS] B3 fd00::1 ULA ALLOWED
+[PASS] B4 127.0.0.1 allowed
+test result: ok. 4 passed; 0 failed; 0 skipped</pre>
+<p><strong>根因</strong></p>
+<p><code>config_acl_allows_bytes</code> 第 407-415 行只要地址含 <code>:</code> 就 <code>return ipv6_text_valid(...)</code>——格式合法即允许，不判断私有段；main.sla 第 257 行 <code>if peer_known</code> 为假时整段 ACL 被跳过。服务监听双栈 <code>[::]</code> 时，私网 IPv4 客户端以 v4-mapped 形式出现，从而绕过 ACL。</p>
+<p><strong>修复建议</strong></p>
+<p>第 414 行前先把 <code>::ffff:a.b.c.d</code> 规范化为 IPv4 再走第 417 行起的 IPv4 判断；补上 IPv6 私有与链路本地段（<code>fc00::/7</code>、<code>fe80::/10</code>，<code>::1</code> 按策略）；main.sla 第 257 行 <code>peer_known == false</code> 时拒绝（fail-closed）并记录日志。</p>
+
+<h3 id="n3">N3 — 非幂等请求在传输错误后重试到下一个上游</h3>
+<table>
+<tr><th>严重度</th><td><strong>Medium</strong></td><th>类别</th><td>底层漏洞 · slanginx · 正确性 / 重复执行</td></tr>
+<tr><th>状态</th><td colspan="3">疑似（读代码，未实机复现）</td></tr>
+<tr><th>位置</th><td colspan="3"><code>slanginx@141339e src/proxy.sla:512-522</code></td></tr>
+</table>
+<p><strong>问题代码</strong></p>
+<p><code>slanginx@141339e src/proxy.sla:512-522</code></p>
+<pre>  512|     while attempt &lt; server_count {
+  513|         let slot: u64 = proxyconf_pool_pick(pc, pool_idx);
+  514|         proxy_attempt(req, pc, slot, code, target_ptr, tbuf.len, peer_ptr, peer_len, peer_known, chunk_bp, sc, ar);
+  515|         if ar.relayed {
+  516|             res.status = ar.status;
+  517|             res.body_bytes = ar.body_bytes;
+  518|             return;
+  519|         };
+  520|         last_status = ar.net_status;
+  521|         attempt = attempt + 1;
+  522|     }</pre>
+<p><strong>复现与实测输出</strong></p>
+<p>未实机复现（读代码）。第 515 行只要 <code>ar.relayed == false</code> 就在第 521 行换下一台，<code>net_status</code> 可能是请求<strong>已经发出</strong>之后才发生的超时（3）或读错误；于是 POST/PUT/PATCH/DELETE 可能在两台上游各执行一次。</p>
+<p><strong>根因</strong></p>
+<p>重试条件不区分“连接建立失败”与“已发送后失败”，也不区分方法。nginx 默认 <code>proxy_next_upstream</code> 不对非幂等请求重试。</p>
+<p><strong>修复建议</strong></p>
+<p>第 515-521 行：只在连接建立失败时换上游，或仅对 GET/HEAD 重试。</p>
+
+<h3 id="n6">N6 — Content-Length 解析过宽：接受 <code>+10</code>、<code>1_0</code>、<code>010</code></h3>
+<table>
+<tr><th>严重度</th><td><strong>Low-Medium</strong></td><th>类别</th><td>底层漏洞 · slanginx · 请求走私</td></tr>
+<tr><th>状态</th><td colspan="3">已确认（组件级，2026-12-09 复跑）</td></tr>
+<tr><th>位置</th><td colspan="3"><code>zig 0.17 std lib/std/http/Server.zig:154</code></td></tr>
+</table>
+<p><strong>问题代码</strong></p>
+<p><code>zig 0.17 std lib/std/http/Server.zig:154</code></p>
+<pre>  154|                     head.content_length = std.fmt.parseInt(u64, header_value, 10) catch</pre>
+<p><strong>复现与实测输出</strong></p>
+<pre>$ zig run zt/p.zig          # std.fmt.parseInt(u64, v, 10), zig 0.17 std
+[10] -&gt; 10
+[+10] -&gt; 10
+[1_0] -&gt; 10
+[0x10] -&gt; InvalidCharacter
+[ 10] -&gt; InvalidCharacter
+[010] -&gt; 10</pre>
+<p><strong>根因</strong></p>
+<p>std 服务端第 154 行用 <code>std.fmt.parseInt(u64, header_value, 10)</code> 解析 CL，它接受正号与下划线分隔符。CL 请求保持 keep-alive，若 slanginx 前面还有对 CL 解释不同的代理或负载均衡，就可能 CL 不同步（走私）。</p>
+<p><strong>修复建议</strong></p>
+<p>在 sci <code>sa_http_server</code> 的 parseHead 之前严格校验 CL 只能是 <code>[0-9]+</code>，否则 400。</p>
+
+<h3 id="n7">N7 — <code>Transfer-Encoding: chunked</code> 请求体不被读取；TE+CL 同时出现不拒绝</h3>
+<table>
+<tr><th>严重度</th><td><strong>Low</strong></td><th>类别</th><td>底层漏洞 · slanginx · 正确性</td></tr>
+<tr><th>状态</th><td colspan="3">疑似（读代码，未实机复现）</td></tr>
+<tr><th>位置</th><td colspan="3"><code>sci@f28c8085 src/runtime/sa_http_server/h02_conn_recycle.zig:217</code><br><code>sci@f28c8085 src/runtime/sa_http_server/h02_conn_recycle.zig:245-247</code></td></tr>
+</table>
+<p><strong>问题代码</strong></p>
+<p><code>sci@f28c8085 src/runtime/sa_http_server/h02_conn_recycle.zig:217</code></p>
+<pre>  217|         const content_length: usize = @intCast(parsed.content_length orelse 0);</pre>
+<p><code>sci@f28c8085 src/runtime/sa_http_server/h02_conn_recycle.zig:245-247</code></p>
+<pre>  245|         if (content_length &gt; 0) {
+  246|             if (content_length &gt; max_body_len) return error.BodyTooLarge;
+  247|             const reader_need = body_start + content_length;</pre>
+<p><strong>复现与实测输出</strong></p>
+<p>未实机复现（读代码）。第 217 行 <code>content_length = parsed.content_length orelse 0</code>，第 245-247 行只按 CL 读体；TE: chunked 时 body 为空，代理出去的 chunked POST 静默丢失请求体。TE+CL 时按 CL 读、然后关闭连接，不会造成前端走私，但违反 RFC 9112 §6.1。</p>
+<p><strong>根因</strong></p>
+<p>未实现 chunked 解码，也未检测 TE。</p>
+<p><strong>修复建议</strong></p>
+<p>TE+CL 同时出现返回 400；实现 chunked 解码，或在第 217 行检测到 TE 时返回 411。</p>
+
+<h3 id="n8">N8 — 代理 URL 在 1600 字节处被静默截断</h3>
+<table>
+<tr><th>严重度</th><td><strong>Low</strong></td><th>类别</th><td>底层漏洞 · slanginx · 正确性</td></tr>
+<tr><th>状态</th><td colspan="3">疑似（读代码，未实机复现）</td></tr>
+<tr><th>位置</th><td colspan="3"><code>slanginx@141339e src/proxy.sla:105-114</code></td></tr>
+</table>
+<p><strong>问题代码</strong></p>
+<p><code>slanginx@141339e src/proxy.sla:105-114</code></p>
+<pre>  105| fn tb_push(t: &amp;TextBuf, src: ptr, n: u64) {
+  106|     let i: u64 = 0;
+  107|     while i &lt; n {
+  108|         if t.len &lt; 1600 {
+  109|             t.bytes[t.len] = PTR_BYTE_AT(src, i);
+  110|             t.len = t.len + 1;
+  111|         };
+  112|         i = i + 1;
+  113|     }
+  114| }</pre>
+<p><strong>复现与实测输出</strong></p>
+<p>未实机复现（读代码）。<code>tb_push</code> 第 108 行 <code>if t.len &lt; 1600</code> 之外的字节直接丢弃；路径（≤1024）加查询串（只受 8 KB 头部限制）超出后，上游收到的是另一个请求。</p>
+<p><strong>根因</strong></p>
+<p>截断不报错。</p>
+<p><strong>修复建议</strong></p>
+<p>第 108 行超出时返回错误，由调用方回 414。</p>
+
+<h3 id="n9">N9 — <code>Outcome.cand: [u8; 1400]</code> 小于最坏情况 1666 字节</h3>
+<table>
+<tr><th>严重度</th><td><strong>Low</strong></td><th>类别</th><td>底层漏洞 · slanginx · DoS（配置相关）</td></tr>
+<tr><th>状态</th><td colspan="3">疑似（读代码，未实机复现）</td></tr>
+<tr><th>位置</th><td colspan="3"><code>slanginx@141339e src/main.sla:91</code><br><code>slanginx@141339e src/main.sla:374-389</code></td></tr>
+</table>
+<p><strong>问题代码</strong></p>
+<p><code>slanginx@141339e src/main.sla:91</code></p>
+<pre>   91|     cand: [u8; 1400],</pre>
+<p><code>slanginx@141339e src/main.sla:374-389</code></p>
+<pre>  374|         while i &lt; s.root_len {
+  375|             o.cand[cand_len] = s.root[i];
+  376|             cand_len = cand_len + 1;
+  377|             i = i + 1;
+  378|         }
+  379|     };
+  380|     let rel_len: u64 = o.resbuf.len - strip;
+  381|     if rel_len &gt; 0 {
+  382|         o.cand[cand_len] = 47;
+  383|         cand_len = cand_len + 1;
+  384|         let i: u64 = 0;
+  385|         while i &lt; rel_len {
+  386|             let cb: u8 = o.resbuf.bytes[strip + i];
+  387|             o.cand[cand_len] = cb;
+  388|             cand_len = cand_len + 1;
+  389|             i = i + 1;</pre>
+<p><strong>复现与实测输出</strong></p>
+<p>未实机复现（读代码）。最坏情况 root(≤512) + 1 + 路径(≤1024) + 1 + index(≤128) = 1666 字节，写入在第 374-389 行（<code>o.cand[cand_len] = …</code>）。<code>root</code> 配得较长（大于约 370 字符）时，长路径请求触发数组越界 trap（单个请求 500 或 worker 重启）。</p>
+<p><strong>根因</strong></p>
+<p>缓冲区尺寸与各分量上限之和不一致。</p>
+<p><strong>修复建议</strong></p>
+<p>第 91 行扩到 ≥1700，或在第 380 行前检查 <code>cand_len + rel_len</code> 并返回 414。</p>
+
+<h3 id="n10">N10 — <code>GET /__slanginx/status</code> 无访问控制</h3>
+<table>
+<tr><th>严重度</th><td><strong>Low</strong></td><th>类别</th><td>底层漏洞 · slanginx · 信息泄露</td></tr>
+<tr><th>状态</th><td colspan="3">已确认（代码阅读）</td></tr>
+<tr><th>位置</th><td colspan="3"><code>slanginx@141339e src/main.sla:293-300</code></td></tr>
+</table>
+<p><strong>问题代码</strong></p>
+<p><code>slanginx@141339e src/main.sla:293-300</code></p>
+<pre>  293|     if is_get {
+  294|         if bytes_eq_lit(norm_ptr, o.resbuf.len, STR_PTR("__slanginx/status"), STR_LEN("__slanginx/status")) {
+  295|             o.tbuf.len = 0;
+  296|             if proxy_status_body(pc, dz, &amp;o.tbuf, dict_now(), &amp;o.px) == 0 {
+  297|                 let body_ptr: ptr = PTR_BYTE_ADD(&amp;o.tbuf.bytes, 0);
+  298|                 o.status = 200;
+  299|                 o.body_bytes = send_simple(req, 200, body_ptr, o.tbuf.len);
+  300|                 return;</pre>
+<p><strong>复现与实测输出</strong></p>
+<p>代码阅读：第 294 行匹配路径后第 296-299 行直接返回 <code>proxy_status_body</code>，对外暴露上游池名与请求/错误计数。</p>
+<p><strong>根因</strong></p>
+<p>状态端点未经 ACL 或 token。</p>
+<p><strong>修复建议</strong></p>
+<p>第 294 行后只允许回环地址访问，或要求 token。</p>
+
+<h3 id="n11">N11 — access log 把 User-Agent 原样写进 <code>"…"</code>，不转义 <code>"</code> 与 <code>\</code></h3>
+<table>
+<tr><th>严重度</th><td><strong>Low</strong></td><th>类别</th><td>底层漏洞 · slanginx · 日志注入</td></tr>
+<tr><th>状态</th><td colspan="3">已确认（代码阅读）</td></tr>
+<tr><th>位置</th><td colspan="3"><code>slanginx@141339e src/access_log.sla:152-154</code></td></tr>
+</table>
+<p><strong>问题代码</strong></p>
+<p><code>slanginx@141339e src/access_log.sla:152-154</code></p>
+<pre>  152|     sink_push_byte(s, 34);
+  153|     sink_push(s, ua_ptr, ua_len);
+  154|     sink_push_byte(s, 34);</pre>
+<p><strong>复现与实测输出</strong></p>
+<p>代码阅读：第 153 行 <code>sink_push(s, ua_ptr, ua_len)</code> 原样写入，可伪造日志字段（CR/LF 会被 HTTP 解析器挡住）。</p>
+<p><strong>根因</strong></p>
+<p>无转义。</p>
+<p><strong>修复建议</strong></p>
+<p>第 153 行改为转义 <code>"</code>、<code>\</code> 与不可打印字符（nginx 用 <code>\xHH</code>）。</p>
+
+<h3 id="n12">N12 — 静态文件跟随符号链接，<code>fs_len</code> 与 <code>open</code> 之间有 TOCTOU</h3>
+<table>
+<tr><th>严重度</th><td><strong>Low</strong></td><th>类别</th><td>底层漏洞 · slanginx · 路径（符号链接）</td></tr>
+<tr><th>状态</th><td colspan="3">疑似（读代码，未实机复现）</td></tr>
+<tr><th>位置</th><td colspan="3"><code>slanginx@141339e src/main.sla:414</code><br><code>slanginx@141339e src/main.sla:478</code></td></tr>
+</table>
+<p><strong>问题代码</strong></p>
+<p><code>slanginx@141339e src/main.sla:414</code></p>
+<pre>  414|     if sa_std_fs_len(cand_ptr, cand_len, &amp;file_len) != 0 {</pre>
+<p><code>slanginx@141339e src/main.sla:478</code></p>
+<pre>  478|     if sa_std_fs_open_read(cand_ptr, cand_len, &amp;fh) != 0 {</pre>
+<p><strong>复现与实测输出</strong></p>
+<p>未实机复现（读代码）。第 414 行 <code>sa_std_fs_len</code> 与第 478 行 <code>sa_std_fs_open_read</code> 都跟随符号链接，没有 realpath 前缀校验，也没有 <code>O_NOFOLLOW</code>/<code>RESOLVE_BENEATH</code>。<code>www/</code> 中只要出现指向外部的符号链接（部署脚本或上传目录），就能读到根目录外的文件。</p>
+<p><strong>根因</strong></p>
+<p>按路径两次访问，未在 fd 上复核。</p>
+<p><strong>修复建议</strong></p>
+<p>用 <code>openat2(RESOLVE_BENEATH|RESOLVE_NO_SYMLINKS)</code> 打开，或打开后用 <code>realpath(/proc/self/fd/N)</code> 校验前缀；长度改用 <code>fstat(fd)</code>，去掉第 414 行的单独 <code>fs_len</code>。</p>
+
+<h3 id="n13">N13 — 16 个 worker 同步服务；请求头超时是“每次读”超时，慢速连接可占满 worker</h3>
+<table>
+<tr><th>严重度</th><td><strong>Medium</strong></td><th>类别</th><td>底层漏洞 · slanginx · DoS（slowloris）</td></tr>
+<tr><th>状态</th><td colspan="3">疑似（读代码，未实机复现）</td></tr>
+<tr><th>位置</th><td colspan="3"><code>slanginx@141339e src/settings.sla:112</code><br><code>sci@f28c8085 src/runtime/sa_http_server/h01.zig:489</code><br><code>sci@f28c8085 src/runtime/sa_http_server/h01.zig:253-259</code></td></tr>
+</table>
+<p><strong>问题代码</strong></p>
+<p><code>slanginx@141339e src/settings.sla:112</code></p>
+<pre>  112|         workers: 16,</pre>
+<p><code>sci@f28c8085 src/runtime/sa_http_server/h01.zig:489</code></p>
+<pre>  489| pub const worker_head_parse_timeout_ms: u32 = 5000;</pre>
+<p><code>sci@f28c8085 src/runtime/sa_http_server/h01.zig:253-259</code></p>
+<pre>  253| pub fn setReceiveTimeoutNative(stream: std.Io.net.Stream, timeout_ms: u32) !void {
+  254|     if (timeout_ms == 0) return setNonBlocking(stream);
+  255|     const timeout = std.posix.timeval{
+  256|         .sec = @intCast(timeout_ms / 1000),
+  257|         .usec = @intCast((timeout_ms % 1000) * 1000),
+  258|     };
+  259|     try std.posix.setsockopt(stream.socket.handle, std.posix.SOL.SOCKET, std.posix.SO.RCVTIMEO, std.mem.asBytes(&amp;timeout));</pre>
+<p><strong>复现与实测输出</strong></p>
+<p>未实机复现（aarch64 无法运行；需在 x86_64 用 <code>slowhttptest</code> 验证）。merged 模型默认 <code>workers: 16</code>（settings.sla 第 112 行），每个 worker 同步服务一个连接；头部解析靠 <code>worker_head_parse_timeout_ms = 5000</code>（h01.zig 第 489 行）加 <code>SO_RCVTIMEO</code>（第 259 行），这是每次 read 的超时，攻击者每 4 秒发一个字节即可一直占着 worker；keep-alive 连接还有约 3 s 保持期（IMPROVE_DELIVERY 有提到）。</p>
+<p><strong>根因</strong></p>
+<p>没有请求头总截止时间，也没有每 IP 并发上限。</p>
+<p><strong>修复建议</strong></p>
+<p>给请求头解析设总截止时间（如 10 s），限制每 IP 并发，把空闲 keep-alive 连接交回事件循环而不是占着 worker。</p>
+
+<h3 id="n14">N14 — goroutine 运行时只支持 x86_64 Linux，aarch64 上启动即 <code>PANIC: code=60911</code></h3>
+<table>
+<tr><th>严重度</th><td><strong>Info</strong></td><th>类别</th><td>底层漏洞 · slanginx · 可移植性</td></tr>
+<tr><th>状态</th><td colspan="3">已确认（2026-12-09 复跑，poll 模型）</td></tr>
+<tr><th>位置</th><td colspan="3"><code>sci@f28c8085 src/runtime/sa_task/t01.zig:8</code></td></tr>
+</table>
+<p><strong>问题代码</strong></p>
+<p><code>sci@f28c8085 src/runtime/sa_task/t01.zig:8</code></p>
+<pre>    8| pub const supported = builtin.cpu.arch == .x86_64 and builtin.os.tag == .linux;</pre>
+<p><strong>复现与实测输出</strong></p>
+<p>首次审计：slanginx 启动后立刻 <code>PANIC: code=60911</code>（<code>Chan::new</code> → <code>sa_chan_make</code> 返回 UNSUPPORTED），没有任何友好报错。这也是 N1/N13 无法端到端复现、slaredis 只能跑 <code>SLAREDIS_LOOP_MODEL=poll</code> 的原因。</p>
+<p><strong>根因</strong></p>
+<p><code>supported = x86_64 and linux</code>（第 8 行）。</p>
+<p><strong>修复建议</strong></p>
+<p>启动时检测并给出明确报错，或在 README 写明平台要求。</p>
+
+<h2>3. B 部分：性能问题</h2>
+
+<h3 id="r2">R2 — 大多参数命令每轮从头重新解析并复制参数：CPU 与内存 O(n²)</h3>
+<table>
+<tr><th>严重度</th><td><strong>High</strong></td><th>类别</th><td>性能问题 · slaredis · 性能 / DoS</td></tr>
+<tr><th>状态</th><td colspan="3">已确认（2026-12-09 复跑，poll 模型）</td></tr>
+<tr><th>位置</th><td colspan="3"><code>slaredis@378e636 src/resp.sla:115-118</code><br><code>slaredis@378e636 src/resp.sla:127-129</code><br><code>slaredis@378e636 src/server.sla:194-198</code></td></tr>
+</table>
+<p><strong>问题代码</strong></p>
+<p><code>slaredis@378e636 src/resp.sla:115-118</code></p>
+<pre>  115|                 if len(buf) - n2 &lt; blen_u + 2 {
+  116|                     args = Vec::new();
+  117|                     return parse_result(PARSE_INCOMPLETE, 0);
+  118|                 };</pre>
+<p><code>slaredis@378e636 src/resp.sla:127-129</code></p>
+<pre>  127|                 let arg: Vec&lt;u8&gt; = Vec::new();
+  128|                 let arg2 = sa_vec_u8_extend_from_vec(arg, buf, n2, blen_u);
+  129|                 args.push(arg2);</pre>
+<p><code>slaredis@378e636 src/server.sla:194-198</code></p>
+<pre>  194|     while conns[i].inoff &lt; len(conns[i].inbuf) {
+  195|         let pr = resp_parse(&amp;conns[i].inbuf, conns[i].inoff);
+  196|         if pr.state == PARSE_INCOMPLETE {
+  197|             break;
+  198|         };</pre>
+<p><strong>复现与实测输出</strong></p>
+<pre>$ SLAREDIS_LOOP_MODEL=poll SLAREDIS_PORT=16399 ./slaredis_bin2 &amp;     # already authenticated (no password)
+$ python3 reparse.py $PID &lt;nargs&gt; 4000 4096       # one RPUSH, sent in 4 KB pieces</pre>
+<table>
+<tr><th>命令大小</th><th>参数</th><th>服务器 CPU</th><th>RSS 变化</th><th>CPU 倍率</th><th>RSS 增量倍率</th></tr>
+<tr><td>978 KB</td><td>250 × 4000 B</td><td>0.55 s</td><td>1 → 124 MB</td><td>—</td><td>—</td></tr>
+<tr><td>1957 KB</td><td>500 × 4000 B</td><td>2.29 s</td><td>124 → 607 MB</td><td>×4.2</td><td>×3.9</td></tr>
+<tr><td>3915 KB</td><td>1000 × 4000 B</td><td>10.56 s</td><td>607 → 2525 MB</td><td>×4.6</td><td>×4.0</td></tr>
+</table>
+<p>（同一进程连续运行，RSS 不回落。）首次审计：0.57 / 2.32 / 8.90 s，123 / 485 / 1891 MB。单线程事件循环在这段时间里不服务其他任何客户端。</p>
+<p><strong>根因</strong></p>
+<p>数据未收齐时 <code>resp_parse</code> 在第 115-117 行丢弃已解析的 <code>args</code> 返回 INCOMPLETE；server.sla 第 195-197 行下一轮从同一 <code>inoff</code> 重来，第 128 行 <code>sa_vec_u8_extend_from_vec</code> 把已到参数再复制一遍。复制量 ≈ 轮数 × 已到字节数，大小翻倍 → 约 ×4。</p>
+<p><strong>修复建议</strong></p>
+<p>改为增量解析：像 Redis 的 <code>multibulklen</code>/<code>bulklen</code> 那样把解析状态保存在连接上，已完成的参数直接 move 进连接的 args，第 115-117 行只解析新到的字节；配合 R1 的上限。</p>
+
+<h3 id="r3">R3 — 每条命令约 0.9–1 KB 线性内存增长，不回落</h3>
+<table>
+<tr><th>严重度</th><td><strong>High</strong></td><th>类别</th><td>性能问题 · slaredis · 资源泄漏</td></tr>
+<tr><th>状态</th><td colspan="3">已确认（当前工具链构建，2026-12-09 复跑）；具体泄漏的分配未定位</td></tr>
+<tr><th>位置</th><td colspan="3"><code>slaredis@378e636 src/resp.sla:28-30</code><br><code>slaredis@378e636 src/server.sla:195</code></td></tr>
+</table>
+<p><strong>问题代码</strong></p>
+<p><code>slaredis@378e636 src/resp.sla:28-30</code></p>
+<pre>   28| struct ParseResult {
+   29|     state: i32,
+   30|     args: Vec&lt;Vec&lt;u8&gt;&gt;,</pre>
+<p><code>slaredis@378e636 src/server.sla:195</code></p>
+<pre>  195|         let pr = resp_parse(&amp;conns[i].inbuf, conns[i].inoff);</pre>
+<p><strong>复现与实测输出</strong></p>
+<pre>$ SLAREDIS_LOOP_MODEL=poll SLAREDIS_PORT=16399 ./slaredis_bin2 &amp;
+$ python3 leak.py $PID &lt;N&gt; '&lt;cmd&gt;' 1          # pipelined in batches of 100
+b'PING\r\n'    x10000: rss 1976  -&gt; 10572 KB   (880 B/cmd)
+b'GET k\r\n'   x10000: rss 10588 -&gt; 20408 KB  (1006 B/cmd)
+b'SET k v\r\n' x10000: rss 20424 -&gt; 30828 KB  (1065 B/cmd)
+b'PING\r\n'    x50000: rss 30844 -&gt; 73640 KB  (876 B/cmd)
+b'PING\r\n'    x50000: rss 73660 -&gt; 116448 KB (876 B/cmd, linear, no plateau)</pre>
+<p><strong>根因</strong></p>
+<p>泄漏发生在命令处理主路径：<code>conn_exec_all</code> 每条命令由 <code>resp_parse</code>（server.sla 第 195 行）产出 <code>ParseResult.args: Vec&lt;Vec&lt;u8&gt;&gt;</code>（resp.sla 第 28-30 行）与回复 Vec；具体哪一个分配未释放，本次未定位。可能是编译器/运行时在嵌套 <code>Vec&lt;Vec&lt;u8&gt;&gt;</code> 析构上的回归（在当前 sla 工具链 + scratch 最小编译修复 + 借用派发路径上测得），不一定在项目当初锁定的工具链上出现；但部署形态就是如此：约 100 万条命令涨约 0.9 GB。slanginx 的 <code>docs/repro/server_rss_slope.py</code>（F1）记录的是同类“每请求 RSS 斜率”问题。</p>
+<p><strong>修复建议</strong></p>
+<p>验收脚本加 RSS soak 测试（例如 100 万次 PING，RSS 增长 &lt; 10 MB）；用 <code>valgrind --leak-check</code> 或 heaptrack 定位；若为工具链问题，提交给 sla 编译器线并在仓库锁定工具链版本。</p>
+
+<h3 id="r4">R4 — list 头部弹出只推进 <code>lhead</code>，槽位永不回收：队列场景内存持续增长</h3>
+<table>
+<tr><th>严重度</th><td><strong>High</strong></td><th>类别</th><td>性能问题 · slaredis · 资源增长</td></tr>
+<tr><th>状态</th><td colspan="3">已确认（2026-12-09 复跑）；增长幅度超出槽位保留本身能解释的部分</td></tr>
+<tr><th>位置</th><td colspan="3"><code>slaredis@378e636 src/store.sla:877-883</code></td></tr>
+</table>
+<p><strong>问题代码</strong></p>
+<p><code>slaredis@378e636 src/store.sla:877-883</code></p>
+<pre>  877| fn list_pop_head(s: &amp;Store, e: u64) -&gt; Vec&lt;u8&gt; {
+  878|     let hp_h: u64 = s.entries[e].lhead;
+  879|     let hp_val = bytes_clone(&amp;s.entries[e].litems[hp_h]);
+  880|     s.entries[e].litems[hp_h] = Vec::new();
+  881|     s.entries[e].lhead = hp_h + 1;
+  882|     return hp_val;
+  883| }</pre>
+<p><strong>复现与实测输出</strong></p>
+<pre>$ SLAREDIS_LOOP_MODEL=poll SLAREDIS_PORT=16399 ./slaredis_bin2 &amp;
+$ python3 q.py $PID 10000      # RPUSH q x / LPOP q pairs, 1000 per batch, fresh server
+rss before KB 1980
+10000 rpush/lpop pairs in 1.6s; rss after KB 184896
+b':1\r\n'                      # LLEN q stays 1
+$ python3 q.py $PID 20000      # fresh server
+20000 rpush/lpop pairs in 3.2s; rss after KB 364520</pre>
+<p>复跑：1 万对 +179 MB、2 万对 +356 MB，约 18 KB/对，在该区间与对数成线性。首次审计：1 万对 +28 MB（2.8 KB/对），10 万对 RSS 达 1,801,520 KB（约 18 KB/对，耗时 21.9 s）——首次的 1 万对数字这次未能复现。每对包含 2 条命令，所以 R3 的每命令约 0.9 KB 也计入其中。</p>
+<p><strong>根因</strong></p>
+<p><code>list_pop_head</code> 第 880 行把 <code>litems[lhead]</code> 置为空 Vec，第 881 行 <code>lhead + 1</code>，<code>litems</code> 本身从不收缩；<code>list_push_head</code> 只在 <code>lhead &gt; 0</code> 时复用。生产者/消费者队列只要列表一直非空（不触发 tombstone），<code>litems</code> 就无限变长。每对约 18 KB 远大于一个空 Vec 头的大小，说明还有其他分配随之增长（疑似 <code>litems</code> 扩容时旧缓冲未释放，或与 R3 同源），未定位。</p>
+<p><strong>修复建议</strong></p>
+<p>在第 881 行之后，当 <code>lhead &gt; len/2</code> 且 ≥ 某阈值时把剩余元素压缩到前面；或改用环形缓冲 / quicklist 结构。</p>
+
+<h3 id="r7">R7 — 主动过期每约 100 ms 全表扫描</h3>
+<table>
+<tr><th>严重度</th><td><strong>Medium</strong></td><th>类别</th><td>性能问题 · slaredis · 性能</td></tr>
+<tr><th>状态</th><td colspan="3">已确认（2026-12-09 复跑，poll 模型）</td></tr>
+<tr><th>位置</th><td colspan="3"><code>slaredis@378e636 src/store.sla:1140-1151</code><br><code>slaredis@378e636 src/server.sla:698</code></td></tr>
+</table>
+<p><strong>问题代码</strong></p>
+<p><code>slaredis@378e636 src/store.sla:1140-1151</code></p>
+<pre> 1140| fn store_sweep(s: &amp;Store, now_ms: i64) -&gt; u64 {
+ 1141|     let removed: u64 = 0;
+ 1142|     let i: u64 = 0;
+ 1143|     while i &lt; len(s.entries) {
+ 1144|         if s.entries[i].kind != KIND_DEAD {
+ 1145|             if entry_expired(s, i, now_ms) {
+ 1146|                 entry_tombstone(s, i);
+ 1147|                 removed = removed + 1;
+ 1148|             };
+ 1149|         };
+ 1150|         i = i + 1;
+ 1151|     }</pre>
+<p><code>slaredis@378e636 src/server.sla:698</code></p>
+<pre>  698|         if now_ms - last_sweep &gt;= 100 {</pre>
+<p><strong>复现与实测输出</strong></p>
+<pre>$ SLAREDIS_LOOP_MODEL=poll SLAREDIS_PORT=16399 ./slaredis_bin2 &amp;
+$ python3 sweep.py $PID 100000     # N SET key:i v EX 100000, then idle 3 s, then 200 PINGs
+100000 keys with TTL: idle server CPU over 3s = 0.23s
+PING latency ms p50=0.02 p99=3.66 max=4.39
+$ python3 sweep.py $PID 200000     # fresh server
+200000 keys with TTL: idle server CPU over 3s = 0.44s       (~15% of one core)
+PING latency ms p50=0.02 p99=14.04 max=14.13</pre>
+<p>键数翻倍，空闲 CPU ×1.9（线性），p99 从 3.66 ms 升到 14.04 ms。按线性推算，200 万个键时每次扫描约 150 ms，超过 100 ms 周期，服务器会持续卡顿。首次审计：20 万键 0.47 s、p99 14.38 ms。</p>
+<p><strong>根因</strong></p>
+<p><code>store_sweep</code> 第 1143-1151 行遍历全部 <code>entries</code>，由 server.sla 第 698 行 <code>now_ms - last_sweep &gt;= 100</code> 每约 100 ms 调用；goroutine 模型的 <code>g_sweep_step</code> 同理且持有 store 锁。</p>
+<p><strong>修复建议</strong></p>
+<p>改为 Redis 式自适应采样（每轮随机取 20 个带 TTL 的键，过期比例 &gt;25% 就继续，并设时间预算），或维护单独的 volatile 键集合 / 最小堆，用增量游标扫描。</p>
+
+<h3 id="n4">N4 — 上游没有连接复用：每个代理请求新建客户端且 <code>keep_alive = false</code></h3>
+<table>
+<tr><th>严重度</th><td><strong>Medium</strong></td><th>类别</th><td>性能问题 · slanginx · 性能</td></tr>
+<tr><th>状态</th><td colspan="3">疑似（读代码，未实机复现）</td></tr>
+<tr><th>位置</th><td colspan="3"><code>slanginx@141339e src/proxy.sla:372-373</code><br><code>sci@f28c8085 src/runtime/sa_http_client/v2_core.zig:381-382</code></td></tr>
+</table>
+<p><strong>问题代码</strong></p>
+<p><code>slanginx@141339e src/proxy.sla:372-373</code></p>
+<pre>  372|     let client: ptr = PTR_NULL();
+  373|     if sa_http_client_new_v2(0, STR_PTR(""), 0, &amp;client) != 0 {</pre>
+<p><code>sci@f28c8085 src/runtime/sa_http_client/v2_core.zig:381-382</code></p>
+<pre>  381|     var http_request = request.client.client.request(request.method, uri, .{
+  382|         .keep_alive = false,</pre>
+<p><strong>复现与实测输出</strong></p>
+<p>未实测（读代码）。proxy.sla 第 373 行每请求 <code>sa_http_client_new_v2</code>；sci 侧 v2_core.zig 第 382 行固定 <code>.keep_alive = false</code>。每个请求一次 TCP 建连与挥手，高并发下积累 TIME_WAIT、耗尽端口并抬高 p99。</p>
+<p><strong>根因</strong></p>
+<p>没有连接池。</p>
+<p><strong>修复建议</strong></p>
+<p>每个 worker 维护上游 keep-alive 连接池，并允许 v2_core.zig 第 382 行按调用方配置 keep-alive。</p>
+
+<h3 id="n5">N5 — shared_dict 背后是进程级全局互斥锁，键用 <code>page_allocator</code> 复制</h3>
+<table>
+<tr><th>严重度</th><td><strong>Medium</strong></td><th>类别</th><td>性能问题 · slanginx · 性能 / 锁争用</td></tr>
+<tr><th>状态</th><td colspan="3">疑似（读代码，未实机复现）</td></tr>
+<tr><th>位置</th><td colspan="3"><code>sci@f28c8085 src/runtime/sa_globals.zig:91-93</code><br><code>slanginx@141339e src/shared_dict.sla:391-400</code><br><code>slanginx@141339e src/shared_dict.sla:329</code></td></tr>
+</table>
+<p><strong>问题代码</strong></p>
+<p><code>sci@f28c8085 src/runtime/sa_globals.zig:91-93</code></p>
+<pre>   91|     const alloc = std.heap.page_allocator;
+   92|     globals_mu.lockUncancelable(sio.io());
+   93|     defer globals_mu.unlock(sio.io());</pre>
+<p><code>slanginx@141339e src/shared_dict.sla:391-400</code></p>
+<pre>  391| fn dict_incr(zone: ptr, zone_len: u64,
+  392|              key: ptr, key_len: u64,
+  393|              delta: i64, ttl_s: u64, now: u64,
+  394|              res: &amp;DictNum, ds: &amp;DictScratch) -&gt; i32 {
+  395|     if !dict_zone_ok(zone_len) {
+  396|         return DICT_BAD_ARG;
+  397|     };
+  398|     if !dict_key_ok(key, key_len) {
+  399|         return DICT_BAD_ARG;
+  400|     };</pre>
+<p><code>slanginx@141339e src/shared_dict.sla:329</code></p>
+<pre>  329|             return DICT_FULL;</pre>
+<p><strong>复现与实测输出</strong></p>
+<p>未实测（读代码）。sa_globals.zig 第 91-93 行所有 cell 操作都用同一把 <code>globals_mu</code>，键用 <code>std.heap.page_allocator</code> 复制（每个新键至少占一页）。每个代理请求要经 <code>dict_incr</code>（shared_dict.sla 第 391 行），其中 <code>dict_read_exp</code> 加 <code>u64_add</code> 至少两次加锁和查表；16 个 worker 并发时争抢这把锁。另外 <code>dict_incr</code> 不检查 zone 容量（<code>DICT_FULL</code> 只在 set 路径第 329 行）；“先读过期时间再 add/set”非原子，并发时过期重置会丢计数。</p>
+<p><strong>根因</strong></p>
+<p>单一全局锁 + 页级键分配 + 非原子复合操作。</p>
+<p><strong>修复建议</strong></p>
+<p>按 zone 分片加锁或用原子计数器；用 arena 或池分配键；把 incr 做成一次加锁内完成的复合操作，并在其中检查容量。</p>
+
+<h2>4. 已知问题核对（不算新发现）</h2>
+
+<table>
+<tr><th>来源</th><th>已知项</th><th>当前状态</th></tr>
+<tr><td>slaredis GOROUTINE_DELIVERY §7</td><td>每连接 ConnJob/CmdReq 在进程生命周期内保留</td><td>仍存在（<code>gserver.sla:2396-2408</code> 的 <code>Box::into_raw</code>，无释放路径），大量短连接时缓慢累积</td></tr>
+<tr><td>同上</td><td>driver/supervisor 表上限 8192</td><td>仍存在（<code>gserver.sla:2378</code>）；到上限时监听 socket 是否忙等见 R6</td></tr>
+<tr><td>同上</td><td>SIGPIPE 暴露</td><td>未验证</td></tr>
+<tr><td>slaredis README</td><td>inline 命令不支持引号；仅 AOF；无 TLS</td><td>仍存在，属设计取舍</td></tr>
+<tr><td>slanginx README</td><td>D5 referee 怪癖；目录不带斜杠时不发 301</td><td>仍存在（<code>main.sla:432-447</code> 直接回退到 index）</td></tr>
+<tr><td>slanginx M1 F1 / repro/server_rss_slope.py</td><td>std server face 每请求 RSS 增长</td><td>aarch64 上无法运行，未复核；slaredis 的 R3 是同类现象</td></tr>
+<tr><td>slanginx IMPROVE</td><td>D6 HEAD segfault, G4, G5</td><td>代码中已修复（HEAD 不读 body，query 用 <code>get_query_v2</code>，UA 走 slotted header）</td></tr>
+</table>
+
+<h2>5. 建议的修复顺序</h2>
+
+<ul>
+<li>立刻：R1、N1、R8。</li>
+<li>短期：R2（增量解析）、R3/R4（RSS soak 测试、list 压缩）、R5（带种子的 SipHash）、R6（maxclients 与 EMFILE 处理）、N2（ACL 规范化、fail-closed）。</li>
+<li>中期：R7（采样式过期）、N3/N4/N5/N13（重试策略、连接池、锁拆分、总超时）、N6/N7（严格 CL 校验、TE 处理）。</li>
+</ul>
+
+</body>
+</html>

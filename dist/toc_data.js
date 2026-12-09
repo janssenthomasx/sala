@@ -1214,5 +1214,36 @@ var TOC = [
     "c": []
    }
   ]
+ },
+ {
+  "t": "Security and Performance Audit (2026-12)",
+  "f": null,
+  "c": [
+   {
+    "t": "Audit Overview and Top Findings",
+    "f": "content/26_security_audit/01_overview.html",
+    "c": []
+   },
+   {
+    "t": "sci: Compiler, Referee and Toolchain",
+    "f": "content/26_security_audit/02_sci_compiler.html",
+    "c": []
+   },
+   {
+    "t": "sci: Runtime and Standard Library",
+    "f": "content/26_security_audit/03_sci_runtime.html",
+    "c": []
+   },
+   {
+    "t": "sla Compiler",
+    "f": "content/26_security_audit/04_sla.html",
+    "c": []
+   },
+   {
+    "t": "slaredis and slanginx",
+    "f": "content/26_security_audit/05_slaredis_slanginx.html",
+    "c": []
+   }
+  ]
  }
 ];

@@ -1,0 +1,634 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>sci: Runtime and Standard Library</title>
+<link rel="stylesheet" href="../../assets/help.css">
+</head>
+<body class="topic">
+<div class="topic-header">Security and Performance Audit (2026-12) &gt; sci: Runtime and Standard Library</div>
+<h1>sci: Runtime and Standard Library</h1>
+
+<p>Repository <code>sci</code> at <code>f28c8085</code>. Scope: <code>src/runtime/</code> (Zig/C runtime, networking/WS/HTTP, permission policy, handle registry), <code>sa_std/</code> (HashMap, Arc, Mutex and other .sa library code), and the JS backend's policy shims (shallow read). The compiler frontend and Referee are on the previous page. Method: code reading; C harnesses linked directly against <code>zig-out/lib/libsa_std.so</code> (ICU symbols stubbed; built with <code>gcc X.c icu_stub.c -rdynamic -L sci/zig-out/lib -lsa_std -Wl,-rpath,sci/zig-out/lib</code>); Zig unit tests (using a copy of <code>sa_net_primitives.zig</code> byte-identical to the repository file); Python equivalence models. Line numbers were checked against the current source and repro output is from the 2026-12-09 re-run. The repository was not modified.</p>
+
+<h2>1. Summary</h2>
+
+<p>Background: “gas metering” and “capability masks” exist only at compile time (instruction_count / Referee); nothing enforces them at run time. The only runtime permission boundary is <code>sa_policy</code> (the <code>SA_POLICY_*</code> environment variables), so the permission findings all revolve around it. Most urgent are RT-01/RT-02 (the permission system is largely bypassable) and RT-03 (remotely triggerable WS length overflow), followed by the Arc weak-upgrade race (RT-04/05) and the HashMap DoS surface (RT-06/07).</p>
+
+<p><strong>A. Low-level vulnerabilities</strong></p>
+
+<table>
+<tr><th>ID</th><th>Severity</th><th>Status</th><th>Category</th><th>Summary</th></tr>
+<tr><td><a href="#rt-01">RT-01</a></td><td>Critical</td><td>Confirmed</td><td>Permission bypass</td><td>Most fs/net/dlopen/process exports never call <code>policyAllows</code>; under deny-all a program can still read/write files, dlopen and bind UDP</td></tr>
+<tr><td><a href="#rt-02">RT-02</a></td><td>High</td><td>Confirmed</td><td>Permission bypass / path traversal</td><td>The fs allow-list matches raw string prefixes: <code>/tmp/sb/../../etc/hostname</code> passes <code>/tmp/sb</code></td></tr>
+<tr><td><a href="#rt-03">RT-03</a></td><td>High</td><td>Confirmed</td><td>Integer overflow → remote DoS / OOB</td><td><code>parseWsFrame</code> adds <code>idx + payload_len</code> unchecked; a 64-bit length field wraps it</td></tr>
+<tr><td><a href="#rt-04">RT-04</a></td><td>High</td><td>Suspected</td><td>Race / use-after-free</td><td><code>ARC_WEAK_UPGRADE</code> loads then <code>rmw_add</code>s instead of a CAS loop</td></tr>
+<tr><td><a href="#rt-05">RT-05</a></td><td>High</td><td>Suspected</td><td>Aliasing / data race</td><td><code>ARC_MAKE_MUT</code> neither checks uniqueness nor clones; <code>ARC_TRY_UNWRAP</code> only loads; <code>ARC_DECREMENT_STRONG_COUNT</code> never frees at 0</td></tr>
+<tr><td><a href="#rt-06">RT-06</a></td><td>Medium</td><td>Confirmed</td><td>HashDoS</td><td>HashMap string keys: FNV-1a, default seed 0, weak xor-fold, low bits + linear probing</td></tr>
+<tr><td><a href="#rt-07">RT-07</a></td><td>Medium</td><td>Confirmed</td><td>Unbounded memory growth</td><td>Tombstones count toward growth and growth always doubles: with put/del churn at len≈1, cap still doubles forever</td></tr>
+<tr><td><a href="#rt-08">RT-08</a></td><td>Medium</td><td>Confirmed</td><td>Handle reuse / confusion (logical UAF)</td><td>Handles take the lowest free slot with no generation; a closed handle immediately aliases the next resource</td></tr>
+<tr><td><a href="#rt-09">RT-09</a></td><td>Medium</td><td>Suspected</td><td>fd-reuse race</td><td>readHandle/writeHandle fetch the fd under the lock and use it after unlocking</td></tr>
+<tr><td><a href="#rt-10">RT-10</a></td><td>Medium</td><td>Confirmed</td><td>Logic bug / DoS</td><td><code>sa_std_read</code> on a buffer handle always copies from offset 0 and never reaches EOF</td></tr>
+<tr><td><a href="#rt-11">RT-11</a></td><td>Medium</td><td>Confirmed</td><td>URL parser confusion (SSRF allow-list bypass)</td><td><code>parseUrlParts</code> ignores <code>?</code>/<code>#</code>: <code>http://good.com#@evil.com/</code> parses as host=evil.com</td></tr>
+<tr><td><a href="#rt-16">RT-16</a></td><td>Low</td><td>Suspected</td><td>Unsafe API</td><td><code>sa_b64dec_simd</code> takes no output capacity</td></tr>
+<tr><td><a href="#rt-17">RT-17</a></td><td>Low</td><td>Confirmed</td><td>Unsafe default (fail-open)</td><td>With no SA_POLICY_* set, everything is allowed</td></tr>
+</table>
+
+<p><strong>B. Performance issues</strong></p>
+
+<table>
+<tr><th>ID</th><th>Severity</th><th>Status</th><th>Category</th><th>Summary</th></tr>
+<tr><td><a href="#rt-12">RT-12</a></td><td>Medium</td><td>Suspected</td><td>Performance / fairness</td><td>Mutex is xchg + <code>sa_time_sleep_ns</code> per retry; no futex, unfair; unlock does not check the owner</td></tr>
+<tr><td><a href="#rt-13">RT-13</a></td><td>Low</td><td>Suspected</td><td>Performance / global lock</td><td>Global registry lock busy-waits with <code>tryLock + yield</code>; registration scans linearly; all I/O shares one lock</td></tr>
+<tr><td><a href="#rt-14">RT-14</a></td><td>Low</td><td>Suspected</td><td>Performance / quadratic parsing</td><td>WS v2 shifts the remaining buffer after every frame; HTTP head parsing rescans for <code>\r\n\r\n</code> from the start on every fill</td></tr>
+<tr><td><a href="#rt-15">RT-15</a></td><td>Low</td><td>Suspected</td><td>Performance / redundant copies</td><td>Reading a WS frame allocates the whole frame, then allocates and copies the payload again</td></tr>
+</table>
+
+<h2>2. Part A: Low-level vulnerabilities (memory safety, soundness, injection, DoS, permission bypass)</h2>
+
+<h3 id="rt-01">RT-01 — Most fs/net/dlopen/process exports never call <code>policyAllows</code>; under deny-all a program can still read/write files, dlopen and bind UDP</h3>
+<table>
+<tr><th>Severity</th><td><strong>Critical</strong></td><th>Category</th><td>Low-level vulnerability · Permission bypass</td></tr>
+<tr><th>Status</th><td colspan="3">Confirmed (re-run 2026-12-09)</td></tr>
+<tr><th>Location</th><td colspan="3"><code>sci@f28c8085 src/runtime/sa_std/std_fs.zig:41</code><br><code>sci@f28c8085 src/runtime/sa_std/fs.zig:94-98</code><br><code>sci@f28c8085 src/runtime/sa_std/fs.zig:232-237</code><br><code>sci@f28c8085 src/runtime/sa_std/dlopen.zig:40-45</code><br><code>sci@f28c8085 src/runtime/sa_std/std_net_udp.zig:120-126</code></td></tr>
+</table>
+<p>Per-file counts of <code>grep -c 'export fn'</code> vs <code>grep -c policyAllows</code> (re-checked 2026-12-09):</p>
+<table>
+<tr><th>File (src/runtime/sa_std/)</th><th>Exports</th><th>policy calls</th></tr>
+<tr><td>fs.zig</td><td>55</td><td>0</td></tr>
+<tr><td>fs_meta.zig</td><td>39</td><td>0</td></tr>
+<tr><td>net.zig</td><td>61</td><td>0</td></tr>
+<tr><td>std_net_udp.zig</td><td>21</td><td>0</td></tr>
+<tr><td>std_net_unix.zig</td><td>20</td><td>0</td></tr>
+<tr><td>std_process.zig</td><td>35</td><td>0</td></tr>
+<tr><td>std_process_spawn.zig</td><td>15</td><td>0</td></tr>
+<tr><td>dlopen.zig</td><td>3</td><td>0</td></tr>
+<tr><td>std_fs.zig</td><td>27</td><td>3</td></tr>
+</table>
+<p>The standard library itself uses these ungated entry points: <code>sa_std/io/file/fs.sa:185</code> calls <code>@sa_fs_write_file</code> and <code>sa_std/net/dns/dns.sla:665</code> calls <code>sa_std_net_udp_bind</code>.</p>
+<p><strong>Offending code</strong></p>
+<p><code>sci@f28c8085 src/runtime/sa_std/std_fs.zig:41</code></p>
+<pre>   41|     if (!policyAllows(.{ .fs = .{ .path = path, .write = false } })) return finish(SA_STD_ERR_PERMISSION_DENIED);</pre>
+<p><code>sci@f28c8085 src/runtime/sa_std/fs.zig:94-98</code></p>
+<pre>   94| pub export fn sa_fs_file_open(path_ptr: ?[*]const u8, path_len: u64, flags: u32) i32 {
+   95|     const path = pathBytes(path_ptr, path_len) catch |err| return finishErr(err);
+   96|     const file = saFsOpenFile(path, flags, 0o666, 0) catch |err| return finishErr(err);
+   97|     const handle = registerResource(.{ .file = file }) catch |err| return finishErr(err);
+   98|     return @as(i32, @intCast(handle));</pre>
+<p><code>sci@f28c8085 src/runtime/sa_std/fs.zig:232-237</code></p>
+<pre>  232| pub export fn sa_fs_write_file(path_ptr: ?[*]const u8, path_len: u64, buf: ?[*]const u8, len: u64) i32 {
+  233|     const path = pathBytes(path_ptr, path_len) catch |err| return finishErr(err);
+  234|     const bytes = constBytes(buf, len) catch |err| return finishErr(err);
+  235|     const file = sio.cwd().createFile(path, .{ .read = true, .truncate = true }) catch |err| return finishErr(err);
+  236|     defer file.close();
+  237|     file.writeAll(bytes) catch |err| return finishErr(err);</pre>
+<p><code>sci@f28c8085 src/runtime/sa_std/dlopen.zig:40-45</code></p>
+<pre>   40| pub export fn sa_dl_open(path_ptr: ?[*]const u8, path_len: u64, out_handle: ?*u64) i32 {
+   41|     const handle_ptr = out_handle orelse return finish(SA_STD_ERR_INVALID_ARGUMENT);
+   42|     handle_ptr.* = 0;
+   43|     // wasm32-wasi has no dlopen; comptime guard keeps std.DynLib refs out of wasm build.
+   44|     if (comptime builtin.cpu.arch.isWasm()) return finish(SA_STD_ERR_UNSUPPORTED);
+   45|     if (builtin.os.tag != .linux) return finish(SA_STD_ERR_UNSUPPORTED);</pre>
+<p><code>sci@f28c8085 src/runtime/sa_std/std_net_udp.zig:120-126</code></p>
+<pre>  120| pub export fn sa_std_net_udp_bind(host_ptr: ?[*]const u8, host_len: u64, port: u32, out_handle: ?*u64) i32 {
+  121|     if (comptime is_wasm) return finish(SA_STD_ERR_UNSUPPORTED);
+  122|     const handle_ptr = out_handle orelse return finish(SA_STD_ERR_INVALID_ARGUMENT);
+  123|     handle_ptr.* = 0;
+  124|     const host = hostBytes(host_ptr, host_len) catch |err| return finishErr(err);
+  125|     const port16 = portFromU32(port) catch |err| return finishErr(err);
+  126|     const address = resolveFirstAddressFromParts(host, port16) catch |err| return finishErr(err);</pre>
+<p><strong>Repro and observed output</strong></p>
+<pre>$ gcc policy_bypass.c icu_stub.c -rdynamic -L sci/zig-out/lib -lsa_std -Wl,-rpath,sci/zig-out/lib
+$ SA_POLICY_JSON='{"permissions":{"fs":{"mode":"deny"},"run":{"mode":"deny"},"net":{"mode":"deny"}}}' ./policy_bypass
+gated   sa_std_fs_open_read(/etc/hostname)  rc=10        # 10 = PERMISSION_DENIED
+gated   sa_std_fs_open_write(/tmp/sa_policy_bypass.txt) rc=10
+UNGATED sa_fs_file_open(/etc/hostname)      rc=4 (&gt;0 = handle)
+UNGATED sa_fs_write_file(/tmp/sa_policy_bypass.txt)  rc=0
+UNGATED sa_dl_open(libc.so.6) rc=0
+$ cat /tmp/sa_policy_bypass.txt
+pwned
+$ SA_POLICY_JSON='{"permissions":{"net":{"mode":"deny"}}}' ./policy2
+gated   tcp_connect rc=10
+UNGATED udp_bind    rc=0 handle=4</pre>
+<p><strong>Root cause</strong></p>
+<p>The gate lives in only a handful of exports (open_read/open_write at <code>std_fs.zig:41/53</code>, connect in <code>std_net_tcp.zig</code>, <code>spawn.zig</code>, <code>env.zig</code>, <code>time.zig</code>, <code>math.zig</code>). <code>sa_fs_file_open</code> (<code>fs.zig:94-98</code>) calls <code>saFsOpenFile</code> and registers a handle directly, <code>fs.zig:232-237</code> does <code>createFile</code> + <code>writeAll</code>, and <code>dlopen.zig:40-45</code> and <code>std_net_udp.zig:120-126</code> have no gate either. Ungated dlopen means arbitrary native code can be loaded, which voids the sandbox entirely.</p>
+<p><strong>Suggested fix</strong></p>
+<p>Move the check down into the lowest acquisition primitives (openat/socket/connect/bind/sendto/execve/dlopen/unlink/rename/mkdir/stat) — e.g. add <code>policyAllows</code> after the path is obtained at <code>fs.zig:95</code>, after <code>dlopen.zig:45</code>, and after address resolution at <code>std_net_udp.zig:126</code>. Add a CI lint: every <code>export fn</code> taking a path/host must pass the gate. Classify dlopen and <code>*_from_raw_fd</code> imports as <code>ffi</code>/<code>run</code>, default deny. The JS backend (<code>emit_js</code>) calls <code>__sa_policy_fs</code> from only a few shims and needs the same audit.</p>
+
+<h3 id="rt-02">RT-02 — The fs allow-list matches raw string prefixes: <code>/tmp/sb/../../etc/hostname</code> passes <code>/tmp/sb</code></h3>
+<table>
+<tr><th>Severity</th><td><strong>High</strong></td><th>Category</th><td>Low-level vulnerability · Permission bypass / path traversal</td></tr>
+<tr><th>Status</th><td colspan="3">Confirmed (re-run 2026-12-09)</td></tr>
+<tr><th>Location</th><td colspan="3"><code>sci@f28c8085 src/runtime/sa_policy.zig:243-250</code><br><code>sci@f28c8085 src/emit_js/runtime_policy.zig:119-126</code></td></tr>
+</table>
+<p><strong>Offending code</strong></p>
+<p><code>sci@f28c8085 src/runtime/sa_policy.zig:243-250</code></p>
+<pre>  243| pub fn fsListAllows(list: []const []const u8, path: []const u8) bool {
+  244|     for (list) |entry| {
+  245|         const prefix = std.mem.trimEnd(u8, entry, "/");
+  246|         if (std.mem.eql(u8, path, prefix)) return true;
+  247|         if (std.mem.startsWith(u8, path, prefix) and path.len &gt; prefix.len and path[prefix.len] == '/') return true;
+  248|     }
+  249|     return false;
+  250| }</pre>
+<p><code>sci@f28c8085 src/emit_js/runtime_policy.zig:119-126</code></p>
+<pre>  119|     \\  function fsListAllows(list, path) {
+  120|     \\    for (let entry of list) {
+  121|     \\      let prefix = entry;
+  122|     \\      while (prefix.endsWith('/')) prefix = prefix.slice(0, -1);
+  123|     \\      if (path === prefix) return true;
+  124|     \\      if (path.length &gt; prefix.length &amp;&amp; path.startsWith(prefix) &amp;&amp; path.charAt(prefix.length) === '/') return true;
+  125|     \\    }
+  126|     \\    return false;</pre>
+<p><strong>Repro and observed output</strong></p>
+<pre>$ SA_POLICY_JSON='{"permissions":{"fs":{"mode":"allow-list","read":["/tmp/sb"]}}}' ./policy3
+open_read(/etc/hostname) rc=10
+open_read(/tmp/sb/../../etc/hostname) rc=0</pre>
+<p><strong>Root cause</strong></p>
+<p><code>fsListAllows</code> lines 246-247 only test <code>eql</code> and <code>startsWith(path, prefix)</code> plus a separator; no canonicalisation, no <code>..</code> or symlink resolution. The JS copy (runtime_policy.zig lines 119-126) has the same logic. Relative paths are opened relative to cwd but matched as raw strings, which is a second mismatch.</p>
+<p><strong>Suggested fix</strong></p>
+<p>Before the loop at line 244: reject any path with a <code>..</code> segment and make relative paths absolute; open with <code>openat2(RESOLVE_BENEATH|RESOLVE_NO_SYMLINKS)</code>, or realpath before matching and re-verify the resulting fd via <code>fstat</code> / <code>/proc/self/fd</code>.</p>
+
+<h3 id="rt-03">RT-03 — <code>parseWsFrame</code> adds <code>idx + payload_len</code> unchecked; a 64-bit length field wraps it</h3>
+<table>
+<tr><th>Severity</th><td><strong>High</strong></td><th>Category</th><td>Low-level vulnerability · Integer overflow → remote DoS / OOB</td></tr>
+<tr><th>Status</th><td colspan="3">Confirmed (re-run 2026-12-09)</td></tr>
+<tr><th>Location</th><td colspan="3"><code>sci@f28c8085 src/runtime/sa_net_primitives.zig:45-49</code><br><code>sci@f28c8085 src/runtime/sa_net_primitives.zig:59-67</code><br><code>sci@f28c8085 src/runtime/sa_net_uring/u07.zig:128-134</code></td></tr>
+</table>
+<p><strong>Offending code</strong></p>
+<p><code>sci@f28c8085 src/runtime/sa_net_primitives.zig:45-49</code></p>
+<pre>   45|     } else if (payload_len == 127) {
+   46|         if (bytes.len &lt; 10) return error.Incomplete;
+   47|         const raw = std.mem.readInt(u64, bytes[2..10], .big);
+   48|         payload_len = std.math.cast(usize, raw) orelse return error.Invalid;
+   49|         idx = 10;</pre>
+<p><code>sci@f28c8085 src/runtime/sa_net_primitives.zig:59-67</code></p>
+<pre>   59|     if (bytes.len &lt; idx + payload_len) return error.Incomplete;
+   60|     return .{
+   61|         .fin = fin,
+   62|         .opcode = opcode,
+   63|         .masked = masked,
+   64|         .payload_start = idx,
+   65|         .payload_len = payload_len,
+   66|         .frame_len = idx + payload_len,
+   67|         .mask = mask,</pre>
+<p><code>sci@f28c8085 src/runtime/sa_net_uring/u07.zig:128-134</code></p>
+<pre>  128|                 if (parseWsFrame(pending)) |frame| {
+  129|                     if (pending.len &lt; frame.frame_len) break;
+  130|                     const payload_start = slot.message_start + frame.payload_start;
+  131|                     const payload_end = payload_start + frame.payload_len;
+  132|                     const payload = slot.scratch[payload_start..payload_end];
+  133|                     if (frame.masked) {
+  134|                         unmaskFrame(slot.scratch[payload_start..payload_end], frame.mask);</pre>
+<p><strong>Repro and observed output</strong></p>
+<pre># ws_overflow_test.zig: frame = 81 FF FFFFFFFFFFFFFFF8 01020304 0000
+#   (FIN|text, MASK|127, len=0xFFFFFFFFFFFFFFF8, mask, 2 payload bytes)
+$ zig test -ODebug ws_overflow_test.zig
+1/1 ws_overflow_test.test.ws len overflow...thread 5742 panic: integer overflow
+sa_net_primitives.zig:59:25: 0x118c213 in parseWsFrame (test)
+    if (bytes.len &lt; idx + payload_len) return error.Incomplete;
+$ zig test -OReleaseSafe ws_overflow_test.zig    # same: panic: integer overflow (first audit run)</pre>
+<p>Under ReleaseFast the first run happened to return Incomplete; it is UB whose outcome depends on the optimiser and must not be read as safe.</p>
+<p><strong>Root cause</strong></p>
+<p>The 127-form extended length is only <code>std.math.cast(usize, raw)</code> (lines 47-48): no check that the top bit is 0 as RFC 6455 requires, no upper bound; the additions on lines 59 and 66 are unchecked. <code>ws_stream</code>/<code>http_client</code> guard with <code>max_len</code> first, but the io_uring reactor at <code>u07.zig:128-134</code> feeds raw network bytes straight in, then adds <code>payload_start + frame.payload_len</code> again (line 131), slices <code>slot.scratch[...]</code> and <code>unmaskFrame</code>s in place; the export <code>sa_std_ws_frame_parse</code> (<code>u03.zig:472</code>) exposes the parser to SA programs as well.</p>
+<p><strong>Suggested fix</strong></p>
+<p>After line 47 add <code>if (raw &gt;&gt; 63 != 0) return error.Invalid;</code>; use <code>std.math.add</code> on lines 59/66 and give <code>parseWsFrame</code> a <code>max_payload</code> parameter; at <code>u07.zig:129</code> also check <code>frame_len &lt;= slot.scratch.len</code>. Validate minimal encoding, control frames ≤125 with FIN=1, and zero RSV bits per RFC 6455 — <code>h03.decodeV2Frame</code> already does and is the reference.</p>
+
+<h3 id="rt-04">RT-04 — <code>ARC_WEAK_UPGRADE</code> loads then <code>rmw_add</code>s instead of a CAS loop</h3>
+<table>
+<tr><th>Severity</th><td><strong>High</strong></td><th>Category</th><td>Low-level vulnerability · Race / use-after-free</td></tr>
+<tr><th>Status</th><td colspan="3">Suspected (code reading, not reproduced)</td></tr>
+<tr><th>Location</th><td colspan="3"><code>sci@f28c8085 sa_std/core/cell/arc.sa:209-216</code></td></tr>
+</table>
+<p><strong>Offending code</strong></p>
+<p><code>sci@f28c8085 sa_std/core/cell/arc.sa:209-216</code></p>
+<pre>  209| [MACRO] ARC_WEAK_UPGRADE %out_arc, %out_ok, %weak_reg
+  210|     __weak_strong_%out_arc = atomic_load %weak_reg+ArcBox_strong as u64 acquire
+  211|     __weak_is_alive_%out_arc = ne __weak_strong_%out_arc, 0
+  212|     br __weak_is_alive_%out_arc -&gt; L_ARC_WEAK_UPGRADE_OK_%out_arc, L_ARC_WEAK_UPGRADE_NONE_%out_arc
+  213| L_ARC_WEAK_UPGRADE_OK_%out_arc:
+  214|     __weak_next_strong_%out_arc = atomic_rmw_add %weak_reg+ArcBox_strong, 1 as u64 acq_rel
+  215|     __weak_upgrade_overflow_%out_arc = eq __weak_next_strong_%out_arc, NUM_U64_MAX
+  216|     br __weak_upgrade_overflow_%out_arc -&gt; L_ARC_WEAK_UPGRADE_OVERFLOW_%out_arc, L_ARC_WEAK_UPGRADE_STORE_%out_arc</pre>
+<p><strong>Repro and observed output</strong></p>
+<p>Not reproduced (concurrency, code reading). Interleaving: thread A runs <code>ARC_DROP</code> (strong 1→0, enters cleanup and destroys the data); thread B is preempted after loading 1 on line 210 and before the add on line 214, then bumps strong back to 1 and holds an Arc to destroyed data (UAF); its later DROP enters cleanup a second time (double free).</p>
+<p><strong>Root cause</strong></p>
+<p>“Check non-zero” (lines 210-212) and “increment” (line 214) are two separate atomics, and the overflow check (line 215) comes after the add. Rust uses a <code>compare_exchange_weak</code> loop that only stores n+1 when n≠0.</p>
+<p><strong>Suggested fix</strong></p>
+<p>Replace lines 210-216 with a cmpxchg loop: load n; fail if n==0; panic if n==MAX; otherwise <code>cmpxchg strong, n, n+1</code> and retry on failure.</p>
+
+<h3 id="rt-05">RT-05 — <code>ARC_MAKE_MUT</code> neither checks uniqueness nor clones; <code>ARC_TRY_UNWRAP</code> only loads; <code>ARC_DECREMENT_STRONG_COUNT</code> never frees at 0</h3>
+<table>
+<tr><th>Severity</th><td><strong>High</strong></td><th>Category</th><td>Low-level vulnerability · Aliasing / data race</td></tr>
+<tr><th>Status</th><td colspan="3">Suspected (code reading, not reproduced)</td></tr>
+<tr><th>Location</th><td colspan="3"><code>sci@f28c8085 sa_std/core/cell/arc.sa:124-131</code><br><code>sci@f28c8085 sa_std/core/cell/arc.sa:108-114</code><br><code>sci@f28c8085 sa_std/core/cell/arc.sa:65-70</code></td></tr>
+</table>
+<p><strong>Offending code</strong></p>
+<p><code>sci@f28c8085 sa_std/core/cell/arc.sa:124-131</code></p>
+<pre>  124| [MACRO] ARC_MAKE_MUT_U64 %out_ptr, %arc_reg
+  125|     %out_ptr = ptr_add %arc_reg, ArcBox_data
+  126| [END_MACRO]
+  127| 
+  128| // Rust method-name alias over ARC_MAKE_MUT_U64.
+  129| [MACRO] ARC_MAKE_MUT %out_ptr, %arc_reg
+  130|     EXPAND ARC_MAKE_MUT_U64 %out_ptr, %arc_reg
+  131| [END_MACRO]</pre>
+<p><code>sci@f28c8085 sa_std/core/cell/arc.sa:108-114</code></p>
+<pre>  108| [MACRO] ARC_TRY_UNWRAP %out_ok, %out_value, %arc_reg
+  109|     __arc_unwrap_strong_%out_ok = atomic_load %arc_reg+ArcBox_strong as u64 acquire
+  110|     __arc_unwrap_unique_%out_ok = eq __arc_unwrap_strong_%out_ok, 1
+  111|     br __arc_unwrap_unique_%out_ok -&gt; L_ARC_TRY_UNWRAP_OK_%out_ok, L_ARC_TRY_UNWRAP_FAIL_%out_ok
+  112| L_ARC_TRY_UNWRAP_OK_%out_ok:
+  113|     %out_value = load %arc_reg+ArcBox_data as u64
+  114|     %out_ok = add 0, 1</pre>
+<p><code>sci@f28c8085 sa_std/core/cell/arc.sa:65-70</code></p>
+<pre>   65| [MACRO] ARC_DECREMENT_STRONG_COUNT %raw_ptr
+   66|     __arc_dec_box_%raw_ptr = sub %raw_ptr, ArcBox_data
+   67|     __arc_dec_old_%raw_ptr = atomic_rmw_sub __arc_dec_box_%raw_ptr+ArcBox_strong, 1 as u64 acq_rel
+   68|     !__arc_dec_old_%raw_ptr
+   69|     !__arc_dec_box_%raw_ptr
+   70| [END_MACRO]</pre>
+<p><strong>Repro and observed output</strong></p>
+<p>Not reproduced (code reading). <code>ARC_MAKE_MUT_U64</code> returns <code>ptr_add arc, ArcBox_data</code> directly (line 125), so several holders get mutable pointers at once; <code>ARC_TRY_UNWRAP</code> only <code>atomic_load</code>s and compares with 1 (lines 109-110) before taking the value on line 113, so a concurrent Weak upgrade leaves a live object whose value was “taken” and a later DROP yields double ownership; line 67's <code>atomic_rmw_sub</code> ignores the old value and leaks at 0 (Rust's <code>decrement_strong_count</code> drops).</p>
+<p><strong>Root cause</strong></p>
+<p>The names mirror Rust's <code>Arc::make_mut</code>/<code>try_unwrap</code>, but the uniqueness CAS is missing, inviting misuse.</p>
+<p><strong>Suggested fix</strong></p>
+<p>Line 125: CAS-check <code>strong==1 &amp;&amp; weak==1</code> first and clone on failure; line 109: use <code>cmpxchg strong 1→0</code>; line 67: take the drop path when the old value was 1.</p>
+
+<h3 id="rt-06">RT-06 — HashMap string keys: FNV-1a, default seed 0, weak xor-fold, low bits + linear probing</h3>
+<table>
+<tr><th>Severity</th><td><strong>Medium</strong></td><th>Category</th><td>Low-level vulnerability · HashDoS</td></tr>
+<tr><th>Status</th><td colspan="3">Confirmed (equivalence model <code>hashmodel.py</code> re-run; mirrors the .sa algorithm line by line)</td></tr>
+<tr><th>Location</th><td colspan="3"><code>sci@f28c8085 sa_std/collections/hashmap/hashmap.sa:365-373</code><br><code>sci@f28c8085 sa_std/collections/hashmap/hashmap.sa:1998</code><br><code>sci@f28c8085 sa_std/collections/hashmap/hashmap.sa:2033-2042</code><br><code>sci@f28c8085 sa_std/collections/hashmap/hashmap.sa:54-55</code><br><code>sci@f28c8085 sa_std/core/hash/hash.sal:12-13</code></td></tr>
+</table>
+<p><strong>Offending code</strong></p>
+<p><code>sci@f28c8085 sa_std/collections/hashmap/hashmap.sa:365-373</code></p>
+<pre>  365| @export sa_map_new() -&gt; ^ptr:
+  366| L_ENTRY:
+  367|     map = alloc HashMap_SIZE
+  368|     store map+HashMap_slots, 0 as ptr
+  369|     store map+HashMap_cap, 0 as u64
+  370|     store map+HashMap_len, 0 as u64
+  371|     store map+HashMap_tombs, 0 as u64
+  372|     store map+HashMap_seed, 0 as u64
+  373|     return map</pre>
+<p><code>sci@f28c8085 sa_std/collections/hashmap/hashmap.sa:1998</code></p>
+<pre> 1998|     h_init = xor seed, 1469598103934665603</pre>
+<p><code>sci@f28c8085 sa_std/collections/hashmap/hashmap.sa:2033-2042</code></p>
+<pre> 2033|     raw = load h_slot+0 as u64
+ 2034|     shift1 = 32 as u64
+ 2035|     shift2 = 16 as u64
+ 2036|     shift3 = 8 as u64
+ 2037|     bits1 = shr raw, shift1
+ 2038|     hash1 = xor raw, bits1
+ 2039|     bits2 = shr hash1, shift2
+ 2040|     hash2 = xor hash1, bits2
+ 2041|     bits3 = shr hash2, shift3
+ 2042|     hash3 = xor hash2, bits3</pre>
+<p><code>sci@f28c8085 sa_std/collections/hashmap/hashmap.sa:54-55</code></p>
+<pre>   54|     cap_minus_one = sub cap, 1
+   55|     start_index = and hash, cap_minus_one</pre>
+<p><code>sci@f28c8085 sa_std/core/hash/hash.sal:12-13</code></p>
+<pre>   12| #def RANDOM_STATE_DEFAULT_K0 = 7809847782465536322
+   13| #def RANDOM_STATE_DEFAULT_K1 = 7113472399480571277</pre>
+<p><strong>Repro and observed output</strong></p>
+<pre>$ python3 hashmodel.py
+found 300 colliding keys for cap=4096 in 1.7s (tried 1297829)
+linear-probe comparisons to insert them: ~45000 (vs ~300 random)
+all collide for cap 8..4096: True</pre>
+<p>3.6 s in the first run, 1.7 s on re-run, same result: keys with <code>hash &amp; (cap-1) == 0</code> also collide at every smaller capacity, so growing the table does not help.</p>
+<p><strong>Root cause</strong></p>
+<p><code>sa_map_new</code> fixes the seed to 0 (line 372); <code>map_hash_str_seed</code> runs byte-wise FNV-1a from a public constant (line 1998) and finishes with only a &gt;&gt;32/&gt;&gt;16/&gt;&gt;8 xor-fold (lines 2033-2042), no multiplicative finalizer; lines 54-55 take <code>start_index = hash &amp; (cap-1)</code> and probe linearly. <code>RandomState</code>'s default keys are the fixed constants on lines 12-13 and <code>DefaultHasher</code> is finalizer-less FNV multiplication (<code>core/hash/hasher.sa:32-36</code>). Colliding keys can be mass-produced offline; with external input (HTTP headers, query params, JSON keys, cookies) as String keys, inserting n keys costs O(n²).</p>
+<p><strong>Suggested fix</strong></p>
+<p>Seed line 372 from a per-process random value (getrandom); replace lines 1998-2042 with a finalizing hash such as SipHash-1-3 / wyhash / foldhash; make <code>RandomState</code> (hash.sal lines 12-13) actually random.</p>
+
+<h3 id="rt-07">RT-07 — Tombstones count toward growth and growth always doubles: with put/del churn at len≈1, cap still doubles forever</h3>
+<table>
+<tr><th>Severity</th><td><strong>Medium</strong></td><th>Category</th><td>Low-level vulnerability · Unbounded memory growth</td></tr>
+<tr><th>Status</th><td colspan="3">Confirmed (equivalence model <code>hashmodel.py</code> re-run; mirrors the .sa algorithm line by line)</td></tr>
+<tr><th>Location</th><td colspan="3"><code>sci@f28c8085 sa_std/collections/hashmap/hashmap.sa:684-695</code><br><code>sci@f28c8085 sa_std/collections/hashmap/hashmap.sa:703-704</code></td></tr>
+</table>
+<p><strong>Offending code</strong></p>
+<p><code>sci@f28c8085 sa_std/collections/hashmap/hashmap.sa:684-695</code></p>
+<pre>  684|     cap = load map+HashMap_cap as u64
+  685|     len = load map+HashMap_len as u64
+  686|     tombs = load map+HashMap_tombs as u64
+  687|     used = add len, tombs
+  688|     used_twice = shl used, 1
+  689|     cap_is_zero = eq cap, 0
+  690|     pressure = uge used_twice, cap
+  691|     grow = or cap_is_zero, pressure
+  692|     br grow -&gt; L_PUT_GROW, L_PUT_PROBE_DIRECT
+  693| 
+  694| L_PUT_GROW:
+  695|     br cap_is_zero -&gt; L_PUT_GROW_INIT, L_PUT_GROW_DOUBLE</pre>
+<p><code>sci@f28c8085 sa_std/collections/hashmap/hashmap.sa:703-704</code></p>
+<pre>  703|     EXPAND NUM_U64_CHECKED_ADD next_cap_raw_ok, next_cap_raw, cap, cap
+  704|     br next_cap_raw_ok -&gt; L_PUT_GROW_DOUBLE_OK, L_PUT_GROW_DOUBLE_OVERFLOW</pre>
+<p><strong>Repro and observed output</strong></p>
+<pre>$ python3 hashmodel.py
+after 2e5 put/del churn with len&lt;=1: cap=262144 slots (8.0 MiB at 32B/slot)</pre>
+<p><strong>Root cause</strong></p>
+<p>Lines 687-691 compute <code>pressure = (len + tombs)*2 &gt;= cap</code>; once true, line 695 branches to <code>L_PUT_GROW_DOUBLE</code> and line 703 sets <code>next_cap = cap + cap</code>. There is no “mostly tombstones → rehash at the same capacity” branch, so capacity grows linearly with the number of operations and long-lived connection or session tables keep eating memory.</p>
+<p><strong>Suggested fix</strong></p>
+<p>Before the branch on line 695, size by live elements: <code>if len*2 &lt; cap/2 then rehash(cap) else rehash(cap*2)</code>.</p>
+
+<h3 id="rt-08">RT-08 — Handles take the lowest free slot with no generation; a closed handle immediately aliases the next resource</h3>
+<table>
+<tr><th>Severity</th><td><strong>Medium</strong></td><th>Category</th><td>Low-level vulnerability · Handle reuse / confusion (logical UAF)</td></tr>
+<tr><th>Status</th><td colspan="3">Confirmed (re-run 2026-12-09)</td></tr>
+<tr><th>Location</th><td colspan="3"><code>sci@f28c8085 src/runtime/sa_std/core_util.zig:213-222</code></td></tr>
+</table>
+<p><strong>Offending code</strong></p>
+<p><code>sci@f28c8085 src/runtime/sa_std/core_util.zig:213-222</code></p>
+<pre>  213| pub fn registerResourceLocked(resource: Resource) !u64 {
+  214|     for (spawn.registry_slots.items, 0..) |slot, idx| {
+  215|         if (slot == null) {
+  216|             spawn.registry_slots.items[idx] = resource;
+  217|             return FIRST_DYNAMIC_HANDLE + @as(u64, @intCast(idx));
+  218|         }
+  219|     }
+  220|     const idx = spawn.registry_slots.items.len;
+  221|     try spawn.registry_slots.append(resource);
+  222|     return FIRST_DYNAMIC_HANDLE + @as(u64, @intCast(idx));</pre>
+<p><strong>Repro and observed output</strong></p>
+<pre>$ ./reuse
+h1(/etc/hostname)=4 closed; h2(/etc/passwd)=4 -&gt; stale handle h1 now aliases /etc/passwd</pre>
+<p><strong>Root cause</strong></p>
+<p><code>registerResourceLocked</code> scans from 0 (lines 214-217), reuses the first <code>null</code> slot and returns <code>FIRST_DYNAMIC_HANDLE + idx</code>; the handle value carries no generation, so a stale handle still held by another task reads and writes some other resource.</p>
+<p><strong>Suggested fix</strong></p>
+<p>Return <code>(generation&lt;&lt;32)|slot</code> on lines 217/222, bump the generation on release and verify it on lookup; or use a FIFO free list to delay reuse.</p>
+
+<h3 id="rt-09">RT-09 — readHandle/writeHandle fetch the fd under the lock and use it after unlocking</h3>
+<table>
+<tr><th>Severity</th><td><strong>Medium</strong></td><th>Category</th><td>Low-level vulnerability · fd-reuse race</td></tr>
+<tr><th>Status</th><td colspan="3">Suspected (code reading, not reproduced)</td></tr>
+<tr><th>Location</th><td colspan="3"><code>sci@f28c8085 src/runtime/sa_std/io_plan.zig:108-114</code><br><code>sci@f28c8085 src/runtime/sa_std/io_plan.zig:138-146</code></td></tr>
+</table>
+<p><strong>Offending code</strong></p>
+<p><code>sci@f28c8085 src/runtime/sa_std/io_plan.zig:108-114</code></p>
+<pre>  108| pub fn readHandle(handle: u64, buffer: []u8) !usize {
+  109|     lockRegistry();
+  110|     switch (ioPlanLocked(handle, false)) {
+  111|         .fd, .file_fd =&gt; |fd| {
+  112|             sa_std.registry_mutex.unlock();
+  113|             return lxRead(fd, buffer);
+  114|         },</pre>
+<p><code>sci@f28c8085 src/runtime/sa_std/io_plan.zig:138-146</code></p>
+<pre>  138|         .file_fd =&gt; |fd| {
+  139|             sa_std.registry_mutex.unlock();
+  140|             var off: usize = 0;
+  141|             while (off &lt; data.len) {
+  142|                 const n = try lxWrite(fd, data[off..]);
+  143|                 if (n == 0) return error.Io;
+  144|                 off += n;
+  145|             }
+  146|             return data.len;</pre>
+<p><strong>Repro and observed output</strong></p>
+<p>Not reproduced (concurrency). Lines 109-112 take the fd under the lock and <code>unlock</code> immediately; <code>lxRead(fd)</code> only happens on line 113; the write path (lines 139-142) is the same. If another thread closes the handle in between and a new open reuses the fd number, the I/O hits an unrelated file or socket.</p>
+<p><strong>Root cause</strong></p>
+<p>Resources are not reference-counted, and nothing holds a reference across the I/O.</p>
+<p><strong>Suggested fix</strong></p>
+<p>Reference-count resources: acquire before the unlock on lines 112/139 and release after the I/O; make close only mark the resource and really close on the last release; or <code>dup</code> under the lock and do the I/O on the duplicate.</p>
+
+<h3 id="rt-10">RT-10 — <code>sa_std_read</code> on a buffer handle always copies from offset 0 and never reaches EOF</h3>
+<table>
+<tr><th>Severity</th><td><strong>Medium</strong></td><th>Category</th><td>Low-level vulnerability · Logic bug / DoS</td></tr>
+<tr><th>Status</th><td colspan="3">Confirmed (re-run 2026-12-09)</td></tr>
+<tr><th>Location</th><td colspan="3"><code>sci@f28c8085 src/runtime/sa_std/io_plan.zig:33-37</code></td></tr>
+</table>
+<p><strong>Offending code</strong></p>
+<p><code>sci@f28c8085 src/runtime/sa_std/io_plan.zig:33-37</code></p>
+<pre>   33|                 .buffer =&gt; |*buf| blk: {
+   34|                     const copy_len = @min(buffer.len, buf.bytes.len);
+   35|                     @memcpy(buffer[0..copy_len], buf.bytes[0..copy_len]);
+   36|                     break :blk copy_len;
+   37|                 },</pre>
+<p><strong>Repro and observed output</strong></p>
+<pre>$ ./bufread
+read_file status=0 handle=4
+read#0 rc=0 n=4 'debu'
+read#1 rc=0 n=4 'debu'
+read#2 rc=0 n=4 'debu'      ... identical forever, never returns 0</pre>
+<p><strong>Root cause</strong></p>
+<p>Lines 34-35 do <code>@memcpy(buffer[0..copy_len], buf.bytes[0..copy_len])</code> with no read offset; <code>copy_len</code> stays &gt;0 for a non-empty buffer, so every read-until-EOF loop spins forever.</p>
+<p><strong>Suggested fix</strong></p>
+<p>Add a <code>pos</code> field to <code>BufferHandle</code> and copy from / advance it on lines 34-36 (as the process arm in the same file does with <code>stdout_pos</code>).</p>
+
+<h3 id="rt-11">RT-11 — <code>parseUrlParts</code> ignores <code>?</code>/<code>#</code>: <code>http://good.com#@evil.com/</code> parses as host=evil.com</h3>
+<table>
+<tr><th>Severity</th><td><strong>Medium</strong></td><th>Category</th><td>Low-level vulnerability · URL parser confusion (SSRF allow-list bypass)</td></tr>
+<tr><th>Status</th><td colspan="3">Confirmed (re-run 2026-12-09)</td></tr>
+<tr><th>Location</th><td colspan="3"><code>sci@f28c8085 src/runtime/sa_net_primitives.zig:156-169</code></td></tr>
+</table>
+<p><strong>Offending code</strong></p>
+<p><code>sci@f28c8085 src/runtime/sa_net_primitives.zig:156-169</code></p>
+<pre>  156| pub fn parseUrlParts(url: []const u8) !UrlParts {
+  157|     const scheme_sep = std.mem.indexOf(u8, url, "://") orelse return error.Invalid;
+  158|     const scheme = url[0..scheme_sep];
+  159|     if (scheme.len == 0) return error.Invalid;
+  160|     var rest = url[scheme_sep + 3 ..];
+  161| 
+  162|     var path: []const u8 = "/";
+  163|     if (std.mem.indexOfScalar(u8, rest, '/')) |slash| {
+  164|         path = rest[slash..];
+  165|         rest = rest[0..slash];
+  166|     }
+  167|     if (std.mem.indexOfScalar(u8, rest, '@')) |at| {
+  168|         rest = rest[at + 1 ..];
+  169|     }</pre>
+<p><strong>Repro and observed output</strong></p>
+<pre>$ zig test -ODebug url_test.zig
+1/1 url_test.test.url...
+http://good.com#@evil.com/x -&gt; host=evil.com port=80 path=/x
+http://good.com?@evil.com/x -&gt; host=evil.com port=80 path=/x
+http://user@good.com:8080/ -&gt; host=good.com port=8080 path=/OK
+All 1 tests passed.</pre>
+<p><strong>Root cause</strong></p>
+<p>Lines 163-165 cut the authority at the first <code>/</code> only, ignoring <code>?</code> and <code>#</code>; lines 167-168 strip userinfo at the first <code>@</code> (<code>indexOfScalar</code>) in what remains, so an <code>@</code> in the fragment or query is taken as the userinfo separator. Callers: <code>sa_ws_client.zig:325</code>, <code>sa_net_uring/u03.zig:567/590</code>. If a higher layer validates with a different parser (JS URL, std.Uri) and then connects with this one, that is an SSRF bypass. Characters after an IPv6 <code>]</code> other than <code>:</code> are also silently ignored (lines 177-180).</p>
+<p><strong>Suggested fix</strong></p>
+<p>At line 163 cut the authority at the first of <code>/</code>, <code>?</code>, <code>#</code>; use <code>lastIndexOfScalar('@')</code> on line 167; or switch to <code>std.Uri.parse</code> and use one parser on every path.</p>
+
+<h3 id="rt-16">RT-16 — <code>sa_b64dec_simd</code> takes no output capacity</h3>
+<table>
+<tr><th>Severity</th><td><strong>Low</strong></td><th>Category</th><td>Low-level vulnerability · Unsafe API</td></tr>
+<tr><th>Status</th><td colspan="3">Suspected (code reading, not reproduced)</td></tr>
+<tr><th>Location</th><td colspan="3"><code>sci@f28c8085 src/runtime/sa_std/b64_simd.zig:16-27</code></td></tr>
+</table>
+<p><strong>Offending code</strong></p>
+<p><code>sci@f28c8085 src/runtime/sa_std/b64_simd.zig:16-27</code></p>
+<pre>   16| pub export fn sa_b64dec_simd(in_ptr: ?[*]const u8, in_len: u64, out_ptr: ?[*]u8) u64 {
+   17|     // AVX2 swizzle kernel (src/runtime/sa_b64_swizzle.c, Apache-2.0
+   18|     // attribution in-file) when the CPU supports it; otherwise the
+   19|     // portable Mula path below. Non-x86_64 builds stub the C side out.
+   20|     if (comptime builtin.cpu.arch == .x86_64) {
+   21|         if (sa_cpu_has_avx2() != 0) return sa_b64dec_avx2(in_ptr, in_len, out_ptr);
+   22|     }
+   23|     const input = constBytes(in_ptr, in_len) catch return 0;
+   24|     const n = input.len;
+   25|     if (n == 0) return 0;
+   26|     const out_p = out_ptr orelse return 0;
+   27|     const out = out_p[0 .. n / 4 * 3];</pre>
+<p><strong>Repro and observed output</strong></p>
+<p>Not reproduced (code reading; the AVX2 kernel does not run on aarch64). Line 27 forms the output slice as <code>out_p[0 .. n / 4 * 3]</code>, so capacity is entirely the caller's responsibility (documented only in a <code>.sai</code> comment); a caller miscalculation is a heap overflow. The implementation itself is correct: the scalar tail and 64-byte blocks in <code>sa_b64_swizzle.c</code> never write past <code>len/4*3</code>.</p>
+<p><strong>Root cause</strong></p>
+<p>The API lacks an <code>out_cap</code>.</p>
+<p><strong>Suggested fix</strong></p>
+<p>Add an <code>(out, out_cap)</code> variant that checks <code>n/4*3 &lt;= out_cap</code> before line 27; deprecate the old one.</p>
+
+<h3 id="rt-17">RT-17 — With no SA_POLICY_* set, everything is allowed</h3>
+<table>
+<tr><th>Severity</th><td><strong>Low</strong></td><th>Category</th><td>Low-level vulnerability · Unsafe default (fail-open)</td></tr>
+<tr><th>Status</th><td colspan="3">Confirmed (re-run 2026-12-09)</td></tr>
+<tr><th>Location</th><td colspan="3"><code>sci@f28c8085 src/runtime/sa_std/hub.zig:16-22</code><br><code>sci@f28c8085 src/runtime/sa_std/policy.zig:150-151</code></td></tr>
+</table>
+<p><strong>Offending code</strong></p>
+<p><code>sci@f28c8085 src/runtime/sa_std/hub.zig:16-22</code></p>
+<pre>   16| pub fn policyAllows(resource: sa_policy.Resource) bool {
+   17|     // On wasm there is no ELF-constructor guarantee, so the first gated
+   18|     // call installs the policy lazily (policyBootstrap is idempotent).
+   19|     if (comptime is_wasm) policyBootstrap();
+   20|     if (sa_policy.active_context == null) return true;
+   21|     const now_ns: i64 = @intCast(std.Io.Clock.awake.now(sio.io()).toNanoseconds());
+   22|     return sa_policy.gate(std.heap.page_allocator, resource, now_ns);</pre>
+<p><code>sci@f28c8085 src/runtime/sa_std/policy.zig:150-151</code></p>
+<pre>  150|     if (policyEnvFlag(allocator, "SA_POLICY_REQUIRED")) {
+  151|         policyBootstrapFail("SA_POLICY_REQUIRED is set but no policy was provided (set SA_POLICY_JSON, SA_POLICY_FILE, or SA_POLICY_ALLOW_ALL=1)", 1);</pre>
+<p><strong>Repro and observed output</strong></p>
+<pre>$ env | grep SA_POLICY      # (none)
+$ ./policy_bypass
+gated   sa_std_fs_open_read(/etc/hostname)  rc=0
+gated   sa_std_fs_open_write(/tmp/sa_policy_bypass.txt) rc=0</pre>
+<p><strong>Root cause</strong></p>
+<p><code>policyAllows</code> line 20 returns <code>true</code> when <code>active_context == null</code>. Only an explicit <code>SA_POLICY_REQUIRED=1</code> (policy.zig lines 150-151) fails closed — a dangerous default for anyone using SA as a “safe asm” sandbox.</p>
+<p><strong>Suggested fix</strong></p>
+<p>Default line 20 to deny in release / sandbox mode, or at least print a one-time “no policy configured, everything allowed” warning at startup.</p>
+
+<h2>3. Part B: Performance issues</h2>
+
+<h3 id="rt-12">RT-12 — Mutex is xchg + <code>sa_time_sleep_ns</code> per retry; no futex, unfair; unlock does not check the owner</h3>
+<table>
+<tr><th>Severity</th><td><strong>Medium</strong></td><th>Category</th><td>Performance issue · Performance / fairness</td></tr>
+<tr><th>Status</th><td colspan="3">Suspected (code reading, not reproduced)</td></tr>
+<tr><th>Location</th><td colspan="3"><code>sci@f28c8085 sa_std/sync/mutex/mutex.sa:11-19</code><br><code>sci@f28c8085 sa_std/sync/mutex/mutex.sa:72-74</code></td></tr>
+</table>
+<p><strong>Offending code</strong></p>
+<p><code>sci@f28c8085 sa_std/sync/mutex/mutex.sa:11-19</code></p>
+<pre>   11| L_MUTEX_LOCK_TRY:
+   12|     prev = atomic_rmw_xchg lock+Mutex_lock, 1 as u64 acq_rel
+   13|     free = eq prev, 0
+   14|     br free -&gt; L_MUTEX_LOCK_DONE, L_MUTEX_LOCK_WAIT
+   15| 
+   16| L_MUTEX_LOCK_WAIT:
+   17|     backoff_ns = load backoff_slot+0 as u64
+   18|     call @sa_time_sleep_ns(backoff_ns)
+   19|     backoff_at_limit = uge backoff_ns, 1024</pre>
+<p><code>sci@f28c8085 sa_std/sync/mutex/mutex.sa:72-74</code></p>
+<pre>   72| [MACRO] MUTEX_UNLOCK %lock_ptr
+   73|     atomic_store %lock_ptr+Mutex_lock, 0 as u64 release
+   74| [END_MACRO]</pre>
+<p><strong>Repro and observed output</strong></p>
+<p>Not measured (code reading). After a failed <code>atomic_rmw_xchg</code> (line 12), line 18 calls <code>sa_time_sleep_ns</code> — a syscall, with 1 ns → 1024 ns exponential backoff (lines 19-24); Linux's default timer slack is about 50 µs, so real sleeps are far longer than 1 µs. There is no wake-up, so starvation is possible. <code>MUTEX_UNLOCK</code> (line 73) stores 0 unconditionally, so any thread can unlock a lock it does not hold.</p>
+<p><strong>Root cause</strong></p>
+<p>No futex wait/wake and no owner tracking.</p>
+<p><strong>Suggested fix</strong></p>
+<p>Replace lines 11-36 with a short spin followed by a three-state (0/1/2) futex wait/wake lock; record the owner in debug builds and verify it at line 73.</p>
+
+<h3 id="rt-13">RT-13 — Global registry lock busy-waits with <code>tryLock + yield</code>; registration scans linearly; all I/O shares one lock</h3>
+<table>
+<tr><th>Severity</th><td><strong>Low</strong></td><th>Category</th><td>Performance issue · Performance / global lock</td></tr>
+<tr><th>Status</th><td colspan="3">Suspected (code reading, not reproduced)</td></tr>
+<tr><th>Location</th><td colspan="3"><code>sci@f28c8085 src/runtime/sa_std.zig:567</code><br><code>sci@f28c8085 src/runtime/sa_std/core_util.zig:225-231</code></td></tr>
+</table>
+<p><strong>Offending code</strong></p>
+<p><code>sci@f28c8085 src/runtime/sa_std.zig:567</code></p>
+<pre>  567| pub var registry_mutex: std.atomic.Mutex = .unlocked;</pre>
+<p><code>sci@f28c8085 src/runtime/sa_std/core_util.zig:225-231</code></p>
+<pre>  225| pub fn registerResource(resource: Resource) !u64 {
+  226|     while (!sa_std.registry_mutex.tryLock()) {
+  227|         std.Thread.yield() catch {};
+  228|     }
+  229|     defer sa_std.registry_mutex.unlock();
+  230|     return try registerResourceLocked(resource);
+  231| }</pre>
+<p><strong>Repro and observed output</strong></p>
+<p>Not measured (code reading). <code>registry_mutex</code> is a <code>std.atomic.Mutex</code> (sa_std.zig line 567) acquired as <code>while (!tryLock()) yield()</code> (core_util.zig lines 226-228); <code>registerResourceLocked</code> rescans from slot 0 every time (line 214), so registering many handles is O(n²); all handle I/O, registration and lookup serialise on this one lock (see also <code>core_misc.zig:230</code>, <code>bytes_buffer.zig:36</code>).</p>
+<p><strong>Root cause</strong></p>
+<p>Spin + yield instead of a blocking lock; no free list for slots.</p>
+<p><strong>Suggested fix</strong></p>
+<p>Make line 567 a blocking (futex) mutex, or shard it / use an RCU read path; keep a free list so registration is O(1).</p>
+
+<h3 id="rt-14">RT-14 — WS v2 shifts the remaining buffer after every frame; HTTP head parsing rescans for <code>\r\n\r\n</code> from the start on every fill</h3>
+<table>
+<tr><th>Severity</th><td><strong>Low</strong></td><th>Category</th><td>Performance issue · Performance / quadratic parsing</td></tr>
+<tr><th>Status</th><td colspan="3">Suspected (code reading, not reproduced)</td></tr>
+<tr><th>Location</th><td colspan="3"><code>sci@f28c8085 src/runtime/sa_http_server/h03.zig:513-514</code><br><code>sci@f28c8085 src/runtime/sa_http_server/h02_conn_recycle.zig:207-212</code></td></tr>
+</table>
+<p><strong>Offending code</strong></p>
+<p><code>sci@f28c8085 src/runtime/sa_http_server/h03.zig:513-514</code></p>
+<pre>  513|     const remaining = bytes.len - frame_len;
+  514|     std.mem.copyForwards(u8, handle.incoming.items[0..remaining], handle.incoming.items[frame_len..]);</pre>
+<p><code>sci@f28c8085 src/runtime/sa_http_server/h02_conn_recycle.zig:207-212</code></p>
+<pre>  207|         while (true) {
+  208|             const avail = conn.read_buffer[conn.request_start..conn.read_len];
+  209|             if (std.mem.indexOf(u8, avail, "\r\n\r\n")) |_| break;
+  210|             if (avail.len &gt;= 64 * 1024) return error.HttpHeadersOversize;
+  211|             try HttpServer_connFill(conn);
+  212|         }</pre>
+<p><strong>Repro and observed output</strong></p>
+<p>Not measured (code reading). h03.zig line 514 <code>copyForwards</code> the whole remainder after each decoded frame — O(n²) for pipelined small frames; h02 lines 208-209 re-run <code>indexOf("\r\n\r\n")</code> from <code>request_start</code> after every <code>HttpServer_connFill</code>; header count is bounded only by the 64 KB limit on line 210, with two allocations per header.</p>
+<p><strong>Root cause</strong></p>
+<p>No saved scan position / read offset.</p>
+<p><strong>Suggested fix</strong></p>
+<p>h03 line 514: keep a read offset and compact only occasionally; h02 line 209: resume from the previous scan position minus 3; cap the header count (e.g. 100).</p>
+
+<h3 id="rt-15">RT-15 — Reading a WS frame allocates the whole frame, then allocates and copies the payload again</h3>
+<table>
+<tr><th>Severity</th><td><strong>Low</strong></td><th>Category</th><td>Performance issue · Performance / redundant copies</td></tr>
+<tr><th>Status</th><td colspan="3">Suspected (code reading, not reproduced)</td></tr>
+<tr><th>Location</th><td colspan="3"><code>sci@f28c8085 src/runtime/sa_ws_stream.zig:62-65</code><br><code>sci@f28c8085 src/runtime/sa_ws_stream.zig:71-75</code><br><code>sci@f28c8085 src/runtime/sa_http_client/core.zig:73-77</code></td></tr>
+</table>
+<p><strong>Offending code</strong></p>
+<p><code>sci@f28c8085 src/runtime/sa_ws_stream.zig:62-65</code></p>
+<pre>   62|     const frame = try allocator.alloc(u8, frame_len);
+   63|     defer allocator.free(frame);
+   64|     @memcpy(frame[0..header_len], header[0..header_len]);
+   65|     if (payload_len_usize &gt; 0) try readExact(stream, frame[header_len..frame_len]);</pre>
+<p><code>sci@f28c8085 src/runtime/sa_ws_stream.zig:71-75</code></p>
+<pre>   71|     if (parsed.payload_len &gt; 0) {
+   72|         payload = try allocator.alloc(u8, parsed.payload_len);
+   73|         errdefer allocator.free(payload);
+   74|         @memcpy(payload, frame[parsed.payload_offset .. parsed.payload_offset + parsed.payload_len]);
+   75|         if (parsed.masked) try unmaskWebSocketPayload(payload, parsed.mask);</pre>
+<p><code>sci@f28c8085 src/runtime/sa_http_client/core.zig:73-77</code></p>
+<pre>   73|     const frame_len = std.math.add(usize, header_len, payload_len_usize) catch return error.InvalidWebSocketFrame;
+   74|     const frame = try allocator.alloc(u8, frame_len);
+   75|     defer allocator.free(frame);
+   76|     @memcpy(frame[0..header_len], header[0..header_len]);
+   77|     if (payload_len_usize &gt; 0) try readExact(reader, frame[header_len..frame_len]);</pre>
+<p><strong>Repro and observed output</strong></p>
+<p>Not measured (code reading). <code>readWebSocketFrameAlloc</code> allocates <code>frame_len</code> (line 62), reads into it (line 65), then allocates <code>payload_len</code> and memcpys (lines 72-74); <code>sa_http_client/core.zig:73-77</code> repeats the pattern, and large HTTP bodies go through the extra buffer and are appended again. The function is guarded by <code>max_len</code> + <code>std.math.add</code> (line 61) and is not affected by RT-03.</p>
+<p><strong>Root cause</strong></p>
+<p>Header and payload are not read separately.</p>
+<p><strong>Suggested fix</strong></p>
+<p>Read the header onto the stack and the payload straight into its final buffer, unmasking in place; drop the whole-frame allocation (lines 62-64) and the copy on line 74.</p>
+
+<h2>4. Checked, no issue found</h2>
+
+<ul>
+<li><code>sa_b64_swizzle.c</code>: scalar-tail and 64-byte-block bounds are correct; writes never exceed <code>len/4*3</code>.</li>
+<li><code>sa_pthread_host.c</code>: plain dlvsym forwarding.</li>
+<li><code>sa_ws_stream.readWebSocketFrameAlloc</code>, <code>sa_http_client/core.zig</code>: guarded by <code>max_len</code> and <code>std.math.add</code>; not affected by RT-03.</li>
+<li><code>h03.decodeV2Frame</code>: complete validation (RSV, minimal encoding, top bit, control frames); the reference for fixing RT-03.</li>
+<li><code>sa_json_parse</code>: 10⁶-deep <code>[[[…]]]</code> does not crash (<code>deepjson.c</code>), but there is no depth limit; a configurable one is advisable.</li>
+<li>HTTP server: <code>Content-Length &gt; max_body_len</code> is rejected (<code>h02_conn_recycle.zig:246</code>) and headers are capped at 64 KB (line 210).</li>
+</ul>
+
+<h2>5. Coverage limits</h2>
+
+<p>About 40 minutes, incomplete coverage: large modules such as TLS/QUIC/SSH/PG/MySQL/HTTP2/YAML/TOML were not audited; on aarch64 the AVX2 base64 kernel never ran; the concurrency findings (RT-04/05/09) were not exercised with a real race.</p>
+
+<div class="lang-switch" style="margin:16px 0 8px;font-size:13px;"><a href="../../cn/content/26_security_audit/03_sci_runtime.html">中文版</a></div>
+<footer class="copyright">© 2026 layola13 · SA / SLA Help Documentation · Please credit the source when reposting<br>The SA compiler (<a href="https://github.com/layola13/sci">sci</a>) is released under the Apache License 2.0, with copyright held by the authors listed in NOTICE; the plugins and upstream components mentioned in this documentation remain under their respective original licenses.</footer>
+</body>
+</html>

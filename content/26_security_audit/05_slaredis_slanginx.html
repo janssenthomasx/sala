@@ -1,0 +1,885 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>slaredis and slanginx</title>
+<link rel="stylesheet" href="../../assets/help.css">
+</head>
+<body class="topic">
+<div class="topic-header">Security and Performance Audit (2026-12) &gt; slaredis and slanginx</div>
+<h1>slaredis and slanginx</h1>
+
+<p>Repositories <code>slaredis</code> at <code>378e636</code> (2026-12-05) and <code>slanginx</code> at <code>141339e</code> (2026-11-22), with the toolchain at sla <code>5a26bb9</code> and sci <code>f28c8085</code>. Parts of the sci runtime used by slanginx (HTTP server/client, shared_dict backend) are cited at sci <code>f28c8085</code>; “Zig std” means the project's bundled zig 0.17. Line numbers were checked against the current source, excerpts are cut by script, and repro output is from the 2026-12-09 re-run unless noted. Not a single line of either repository was changed.</p>
+<div class="warning"><span class="label">Warning</span>Build caveat: neither repository compiles on the current toolchain (see R8). The audit made minimal edits only in scratch copies to build them. The goroutine runtime is x86_64-only (N14), so slaredis could only run with <code>SLAREDIS_LOOP_MODEL=poll</code> — <code>slaredis_bin</code> uses owned-move dispatch (crashes, R8) and <code>slaredis_bin2</code> uses the borrow dispatch <code>exec_command</code> for the other DoS repros; slanginx could not serve HTTP end to end here, so its findings come from <code>sla test --test-backend sa</code> calling the <code>webpath</code>/<code>config</code> functions directly plus independent checks of Zig std behaviour, marked “component level”. The goroutine model (the default, <code>gserver.sla:1499-1575</code>) handles input with the same <code>resp_parse</code> + “re-parse everything, compact only at <code>inoff&gt;=8192</code>” logic as the poll model, so R1/R2 should hold there too, but this was not reproduced.</div>
+
+<h2>1. Summary</h2>
+
+<p>Fix first: R1 (query-buffer cap + unauthenticated limits), N1 (forward the raw target or re-encode it, and reject control characters), R8 (pin the toolchain + CI). Path traversal (focus item): slanginx's static-file traversal protection holds (N0, 18/18); remaining risks are symlinks (N12) and proxy path injection (N1).</p>
+
+<p><strong>A. Low-level vulnerabilities</strong></p>
+
+<table>
+<tr><th>ID</th><th>Severity</th><th>Status</th><th>Category</th><th>Summary</th></tr>
+<tr><td><a href="#r1">R1</a></td><td>Critical</td><td>Confirmed</td><td>slaredis · DoS (unauthenticated remote OOM)</td><td>Input is buffered without limit before AUTH with ~50–100× memory amplification: ~8 MB from an unauthenticated client OOMs the process</td></tr>
+<tr><td><a href="#r5">R5</a></td><td>Medium</td><td>Confirmed</td><td>slaredis · DoS (hash flooding)</td><td>Keyspace hashing is unseeded (FNV-1a + fixed mixer + linear probing): 20k crafted keys cost 23× the CPU</td></tr>
+<tr><td><a href="#r6">R6</a></td><td>Medium</td><td>Confirmed</td><td>slaredis · DoS (connection exhaustion)</td><td>No maxclients in the poll model; on EMFILE accept spins and new clients starve</td></tr>
+<tr><td><a href="#r8">R8</a></td><td>High</td><td>Confirmed</td><td>slaredis / slanginx · availability / memory safety</td><td>Neither repo compiles on the current toolchain; after compile fixes, a single SET/HSET/SADD crashes the poll-model server</td></tr>
+<tr><td><a href="#r9">R9</a></td><td>Low</td><td>Suspected</td><td>slaredis · DoS</td><td>Output buffers are unbounded</td></tr>
+<tr><td><a href="#r10">R10</a></td><td>Low</td><td>Suspected</td><td>slaredis · authentication</td><td>AUTH comparison is not constant-time and failures are not rate-limited</td></tr>
+<tr><td><a href="#r11">R11</a></td><td>Low</td><td>Confirmed</td><td>slaredis · documentation / maintainability</td><td>README still says “linear scan, no hash table yet” while the code has an open-addressing index</td></tr>
+<tr><td><a href="#r12">R12</a></td><td>Low</td><td>Suspected</td><td>slaredis · data race</td><td><code>inline_hit</code>/<code>inline_miss</code> are incremented non-atomically by many connection goroutines</td></tr>
+<tr><td><a href="#n0">N0</a></td><td>—</td><td>No issue</td><td>slanginx · path traversal (focus item)</td><td>None of 18 traversal vectors reaches <code>www/internal/secret.txt</code></td></tr>
+<tr><td><a href="#n1">N1</a></td><td>High</td><td>Confirmed (component)</td><td>slanginx · injection (CRLF request splitting / header injection)</td><td>The reverse proxy splices the percent-decoded path into the upstream URL; <code>%0d%0a</code> becomes a real CRLF</td></tr>
+<tr><td><a href="#n2">N2</a></td><td>Medium</td><td>Confirmed (component)</td><td>slanginx · access-control bypass</td><td>The ACL allows any IPv6 / IPv4-mapped address (<code>::ffff:10.0.0.1</code>) and fails open when the peer address is unknown</td></tr>
+<tr><td><a href="#n3">N3</a></td><td>Medium</td><td>Suspected</td><td>slanginx · correctness / duplicate execution</td><td>Non-idempotent requests are retried on the next upstream after transport errors</td></tr>
+<tr><td><a href="#n6">N6</a></td><td>Low-Medium</td><td>Confirmed (component)</td><td>slanginx · request smuggling</td><td>Content-Length parsing is too lenient: <code>+10</code>, <code>1_0</code> and <code>010</code> are accepted</td></tr>
+<tr><td><a href="#n7">N7</a></td><td>Low</td><td>Suspected</td><td>slanginx · correctness</td><td><code>Transfer-Encoding: chunked</code> bodies are not read; TE+CL together is not rejected</td></tr>
+<tr><td><a href="#n8">N8</a></td><td>Low</td><td>Suspected</td><td>slanginx · correctness</td><td>Proxy URLs are silently truncated at 1600 bytes</td></tr>
+<tr><td><a href="#n9">N9</a></td><td>Low</td><td>Suspected</td><td>slanginx · DoS (configuration-dependent)</td><td><code>Outcome.cand: [u8; 1400]</code> is smaller than the 1666-byte worst case</td></tr>
+<tr><td><a href="#n10">N10</a></td><td>Low</td><td>Confirmed</td><td>slanginx · information disclosure</td><td><code>GET /__slanginx/status</code> has no access control</td></tr>
+<tr><td><a href="#n11">N11</a></td><td>Low</td><td>Confirmed</td><td>slanginx · log injection</td><td>The access log writes User-Agent into <code>"…"</code> verbatim without escaping <code>"</code> or <code>\</code></td></tr>
+<tr><td><a href="#n12">N12</a></td><td>Low</td><td>Suspected</td><td>slanginx · path (symlinks)</td><td>Static files follow symlinks; TOCTOU between <code>fs_len</code> and <code>open</code></td></tr>
+<tr><td><a href="#n13">N13</a></td><td>Medium</td><td>Suspected</td><td>slanginx · DoS (slowloris)</td><td>16 synchronous workers; the header timeout is per read, so slow connections can occupy every worker</td></tr>
+<tr><td><a href="#n14">N14</a></td><td>Info</td><td>Confirmed</td><td>slanginx · portability</td><td>The goroutine runtime supports only x86_64 Linux; on aarch64 startup panics with <code>code=60911</code></td></tr>
+</table>
+
+<p><strong>B. Performance issues</strong></p>
+
+<table>
+<tr><th>ID</th><th>Severity</th><th>Status</th><th>Category</th><th>Summary</th></tr>
+<tr><td><a href="#r2">R2</a></td><td>High</td><td>Confirmed</td><td>slaredis · performance / DoS</td><td>Large multi-argument commands are re-parsed and re-copied from the start every round: O(n²) CPU and memory</td></tr>
+<tr><td><a href="#r3">R3</a></td><td>High</td><td>Confirmed</td><td>slaredis · resource leak</td><td>About 0.9–1 KB of memory per command, growing linearly and never released</td></tr>
+<tr><td><a href="#r4">R4</a></td><td>High</td><td>Confirmed</td><td>slaredis · resource growth</td><td>Popping a list head only advances <code>lhead</code> and never reclaims slots: queue workloads keep growing</td></tr>
+<tr><td><a href="#r7">R7</a></td><td>Medium</td><td>Confirmed</td><td>slaredis · performance</td><td>Active expiry scans the whole table every ~100 ms</td></tr>
+<tr><td><a href="#n4">N4</a></td><td>Medium</td><td>Suspected</td><td>slanginx · performance</td><td>No upstream connection reuse: each proxied request creates a client with <code>keep_alive = false</code></td></tr>
+<tr><td><a href="#n5">N5</a></td><td>Medium</td><td>Suspected</td><td>slanginx · performance / lock contention</td><td>shared_dict sits on one process-wide mutex, and keys are copied with <code>page_allocator</code></td></tr>
+</table>
+
+<h2>2. Part A: Low-level vulnerabilities (memory safety, soundness, injection, DoS, permission bypass)</h2>
+
+<h3 id="r1">R1 — Input is buffered without limit before AUTH with ~50–100× memory amplification: ~8 MB from an unauthenticated client OOMs the process</h3>
+<table>
+<tr><th>Severity</th><td><strong>Critical</strong></td><th>Category</th><td>Low-level vulnerability · slaredis · DoS (unauthenticated remote OOM)</td></tr>
+<tr><th>Status</th><td colspan="3">Confirmed (re-run 2026-12-09, poll model)</td></tr>
+<tr><th>Location</th><td colspan="3"><code>slaredis@378e636 src/resp.sla:25-26</code><br><code>slaredis@378e636 src/resp.sla:63-68</code><br><code>slaredis@378e636 src/resp.sla:139-144</code><br><code>slaredis@378e636 src/server.sla:159-168</code><br><code>slaredis@378e636 src/server.sla:194-198</code><br><code>slaredis@378e636 src/server.sla:210</code></td></tr>
+</table>
+<p><strong>Offending code</strong></p>
+<p><code>slaredis@378e636 src/resp.sla:25-26</code></p>
+<pre>   25| const RESP_MAX_BULK: u64 = 536870912;
+   26| const RESP_MAX_INLINE: u64 = 65536;</pre>
+<p><code>slaredis@378e636 src/resp.sla:63-68</code></p>
+<pre>   63|     if b0 == 42 {
+   64|         // multibulk: *&lt;n&gt;\r\n ( $&lt;len&gt;\r\n&lt;bytes&gt;\r\n ) * n
+   65|         let (found, cend, next) = find_line(buf, start + 1);
+   66|         if found != true {
+   67|             return parse_result(PARSE_INCOMPLETE, 0);
+   68|         };</pre>
+<p><code>slaredis@378e636 src/resp.sla:139-144</code></p>
+<pre>  139|     let (found2, cend2, next2) = find_line(buf, start);
+  140|     if found2 != true {
+  141|         if len(buf) - start &gt; RESP_MAX_INLINE {
+  142|             return parse_result(PARSE_ERROR, 0);
+  143|         };
+  144|         return parse_result(PARSE_INCOMPLETE, 0);</pre>
+<p><code>slaredis@378e636 src/server.sla:159-168</code></p>
+<pre>  159|         let st: i32 = sa_std_net_tcp_stream_read(conns[i].stream, bp, 4096, &amp;nread);
+  160|         if st != SA_STD_OK {
+  161|             break;
+  162|         };
+  163|         if nread == 0 {
+  164|             conns[i].eof = true;
+  165|             break;
+  166|         };
+  167|         let ib = conns[i].inbuf;
+  168|         conns[i].inbuf = sa_vec_u8_extend_packed(ib, bp, nread);</pre>
+<p><code>slaredis@378e636 src/server.sla:194-198</code></p>
+<pre>  194|     while conns[i].inoff &lt; len(conns[i].inbuf) {
+  195|         let pr = resp_parse(&amp;conns[i].inbuf, conns[i].inoff);
+  196|         if pr.state == PARSE_INCOMPLETE {
+  197|             break;
+  198|         };</pre>
+<p><code>slaredis@378e636 src/server.sla:210</code></p>
+<pre>  210|             if auth_gate_allows(auth, conns[i].authed, &amp;pr.args) != true {</pre>
+<p><strong>Repro and observed output</strong></p>
+<pre>$ SLAREDIS_PASSWORD=s3cret SLAREDIS_LOOP_MODEL=poll SLAREDIS_PORT=16399 ./slaredis_bin2 &amp;
+# dos3.py: send '*1\r\n$536870912\r\n' then 128 KB of '1' every 50 ms, never AUTH
+$ python3 dos3.py $PID 2097152 '*1\r\n$536870912\r\n' 131072
+sent 128 KB   rss 4 MB
+sent 512 KB   rss 31 MB
+sent 1024 KB  rss 72 MB
+sent 2048 KB  rss 152 MB
+final rss 350          # 1 s after the last byte
+
+# header line without LF: '*' followed by 1 MB of digits
+$ python3 dos3.py $PID 1048576 '*' 262144
+sent 256 KB  rss 10 MB ... final rss 135          # connection is not dropped</pre>
+<p>2 MB of input produced about 350 MB RSS (~170×, including the re-parse peak). In the first audit, streaming 1 MB chunks (dos1/dos2.py) got the process OOM-killed before 8 MB had been sent (about 2.2 GB available on the host); that OOM case was not re-run, to avoid exhausting sandbox memory. Contrast: an inline line starting with <code>GET </code> is correctly reset at 64 KB.</p>
+<p><strong>Root cause</strong></p>
+<p>1) <code>RESP_MAX_BULK</code> allows a 512 MB bulk (resp.sla line 25) and <code>*n</code> up to 1024 arguments — a theoretical 512 GB command; the connection has no query-buffer cap, and <code>conn_read</code> appends each 4 KB read to <code>inbuf</code> via <code>sa_vec_u8_extend_packed</code> (server.sla lines 159-168). 2) The AUTH gate is on line 210 and only runs once <code>resp_parse</code> returns <code>PARSE_OK</code>; while incomplete, lines 196-198 just break and keep buffering, so <code>SLAREDIS_PASSWORD</code> does not help. The goroutine model has the same shape (<code>gserver.sla:1501/1517</code>). 3) Multibulk header lines (<code>*&lt;n&gt;</code>/<code>$&lt;len&gt;</code>) have no length cap: <code>find_line</code> without an LF returns INCOMPLETE (lines 65-68); only inline commands are capped at 64 KB (line 141). 4) Re-scanning and copying from the start every round (see R2) amplifies memory. Redis 6.2+/7 limits unauthenticated connections to ≤10 multibulk arguments and ≤16 KB bulks for exactly this reason (CVE-2021-32675).</p>
+<p><strong>Suggested fix</strong></p>
+<ul>
+<li>After the append on server.sla line 168, enforce a per-connection query-buffer cap (Redis default 1 GB, configurable), replying <code>-ERR</code> and closing when exceeded.</li>
+<li>For unauthenticated connections (<code>conns[i].authed == false</code>) limit arguments to ≤10 at resp.sla line 76 and bulks to ≤16 KB at line 110.</li>
+<li>Lines 66-67: return <code>PARSE_ERROR</code> when a <code>*</code>/<code>$</code> header exceeds 64 KB without an LF (matching inline at line 141).</li>
+<li>Grow inbuf geometrically; preallocate large bulks and read directly into the argument buffer.</li>
+</ul>
+
+<h3 id="r5">R5 — Keyspace hashing is unseeded (FNV-1a + fixed mixer + linear probing): 20k crafted keys cost 23× the CPU</h3>
+<table>
+<tr><th>Severity</th><td><strong>Medium</strong></td><th>Category</th><td>Low-level vulnerability · slaredis · DoS (hash flooding)</td></tr>
+<tr><th>Status</th><td colspan="3">Confirmed (re-run 2026-12-09, poll model)</td></tr>
+<tr><th>Location</th><td colspan="3"><code>slaredis@378e636 src/bytes.sla:107-114</code><br><code>slaredis@378e636 src/store.sla:189-194</code></td></tr>
+</table>
+<p><strong>Offending code</strong></p>
+<p><code>slaredis@378e636 src/bytes.sla:107-114</code></p>
+<pre>  107| fn bytes_hash(a: &amp;Vec&lt;u8&gt;) -&gt; u64 {
+  108|     let h: u64 = 14695981039346656037u64;
+  109|     let i: u64 = 0;
+  110|     while i &lt; len(a) {
+  111|         h = (h ^ (a[i] as u64)) * 1099511628211;
+  112|         i = i + 1;
+  113|     }
+  114|     return h;</pre>
+<p><code>slaredis@378e636 src/store.sla:189-194</code></p>
+<pre>  189| fn idx_mix(h: u64) -&gt; u64 {
+  190|     let mz: u64 = h;
+  191|     mz = (mz ^ (mz &gt;&gt; 30)) * 13787848793156543929u64;
+  192|     mz = (mz ^ (mz &gt;&gt; 27)) * 10723151780598845931u64;
+  193|     return mz ^ (mz &gt;&gt; 31);
+  194| }</pre>
+<p><strong>Repro and observed output</strong></p>
+<pre># coll.c brute-forces keys with idx_mix(fnv(k)) &amp; 0x7fff == 0 (20000 keys, 28 s single core)
+$ SLAREDIS_LOOP_MODEL=poll SLAREDIS_PORT=16399 ./slaredis_bin2 &amp;
+$ python3 flood.py $PID rand_keys.txt 20000
+rand_keys.txt: 20000 SETs wall 0.27s server CPU 0.26s; one GET of last key 0.03 ms
+$ python3 flood.py $PID coll_keys.txt 20000          # fresh server
+coll_keys.txt: 20000 SETs wall 6.13s server CPU 6.11s; one GET of last key 0.51 ms</pre>
+<p>CPU 6.11 / 0.26 ≈ 23.5× (first audit: 6.67 / 0.28 s), approaching quadratic as the key count grows. There is no password by default, so any client that can connect can do this.</p>
+<p><strong>Root cause</strong></p>
+<p><code>bytes_hash</code> (bytes.sla lines 107-114) is unseeded FNV-1a and <code>idx_mix</code> (store.sla lines 189-194) a splitmix-style mixer with fixed constants, followed by low-bit linear probing. Keys whose low bits are all zero land in the same bucket at every capacity from 64 to 32768. Set/hash member indexes (<code>midx_*</code>, store.sla 365-660) use the same hash.</p>
+<p><strong>Suggested fix</strong></p>
+<p>Replace bytes.sla from line 108 with SipHash-1-3 / aHash keyed by a per-process random seed (as Redis does with siphash); cap probe length and log a warning.</p>
+
+<h3 id="r6">R6 — No maxclients in the poll model; on EMFILE accept spins and new clients starve</h3>
+<table>
+<tr><th>Severity</th><td><strong>Medium</strong></td><th>Category</th><td>Low-level vulnerability · slaredis · DoS (connection exhaustion)</td></tr>
+<tr><th>Status</th><td colspan="3">Confirmed (re-run 2026-12-09, poll model)</td></tr>
+<tr><th>Location</th><td colspan="3"><code>slaredis@378e636 src/server.sla:590-604</code></td></tr>
+</table>
+<p><strong>Offending code</strong></p>
+<p><code>slaredis@378e636 src/server.sla:590-604</code></p>
+<pre>  590|         if poll_ok != true || (lis_ready &amp; SA_NET_POLL_READ) != 0 {
+  591|             let accepts: i64 = 0;
+  592|             while accepts &lt; 64 {
+  593|                 let h: u64 = 0;
+  594|                 let ast: i32 = sa_std_net_tcp_accept(listener, &amp;h);
+  595|                 if ast != SA_STD_OK {
+  596|                     break;
+  597|                 };
+  598|                 if h == 0 {
+  599|                     break;
+  600|                 };
+  601|                 let nb: i32 = sa_std_net_tcp_stream_set_nonblocking(h, 1);
+  602|                 conns.push(conn_new(h, auth.required != true));
+  603|                 progress = true;
+  604|                 accepts = accepts + 1;</pre>
+<p><strong>Repro and observed output</strong></p>
+<pre>$ (ulimit -n 64; SLAREDIS_LOOP_MODEL=poll SLAREDIS_PORT=16399 ./slaredis_bin2 &amp;)
+$ python3 conns.py $PID 100
+100 idle conns held; server CPU over 3s idle: 2.99s
+new client PING -&gt; TimeoutError('timed out')
+# control, 10 connections:
+10 idle conns held; server CPU over 3s idle: 0.00s
+new client PING -&gt; b'+PONG\r\n'</pre>
+<p><strong>Root cause</strong></p>
+<p><code>conns.push</code> on line 602 is unbounded and the <code>nb</code> result of <code>sa_std_net_tcp_stream_set_nonblocking</code> (line 601) is ignored. The listening socket stays readable, accept (line 594) fails with EMFILE, lines 595-596 break, and the next poll is immediately ready again, so the loop spins (2.99 s CPU in 3 s). There is no idle timeout either (Redis's default <code>timeout 0</code> has none too, but Redis has maxclients and EMFILE handling).</p>
+<p><strong>Suggested fix</strong></p>
+<p>Before line 602 check a configurable maxclients (e.g. 10000, bounded by <code>RLIMIT_NOFILE</code>); above it, accept, reply <code>-ERR max number of clients reached</code> and close; on EMFILE pause the listener or back off; close the fd when <code>nb != OK</code> on line 601. For the goroutine model's 8192-slot cap (<code>gserver.sla:2378</code>), confirm the same spin does not occur at the limit.</p>
+
+<h3 id="r8">R8 — Neither repo compiles on the current toolchain; after compile fixes, a single SET/HSET/SADD crashes the poll-model server</h3>
+<table>
+<tr><th>Severity</th><td><strong>High</strong></td><th>Category</th><td>Low-level vulnerability · slaredis / slanginx · availability / memory safety</td></tr>
+<tr><th>Status</th><td colspan="3">Confirmed (current toolchain; crash re-run 2026-12-09)</td></tr>
+<tr><th>Location</th><td colspan="3"><code>slaredis@378e636 src/server.sla:272-273</code><br><code>slaredis@378e636 src/main.sla:52</code><br><code>slanginx@141339e src/settings.sla:211</code><br><code>slanginx@141339e src/main.sla:540</code></td></tr>
+</table>
+<p><strong>Offending code</strong></p>
+<p><code>slaredis@378e636 src/server.sla:272-273</code></p>
+<pre>  272|                             let args_mv = pr.args;
+  273|                             let (args_back, ob7) = exec_command_move(s, args_mv, now_ms, ob6);</pre>
+<p><code>slaredis@378e636 src/main.sla:52</code></p>
+<pre>   52|     let data: ptr = sa_env_buffer_data(h);</pre>
+<p><code>slanginx@141339e src/settings.sla:211</code></p>
+<pre>  211|     let data: ptr = sa_fs_read_buffer_data(handle);</pre>
+<p><code>slanginx@141339e src/main.sla:540</code></p>
+<pre>  540|     let ep: ptr = sa_env_buffer_data(eb);</pre>
+<p><strong>Repro and observed output</strong></p>
+<pre># slaredis_bin = scratch build, poll model, owned-move dispatch (exec_command_move), no password
+$ SLAREDIS_LOOP_MODEL=poll SLAREDIS_PORT=16399 ./slaredis_bin &amp;
+'PING'        -&gt; b'+PONG\r\n'               server alive
+'SET a b'     -&gt; connection closed (EOF)    server dead   stderr: free(): invalid pointer
+'HSET h f v'  -&gt; connection closed (EOF)    server dead
+'SADD s m'    -&gt; connection closed (EOF)    server dead
+# first audit: HSET -&gt; free(): invalid pointer, SADD -&gt; Segmentation fault;
+# ECHO/INCR/RPUSH/PING fine. slaredis_bin2 (borrow path exec_command) handles all of them.</pre>
+<p>Compile errors (first audit, sla at 5a26bb9): slanginx <code>settings.sla:211</code> and <code>main.sla:540</code>, slaredis <code>main.sla:52</code> — <code>sa_fs_read_buffer_data</code>/<code>sa_env_buffer_data</code> now return <code>&amp;ptr</code>, incompatible with <code>let x: ptr</code> (TypeMismatch raw_ptr vs borrow); slaredis <code>store.sla</code> <code>entry_decode_pack</code>→<code>store_pack_zrows</code> raises BorrowConflict; <code>gserver.sla</code> uses <code>chan.send(...)</code> as a statement in 19 places while it now returns i32, making if-branch types disagree; after those, <code>g_io_accept</code> reports UseAfterMove. The audit made minimal changes only in scratch copies (dropped the type annotations, factored zrows decoding into <code>zrows_from_pack(&amp;pk)</code>, bound <code>send</code> results to variables).</p>
+<p><strong>Root cause</strong></p>
+<p>The crash is on the owned-move dispatch path: <code>server.sla:272-273</code> moves <code>pr.args</code> into <code>exec_command_move</code> → <code>cmd_set_owned</code>/<code>cmd_hset_owned</code>/<code>cmd_sadd_owned</code>; the borrow path <code>exec_command</code> works. The root cause is most likely a compiler regression in move semantics rather than application logic, but the deployed effect is that, built with the current toolchain, any client (no password by default) can crash the server remotely with one SET.</p>
+<p><strong>Suggested fix</strong></p>
+<p>Pin the toolchain (commit/hash) in both repos and have CI build and accept against the HEAD toolchain every time; file a minimal repro of the move-path crash with the sla line; until fixed, default <code>server.sla:273</code> to the borrow path <code>exec_command</code>.</p>
+
+<h3 id="r9">R9 — Output buffers are unbounded</h3>
+<table>
+<tr><th>Severity</th><td><strong>Low</strong></td><th>Category</th><td>Low-level vulnerability · slaredis · DoS</td></tr>
+<tr><th>Status</th><td colspan="3">Suspected (code reading, not reproduced)</td></tr>
+<tr><th>Location</th><td colspan="3"><code>slaredis@378e636 src/server.sla:87</code><br><code>slaredis@378e636 src/gserver.sla:481</code></td></tr>
+</table>
+<p><strong>Offending code</strong></p>
+<p><code>slaredis@378e636 src/server.sla:87</code></p>
+<pre>   87|     outbuf: Vec&lt;u8&gt;,</pre>
+<p><code>slaredis@378e636 src/gserver.sla:481</code></p>
+<pre>  481|     outq: Vec&lt;Vec&lt;u8&gt;&gt;,</pre>
+<p><strong>Repro and observed output</strong></p>
+<p>Not reproduced (code reading). Neither <code>Conn.outbuf: Vec&lt;u8&gt;</code> (server.sla line 87) nor <code>DriverConn.outq: Vec&lt;Vec&lt;u8&gt;&gt;</code> (gserver.sla line 481) has a client-output-buffer limit; a client that pipelines many LRANGE/HGETALL without reading replies grows server memory without bound.</p>
+<p><strong>Root cause</strong></p>
+<p>No hard/soft output limit.</p>
+<p><strong>Suggested fix</strong></p>
+<p>Check hard/soft limits when appending replies and disconnect when exceeded (as Redis does).</p>
+
+<h3 id="r10">R10 — AUTH comparison is not constant-time and failures are not rate-limited</h3>
+<table>
+<tr><th>Severity</th><td><strong>Low</strong></td><th>Category</th><td>Low-level vulnerability · slaredis · authentication</td></tr>
+<tr><th>Status</th><td colspan="3">Suspected (code reading, not reproduced)</td></tr>
+<tr><th>Location</th><td colspan="3"><code>slaredis@378e636 src/auth.sla:97</code><br><code>slaredis@378e636 src/bytes.sla:21-33</code></td></tr>
+</table>
+<p><strong>Offending code</strong></p>
+<p><code>slaredis@378e636 src/auth.sla:97</code></p>
+<pre>   97|     return bytes_eq(&amp;args[len(args) - 1], &amp;cfg.password);</pre>
+<p><code>slaredis@378e636 src/bytes.sla:21-33</code></p>
+<pre>   21| fn bytes_eq(a: &amp;Vec&lt;u8&gt;, b: &amp;Vec&lt;u8&gt;) -&gt; bool {
+   22|     if len(a) != len(b) {
+   23|         return false;
+   24|     };
+   25|     let i: u64 = 0;
+   26|     while i &lt; len(a) {
+   27|         if a[i] != b[i] {
+   28|             return false;
+   29|         };
+   30|         i = i + 1;
+   31|     }
+   32|     return true;
+   33| }</pre>
+<p><strong>Repro and observed output</strong></p>
+<p>Not reproduced (code reading). <code>auth_attempt_succeeds</code> compares the password with <code>bytes_eq</code> (line 97), which returns at the first differing byte (lines 27-28).</p>
+<p><strong>Root cause</strong></p>
+<p>Negligible on loopback; when bound to a public interface it enables a timing side channel and online brute force.</p>
+<p><strong>Suggested fix</strong></p>
+<p>Use a constant-time comparison at line 97 (compare SHA-256 digests) and add failure counting with delays.</p>
+
+<h3 id="r11">R11 — README still says “linear scan, no hash table yet” while the code has an open-addressing index</h3>
+<table>
+<tr><th>Severity</th><td><strong>Low</strong></td><th>Category</th><td>Low-level vulnerability · slaredis · documentation / maintainability</td></tr>
+<tr><th>Status</th><td colspan="3">Confirmed (code reading)</td></tr>
+<tr><th>Location</th><td colspan="3"><code>slaredis@378e636 README.md:117-120</code><br><code>slaredis@378e636 src/store.sla:196-197</code></td></tr>
+</table>
+<p><strong>Offending code</strong></p>
+<p><code>slaredis@378e636 README.md:117-120</code></p>
+<pre>  117| - Keyspace: one `Vec&lt;Entry&gt;` with a linear scan, an FNV-1a hash
+  118|   pre-filter before byte compares, tombstone slots, and a
+  119|   deep-copy compaction when tombstones dominate. No hash table
+  120|   yet.</pre>
+<p><code>slaredis@378e636 src/store.sla:196-197</code></p>
+<pre>  196| // Probe the index for `key`. Returns (entry_index, cell) with
+  197| // entry_index &gt;= 0 on a live hit (cell = the cell holding it),</pre>
+<p><strong>Repro and observed output</strong></p>
+<p>Code reading: README lines 117-120 contradict the B1 open-addressing index at <code>store.sla:187-360</code>.</p>
+<p><strong>Root cause</strong></p>
+<p>Stale documentation misleads capacity planning.</p>
+<p><strong>Suggested fix</strong></p>
+<p>Update the README's Representation section.</p>
+
+<h3 id="r12">R12 — <code>inline_hit</code>/<code>inline_miss</code> are incremented non-atomically by many connection goroutines</h3>
+<table>
+<tr><th>Severity</th><td><strong>Low</strong></td><th>Category</th><td>Low-level vulnerability · slaredis · data race</td></tr>
+<tr><th>Status</th><td colspan="3">Suspected (code reading, not reproduced)</td></tr>
+<tr><th>Location</th><td colspan="3"><code>slaredis@378e636 src/gserver.sla:1538</code><br><code>slaredis@378e636 src/gserver.sla:1541</code></td></tr>
+</table>
+<p><strong>Offending code</strong></p>
+<p><code>slaredis@378e636 src/gserver.sla:1538</code></p>
+<pre> 1538|                                 (*(*job).ctx).inline_hit = (*(*job).ctx).inline_hit + 1;</pre>
+<p><code>slaredis@378e636 src/gserver.sla:1541</code></p>
+<pre> 1541|                                 (*(*job).ctx).inline_miss = (*(*job).ctx).inline_miss + 1;</pre>
+<p><strong>Repro and observed output</strong></p>
+<p>Not reproduced (the goroutine runtime does not support aarch64). Affects only statistics; <code>INLINESTATS</code> is also an undocumented command (requires auth).</p>
+<p><strong>Root cause</strong></p>
+<p>Plain read-modify-write, no atomics.</p>
+<p><strong>Suggested fix</strong></p>
+<p>Use atomic adds or per-goroutine counters on lines 1538/1541.</p>
+
+<h3 id="n0">N0 — None of 18 traversal vectors reaches <code>www/internal/secret.txt</code></h3>
+<table>
+<tr><th>Severity</th><td><strong>—</strong></td><th>Category</th><td>Low-level vulnerability · slanginx · path traversal (focus item)</td></tr>
+<tr><th>Status</th><td colspan="3">Confirmed: static path-traversal protection holds (no vulnerability; re-run 18/18 on 2026-12-09)</td></tr>
+<tr><th>Location</th><td colspan="3"><code>slanginx@141339e src/main.sla:274</code><br><code>slanginx@141339e src/main.sla:287-289</code><br><code>slanginx@141339e src/config.sla:74-78</code></td></tr>
+</table>
+<p><strong>Offending code</strong></p>
+<p><code>slanginx@141339e src/main.sla:274</code></p>
+<pre>  274|     let rrc: i32 = webpath_resolve(p_ptr, p_len, &amp;o.decbuf, &amp;o.resbuf);</pre>
+<p><code>slanginx@141339e src/main.sla:287-289</code></p>
+<pre>  287|     if config_path_denied(norm_ptr, o.resbuf.len) {
+  288|         o.status = 403;
+  289|         o.body_bytes = send_simple(req, 403, STR_PTR("forbidden\n"), STR_LEN("forbidden\n"));</pre>
+<p><code>slanginx@141339e src/config.sla:74-78</code></p>
+<pre>   74| fn config_path_denied(norm: ptr, norm_len: u64) -&gt; bool {
+   75|     if bytes_eq_lit(norm, norm_len, STR_PTR("internal"), STR_LEN("internal")) {
+   76|         return true;
+   77|     };
+   78|     return bytes_starts_with_lit(norm, norm_len, STR_PTR("internal/"), STR_LEN("internal/"));</pre>
+<p><strong>Repro and observed output</strong></p>
+<pre>$ cd ngt &amp;&amp; sla test wp_audit_test.sla --test-backend sa
+[PASS] A1 ../ internal        [PASS] A2 %2e%2e         [PASS] A3 encoded slash
+[PASS] A4 double slash        [PASS] A5 dot            [PASS] A6 assets dotdot
+[PASS] A7 %69nternal          [PASS] A8 double-encoded stays literal
+[PASS] A9 backslash is literal -linux-                 [PASS] A10 a/../internal
+[PASS] A11 internal exact     [PASS] A12 internal/     [PASS] A13 CRLF decodes allowed
+[PASS] A14 %3F decoded into path allowed               [PASS] A15 trailing percent short
+[PASS] A16 %00                [PASS] A17 internal. distinct -allowed by rule-
+[PASS] A18 trailing-percent at end exactly 3
+test result: ok. 18 passed; 0 failed; 0 skipped</pre>
+<p><strong>Root cause</strong></p>
+<p>The tests call <code>webpath_resolve</code> + <code>config_path_denied</code> directly. The deny rule (lines 287-289) applies to the path normalised by <code>webpath_resolve</code> (line 274) and runs before proxy routing and the assets alias — the right order. <code>%252e%252e</code> and backslashes stay literal; <code>%00</code> and a truncated <code>%4</code> give 400. Remaining risks are symlinks (N12) and proxy path injection (N1; A13/A14 are its evidence).</p>
+<p><strong>Suggested fix</strong></p>
+<p>No fix needed; consider adding <code>wp_audit_test.sla</code> to the repository's tests.</p>
+
+<h3 id="n1">N1 — The reverse proxy splices the percent-decoded path into the upstream URL; <code>%0d%0a</code> becomes a real CRLF</h3>
+<table>
+<tr><th>Severity</th><td><strong>High</strong></td><th>Category</th><td>Low-level vulnerability · slanginx · injection (CRLF request splitting / header injection)</td></tr>
+<tr><th>Status</th><td colspan="3">Confirmed (component level, re-run 2026-12-09)</td></tr>
+<tr><th>Location</th><td colspan="3"><code>slanginx@141339e src/proxy.sla:500-507</code><br><code>slanginx@141339e src/proxy.sla:364-366</code><br><code>sci@f28c8085 src/runtime/sa_http_client/v2_core.zig:357</code><br><code>zig 0.17 std lib/std/http/Client.zig:990-1002</code></td></tr>
+</table>
+<p><strong>Offending code</strong></p>
+<p><code>slanginx@141339e src/proxy.sla:500-507</code></p>
+<pre>  500|     tbuf.len = 0;
+  501|     tb_push_byte(tbuf, 47);
+  502|     tb_push(tbuf, norm_ptr, norm_len);
+  503|     if query_len &gt; 0 {
+  504|         tb_push_byte(tbuf, 63);
+  505|         tb_push(tbuf, query_ptr, query_len);
+  506|     };
+  507|     let target_ptr: ptr = PTR_BYTE_ADD(&amp;tbuf.bytes, 0);</pre>
+<p><code>slanginx@141339e src/proxy.sla:364-366</code></p>
+<pre>  364|     tb_push_byte(&amp;sc.url, 58);
+  365|     tb_push_dec(&amp;sc.url, pc.srv_ports[slot] as u64, &amp;sc.dec);
+  366|     tb_push(&amp;sc.url, target, target_len);</pre>
+<p><code>sci@f28c8085 src/runtime/sa_http_client/v2_core.zig:357</code></p>
+<pre>  357|     const uri = std.Uri.parse(request.url) catch |err| return mapHttpError(err, deadline, tracker);</pre>
+<p><code>zig 0.17 std lib/std/http/Client.zig:990-1002</code></p>
+<pre>  990|         try w.writeAll(@tagName(r.method));
+  991|         try w.writeByte(' ');
+  992| 
+  993|         if (r.method == .CONNECT) {
+  994|             try uri.writeToStream(w, .{ .authority = true });
+  995|         } else {
+  996|             try uri.writeToStream(w, .{
+  997|                 .scheme = connection.proxied,
+  998|                 .authentication = connection.proxied,
+  999|                 .authority = connection.proxied,
+ 1000|                 .path = true,
+ 1001|                 .query = true,
+ 1002|             });</pre>
+<p><strong>Repro and observed output</strong></p>
+<pre># 1) slanginx path layer (sla test --test-backend sa):
+@test "A13" verdict("/api/a%0d%0aX-Inj:%201") == 0     -&gt; [PASS] (decoded, normalised, allowed)
+@test "A14" verdict("/api/a%3Fadmin=1") == 0           -&gt; [PASS] (%3F decoded into a '?' inside the path)
+
+# 2) zt/u.zig with the project's zig 0.17 std: std.Uri.parse + writeToStream(.path,.query)
+$ zig run u.zig
+target=[/api/a\r\nX-Inj: 1\r\nfoo]          &lt;- CR/LF pass into the request target
+target=[/api/a b?q=1]                      &lt;- space passes
+target=[/api/a?admin=1]
+
+# sendHead writes "GET &lt;target&gt; HTTP/1.1\r\n", so the upstream receives:
+GET /api/a
+X-Inj: 1
+foo HTTP/1.1</pre>
+<p>End-to-end HTTP could not run here (the goroutine runtime is x86_64-only, see N14); confirm on x86_64 with <code>curl --path-as-is 'http://127.0.0.1:18090/api/a%0d%0aX-Inj:%201'</code> against an <code>nc -l</code> upstream.</p>
+<p><strong>Root cause</strong></p>
+<p>proxy.sla line 502 <code>tb_push(tbuf, norm_ptr, norm_len)</code> pushes <code>webpath_resolve</code>'s decoded output (the comment on lines 495-496 says the undecoded raw_ptr is kept only for signature symmetry), lines 504-505 append the query, and lines 364-366 build <code>http://host:port</code> + target. On the sci side <code>v2_core.zig:357</code> uses <code>std.Uri.parse</code>, and Zig std <code>Client.zig</code> lines 996-1002 <code>uri.writeToStream(.path, .query)</code> write it out verbatim. An attacker can inject arbitrary headers (forged <code>X-Forwarded-For</code>, <code>Authorization</code>, <code>Host</code>) or split off a second request; decoded <code>%3F</code>/<code>%23</code>/<code>%2F</code> also reshape the path and query the upstream sees, bypassing path-based authorisation upstream.</p>
+<p><strong>Suggested fix</strong></p>
+<ul>
+<li>At proxy.sla line 502 forward the <strong>raw (undecoded)</strong> request-target and use the normalised path only for route matching, or re-percent-encode it as RFC 3986 pchars (<code>%</code>, <code>?</code>, <code>#</code>, space and every byte &lt;0x21 or 0x7f must be encoded).</li>
+<li>Have <code>webpath_resolve</code> return 400 for decoded control characters (&lt;0x20, 0x7f).</li>
+<li>Defence in depth: make sci's <code>sa_http_client_req_new_v2</code> reject URLs containing CR/LF/SP/CTL (<code>validHeaderValue</code> already does this for header values, but not for URLs).</li>
+</ul>
+
+<h3 id="n2">N2 — The ACL allows any IPv6 / IPv4-mapped address (<code>::ffff:10.0.0.1</code>) and fails open when the peer address is unknown</h3>
+<table>
+<tr><th>Severity</th><td><strong>Medium</strong></td><th>Category</th><td>Low-level vulnerability · slanginx · access-control bypass</td></tr>
+<tr><th>Status</th><td colspan="3">Confirmed (component level, re-run 2026-12-09)</td></tr>
+<tr><th>Location</th><td colspan="3"><code>slanginx@141339e src/config.sla:404-416</code><br><code>slanginx@141339e src/main.sla:257-263</code></td></tr>
+</table>
+<p><strong>Offending code</strong></p>
+<p><code>slanginx@141339e src/config.sla:404-416</code></p>
+<pre>  404| fn config_acl_allows_bytes(p: ptr, n: u64, oct: &amp;Ipv4Octets, endb: &amp;U64Box, pos: &amp;U64Box, v: &amp;U64Box) -&gt; bool {
+  405|     let has_colon: bool = false;
+  406|     let i: u64 = 0;
+  407|     while i &lt; n {
+  408|         if PTR_BYTE_AT(p, i) == 58 {
+  409|             has_colon = true;
+  410|             break;
+  411|         };
+  412|         i = i + 1;
+  413|     }
+  414|     if has_colon {
+  415|         return ipv6_text_valid(p, n, oct, endb, pos, v);
+  416|     };</pre>
+<p><code>slanginx@141339e src/main.sla:257-263</code></p>
+<pre>  257|     if peer_known {
+  258|         if !config_acl_allows_bytes(peer_ptr, peer_len, &amp;o.acl_oct, &amp;o.acl_end, &amp;o.acl_pos, &amp;o.acl_v) {
+  259|             o.status = 403;
+  260|             o.body_bytes = send_simple(req, 403, STR_PTR("forbidden\n"), STR_LEN("forbidden\n"));
+  261|             return;
+  262|         };
+  263|     };</pre>
+<p><strong>Repro and observed output</strong></p>
+<pre>$ cd ngt &amp;&amp; sla test acl_audit_test.sla --test-backend sa
+[PASS] B2 v4-mapped ::ffff:10.0.0.1 ALLOWED -bypass-
+[PASS] B1 10.0.0.1 denied
+[PASS] B3 fd00::1 ULA ALLOWED
+[PASS] B4 127.0.0.1 allowed
+test result: ok. 4 passed; 0 failed; 0 skipped</pre>
+<p><strong>Root cause</strong></p>
+<p><code>config_acl_allows_bytes</code> returns <code>ipv6_text_valid(...)</code> as soon as the address contains <code>:</code> (lines 407-415): any well-formed IPv6 is allowed, with no private-range test; main.sla line 257 skips the ACL entirely when <code>peer_known</code> is false. On a dual-stack <code>[::]</code> listener, private IPv4 clients appear in v4-mapped form and bypass the ACL.</p>
+<p><strong>Suggested fix</strong></p>
+<p>Before line 414 normalise <code>::ffff:a.b.c.d</code> to IPv4 and take the IPv4 path from line 417; add IPv6 private and link-local ranges (<code>fc00::/7</code>, <code>fe80::/10</code>, <code>::1</code> per policy); at main.sla line 257 deny (fail closed) and log when <code>peer_known</code> is false.</p>
+
+<h3 id="n3">N3 — Non-idempotent requests are retried on the next upstream after transport errors</h3>
+<table>
+<tr><th>Severity</th><td><strong>Medium</strong></td><th>Category</th><td>Low-level vulnerability · slanginx · correctness / duplicate execution</td></tr>
+<tr><th>Status</th><td colspan="3">Suspected (code reading, not reproduced)</td></tr>
+<tr><th>Location</th><td colspan="3"><code>slanginx@141339e src/proxy.sla:512-522</code></td></tr>
+</table>
+<p><strong>Offending code</strong></p>
+<p><code>slanginx@141339e src/proxy.sla:512-522</code></p>
+<pre>  512|     while attempt &lt; server_count {
+  513|         let slot: u64 = proxyconf_pool_pick(pc, pool_idx);
+  514|         proxy_attempt(req, pc, slot, code, target_ptr, tbuf.len, peer_ptr, peer_len, peer_known, chunk_bp, sc, ar);
+  515|         if ar.relayed {
+  516|             res.status = ar.status;
+  517|             res.body_bytes = ar.body_bytes;
+  518|             return;
+  519|         };
+  520|         last_status = ar.net_status;
+  521|         attempt = attempt + 1;
+  522|     }</pre>
+<p><strong>Repro and observed output</strong></p>
+<p>Not reproduced (code reading). Whenever <code>ar.relayed == false</code> (line 515) the loop moves to the next server (line 521), but <code>net_status</code> may be a timeout (3) or read error that happened <strong>after</strong> the request was sent, so POST/PUT/PATCH/DELETE can run on two upstreams.</p>
+<p><strong>Root cause</strong></p>
+<p>The retry condition distinguishes neither “connect failed” from “failed after sending” nor methods. nginx's default <code>proxy_next_upstream</code> does not retry non-idempotent requests.</p>
+<p><strong>Suggested fix</strong></p>
+<p>Lines 515-521: switch upstreams only on connect failure, or retry only GET/HEAD.</p>
+
+<h3 id="n6">N6 — Content-Length parsing is too lenient: <code>+10</code>, <code>1_0</code> and <code>010</code> are accepted</h3>
+<table>
+<tr><th>Severity</th><td><strong>Low-Medium</strong></td><th>Category</th><td>Low-level vulnerability · slanginx · request smuggling</td></tr>
+<tr><th>Status</th><td colspan="3">Confirmed (component level, re-run 2026-12-09)</td></tr>
+<tr><th>Location</th><td colspan="3"><code>zig 0.17 std lib/std/http/Server.zig:154</code></td></tr>
+</table>
+<p><strong>Offending code</strong></p>
+<p><code>zig 0.17 std lib/std/http/Server.zig:154</code></p>
+<pre>  154|                     head.content_length = std.fmt.parseInt(u64, header_value, 10) catch</pre>
+<p><strong>Repro and observed output</strong></p>
+<pre>$ zig run zt/p.zig          # std.fmt.parseInt(u64, v, 10), zig 0.17 std
+[10] -&gt; 10
+[+10] -&gt; 10
+[1_0] -&gt; 10
+[0x10] -&gt; InvalidCharacter
+[ 10] -&gt; InvalidCharacter
+[010] -&gt; 10</pre>
+<p><strong>Root cause</strong></p>
+<p>The std server parses CL with <code>std.fmt.parseInt(u64, header_value, 10)</code> (line 154), which accepts a plus sign and underscore separators. CL requests stay keep-alive, so if a proxy or load balancer in front of slanginx interprets CL differently, CL desync (smuggling) becomes possible.</p>
+<p><strong>Suggested fix</strong></p>
+<p>In sci's <code>sa_http_server</code>, validate CL as strictly <code>[0-9]+</code> before parseHead and reply 400 otherwise.</p>
+
+<h3 id="n7">N7 — <code>Transfer-Encoding: chunked</code> bodies are not read; TE+CL together is not rejected</h3>
+<table>
+<tr><th>Severity</th><td><strong>Low</strong></td><th>Category</th><td>Low-level vulnerability · slanginx · correctness</td></tr>
+<tr><th>Status</th><td colspan="3">Suspected (code reading, not reproduced)</td></tr>
+<tr><th>Location</th><td colspan="3"><code>sci@f28c8085 src/runtime/sa_http_server/h02_conn_recycle.zig:217</code><br><code>sci@f28c8085 src/runtime/sa_http_server/h02_conn_recycle.zig:245-247</code></td></tr>
+</table>
+<p><strong>Offending code</strong></p>
+<p><code>sci@f28c8085 src/runtime/sa_http_server/h02_conn_recycle.zig:217</code></p>
+<pre>  217|         const content_length: usize = @intCast(parsed.content_length orelse 0);</pre>
+<p><code>sci@f28c8085 src/runtime/sa_http_server/h02_conn_recycle.zig:245-247</code></p>
+<pre>  245|         if (content_length &gt; 0) {
+  246|             if (content_length &gt; max_body_len) return error.BodyTooLarge;
+  247|             const reader_need = body_start + content_length;</pre>
+<p><strong>Repro and observed output</strong></p>
+<p>Not reproduced (code reading). Line 217 sets <code>content_length = parsed.content_length orelse 0</code> and lines 245-247 read the body by CL only; with TE: chunked the body is empty, so a proxied chunked POST silently loses its body. With TE+CL it reads by CL and then closes — no front-end smuggling, but a violation of RFC 9112 §6.1.</p>
+<p><strong>Root cause</strong></p>
+<p>No chunked decoding and no TE detection.</p>
+<p><strong>Suggested fix</strong></p>
+<p>Return 400 for TE+CL; implement chunked decoding, or reply 411 when TE is seen at line 217.</p>
+
+<h3 id="n8">N8 — Proxy URLs are silently truncated at 1600 bytes</h3>
+<table>
+<tr><th>Severity</th><td><strong>Low</strong></td><th>Category</th><td>Low-level vulnerability · slanginx · correctness</td></tr>
+<tr><th>Status</th><td colspan="3">Suspected (code reading, not reproduced)</td></tr>
+<tr><th>Location</th><td colspan="3"><code>slanginx@141339e src/proxy.sla:105-114</code></td></tr>
+</table>
+<p><strong>Offending code</strong></p>
+<p><code>slanginx@141339e src/proxy.sla:105-114</code></p>
+<pre>  105| fn tb_push(t: &amp;TextBuf, src: ptr, n: u64) {
+  106|     let i: u64 = 0;
+  107|     while i &lt; n {
+  108|         if t.len &lt; 1600 {
+  109|             t.bytes[t.len] = PTR_BYTE_AT(src, i);
+  110|             t.len = t.len + 1;
+  111|         };
+  112|         i = i + 1;
+  113|     }
+  114| }</pre>
+<p><strong>Repro and observed output</strong></p>
+<p>Not reproduced (code reading). <code>tb_push</code> drops every byte once <code>t.len &lt; 1600</code> fails (line 108); path (≤1024) plus query (bounded only by the 8 KB header limit) can exceed it, and the upstream then receives a different request.</p>
+<p><strong>Root cause</strong></p>
+<p>Truncation is silent.</p>
+<p><strong>Suggested fix</strong></p>
+<p>Return an error when line 108 overflows and have the caller reply 414.</p>
+
+<h3 id="n9">N9 — <code>Outcome.cand: [u8; 1400]</code> is smaller than the 1666-byte worst case</h3>
+<table>
+<tr><th>Severity</th><td><strong>Low</strong></td><th>Category</th><td>Low-level vulnerability · slanginx · DoS (configuration-dependent)</td></tr>
+<tr><th>Status</th><td colspan="3">Suspected (code reading, not reproduced)</td></tr>
+<tr><th>Location</th><td colspan="3"><code>slanginx@141339e src/main.sla:91</code><br><code>slanginx@141339e src/main.sla:374-389</code></td></tr>
+</table>
+<p><strong>Offending code</strong></p>
+<p><code>slanginx@141339e src/main.sla:91</code></p>
+<pre>   91|     cand: [u8; 1400],</pre>
+<p><code>slanginx@141339e src/main.sla:374-389</code></p>
+<pre>  374|         while i &lt; s.root_len {
+  375|             o.cand[cand_len] = s.root[i];
+  376|             cand_len = cand_len + 1;
+  377|             i = i + 1;
+  378|         }
+  379|     };
+  380|     let rel_len: u64 = o.resbuf.len - strip;
+  381|     if rel_len &gt; 0 {
+  382|         o.cand[cand_len] = 47;
+  383|         cand_len = cand_len + 1;
+  384|         let i: u64 = 0;
+  385|         while i &lt; rel_len {
+  386|             let cb: u8 = o.resbuf.bytes[strip + i];
+  387|             o.cand[cand_len] = cb;
+  388|             cand_len = cand_len + 1;
+  389|             i = i + 1;</pre>
+<p><strong>Repro and observed output</strong></p>
+<p>Not reproduced (code reading). Worst case root(≤512) + 1 + path(≤1024) + 1 + index(≤128) = 1666 bytes, written on lines 374-389 (<code>o.cand[cand_len] = …</code>). With a long <code>root</code> (more than about 370 characters) a long request path triggers an array-bounds trap (a 500 for that request or a worker restart).</p>
+<p><strong>Root cause</strong></p>
+<p>The buffer size does not match the sum of the component limits.</p>
+<p><strong>Suggested fix</strong></p>
+<p>Grow line 91 to ≥1700, or check <code>cand_len + rel_len</code> before line 380 and reply 414.</p>
+
+<h3 id="n10">N10 — <code>GET /__slanginx/status</code> has no access control</h3>
+<table>
+<tr><th>Severity</th><td><strong>Low</strong></td><th>Category</th><td>Low-level vulnerability · slanginx · information disclosure</td></tr>
+<tr><th>Status</th><td colspan="3">Confirmed (code reading)</td></tr>
+<tr><th>Location</th><td colspan="3"><code>slanginx@141339e src/main.sla:293-300</code></td></tr>
+</table>
+<p><strong>Offending code</strong></p>
+<p><code>slanginx@141339e src/main.sla:293-300</code></p>
+<pre>  293|     if is_get {
+  294|         if bytes_eq_lit(norm_ptr, o.resbuf.len, STR_PTR("__slanginx/status"), STR_LEN("__slanginx/status")) {
+  295|             o.tbuf.len = 0;
+  296|             if proxy_status_body(pc, dz, &amp;o.tbuf, dict_now(), &amp;o.px) == 0 {
+  297|                 let body_ptr: ptr = PTR_BYTE_ADD(&amp;o.tbuf.bytes, 0);
+  298|                 o.status = 200;
+  299|                 o.body_bytes = send_simple(req, 200, body_ptr, o.tbuf.len);
+  300|                 return;</pre>
+<p><strong>Repro and observed output</strong></p>
+<p>Code reading: after the path match on line 294, lines 296-299 return <code>proxy_status_body</code> directly, exposing upstream pool names and request/error counters.</p>
+<p><strong>Root cause</strong></p>
+<p>The status endpoint bypasses ACL and token checks.</p>
+<p><strong>Suggested fix</strong></p>
+<p>After line 294 allow loopback only, or require a token.</p>
+
+<h3 id="n11">N11 — The access log writes User-Agent into <code>"…"</code> verbatim without escaping <code>"</code> or <code>\</code></h3>
+<table>
+<tr><th>Severity</th><td><strong>Low</strong></td><th>Category</th><td>Low-level vulnerability · slanginx · log injection</td></tr>
+<tr><th>Status</th><td colspan="3">Confirmed (code reading)</td></tr>
+<tr><th>Location</th><td colspan="3"><code>slanginx@141339e src/access_log.sla:152-154</code></td></tr>
+</table>
+<p><strong>Offending code</strong></p>
+<p><code>slanginx@141339e src/access_log.sla:152-154</code></p>
+<pre>  152|     sink_push_byte(s, 34);
+  153|     sink_push(s, ua_ptr, ua_len);
+  154|     sink_push_byte(s, 34);</pre>
+<p><strong>Repro and observed output</strong></p>
+<p>Code reading: line 153 <code>sink_push(s, ua_ptr, ua_len)</code> writes it verbatim, allowing forged log fields (CR/LF are stopped by the HTTP parser).</p>
+<p><strong>Root cause</strong></p>
+<p>No escaping.</p>
+<p><strong>Suggested fix</strong></p>
+<p>Escape <code>"</code>, <code>\</code> and non-printables on line 153 (nginx uses <code>\xHH</code>).</p>
+
+<h3 id="n12">N12 — Static files follow symlinks; TOCTOU between <code>fs_len</code> and <code>open</code></h3>
+<table>
+<tr><th>Severity</th><td><strong>Low</strong></td><th>Category</th><td>Low-level vulnerability · slanginx · path (symlinks)</td></tr>
+<tr><th>Status</th><td colspan="3">Suspected (code reading, not reproduced)</td></tr>
+<tr><th>Location</th><td colspan="3"><code>slanginx@141339e src/main.sla:414</code><br><code>slanginx@141339e src/main.sla:478</code></td></tr>
+</table>
+<p><strong>Offending code</strong></p>
+<p><code>slanginx@141339e src/main.sla:414</code></p>
+<pre>  414|     if sa_std_fs_len(cand_ptr, cand_len, &amp;file_len) != 0 {</pre>
+<p><code>slanginx@141339e src/main.sla:478</code></p>
+<pre>  478|     if sa_std_fs_open_read(cand_ptr, cand_len, &amp;fh) != 0 {</pre>
+<p><strong>Repro and observed output</strong></p>
+<p>Not reproduced (code reading). <code>sa_std_fs_len</code> (line 414) and <code>sa_std_fs_open_read</code> (line 478) both follow symlinks, with no realpath prefix check and no <code>O_NOFOLLOW</code>/<code>RESOLVE_BENEATH</code>. Any symlink under <code>www/</code> pointing outside (from a deploy script or upload directory) exposes files beyond the root.</p>
+<p><strong>Root cause</strong></p>
+<p>The path is resolved twice and never re-verified on the fd.</p>
+<p><strong>Suggested fix</strong></p>
+<p>Open with <code>openat2(RESOLVE_BENEATH|RESOLVE_NO_SYMLINKS)</code>, or verify the prefix via <code>realpath(/proc/self/fd/N)</code> after opening; take the length from <code>fstat(fd)</code> and drop the separate <code>fs_len</code> on line 414.</p>
+
+<h3 id="n13">N13 — 16 synchronous workers; the header timeout is per read, so slow connections can occupy every worker</h3>
+<table>
+<tr><th>Severity</th><td><strong>Medium</strong></td><th>Category</th><td>Low-level vulnerability · slanginx · DoS (slowloris)</td></tr>
+<tr><th>Status</th><td colspan="3">Suspected (code reading, not reproduced)</td></tr>
+<tr><th>Location</th><td colspan="3"><code>slanginx@141339e src/settings.sla:112</code><br><code>sci@f28c8085 src/runtime/sa_http_server/h01.zig:489</code><br><code>sci@f28c8085 src/runtime/sa_http_server/h01.zig:253-259</code></td></tr>
+</table>
+<p><strong>Offending code</strong></p>
+<p><code>slanginx@141339e src/settings.sla:112</code></p>
+<pre>  112|         workers: 16,</pre>
+<p><code>sci@f28c8085 src/runtime/sa_http_server/h01.zig:489</code></p>
+<pre>  489| pub const worker_head_parse_timeout_ms: u32 = 5000;</pre>
+<p><code>sci@f28c8085 src/runtime/sa_http_server/h01.zig:253-259</code></p>
+<pre>  253| pub fn setReceiveTimeoutNative(stream: std.Io.net.Stream, timeout_ms: u32) !void {
+  254|     if (timeout_ms == 0) return setNonBlocking(stream);
+  255|     const timeout = std.posix.timeval{
+  256|         .sec = @intCast(timeout_ms / 1000),
+  257|         .usec = @intCast((timeout_ms % 1000) * 1000),
+  258|     };
+  259|     try std.posix.setsockopt(stream.socket.handle, std.posix.SOL.SOCKET, std.posix.SO.RCVTIMEO, std.mem.asBytes(&amp;timeout));</pre>
+<p><strong>Repro and observed output</strong></p>
+<p>Not reproduced (cannot run on aarch64; verify on x86_64 with <code>slowhttptest</code>). The merged model defaults to <code>workers: 16</code> (settings.sla line 112), each serving one connection synchronously; header parsing relies on <code>worker_head_parse_timeout_ms = 5000</code> (h01.zig line 489) via <code>SO_RCVTIMEO</code> (line 259), a per-read timeout, so one byte every 4 seconds holds a worker indefinitely; keep-alive connections add a ~3 s hold (noted in IMPROVE_DELIVERY).</p>
+<p><strong>Root cause</strong></p>
+<p>No overall header deadline and no per-IP concurrency limit.</p>
+<p><strong>Suggested fix</strong></p>
+<p>Add an overall header deadline (e.g. 10 s), cap per-IP concurrency, and hand idle keep-alive connections back to the event loop instead of pinning a worker.</p>
+
+<h3 id="n14">N14 — The goroutine runtime supports only x86_64 Linux; on aarch64 startup panics with <code>code=60911</code></h3>
+<table>
+<tr><th>Severity</th><td><strong>Info</strong></td><th>Category</th><td>Low-level vulnerability · slanginx · portability</td></tr>
+<tr><th>Status</th><td colspan="3">Confirmed (re-run 2026-12-09, poll model)</td></tr>
+<tr><th>Location</th><td colspan="3"><code>sci@f28c8085 src/runtime/sa_task/t01.zig:8</code></td></tr>
+</table>
+<p><strong>Offending code</strong></p>
+<p><code>sci@f28c8085 src/runtime/sa_task/t01.zig:8</code></p>
+<pre>    8| pub const supported = builtin.cpu.arch == .x86_64 and builtin.os.tag == .linux;</pre>
+<p><strong>Repro and observed output</strong></p>
+<p>First audit: slanginx panics immediately with <code>PANIC: code=60911</code> (<code>Chan::new</code> → <code>sa_chan_make</code> returns UNSUPPORTED) and no friendly message. This is also why N1/N13 could not be reproduced end to end and slaredis could only run with <code>SLAREDIS_LOOP_MODEL=poll</code>.</p>
+<p><strong>Root cause</strong></p>
+<p><code>supported = x86_64 and linux</code> (line 8).</p>
+<p><strong>Suggested fix</strong></p>
+<p>Detect at startup with a clear error, or document the platform requirement in the README.</p>
+
+<h2>3. Part B: Performance issues</h2>
+
+<h3 id="r2">R2 — Large multi-argument commands are re-parsed and re-copied from the start every round: O(n²) CPU and memory</h3>
+<table>
+<tr><th>Severity</th><td><strong>High</strong></td><th>Category</th><td>Performance issue · slaredis · performance / DoS</td></tr>
+<tr><th>Status</th><td colspan="3">Confirmed (re-run 2026-12-09, poll model)</td></tr>
+<tr><th>Location</th><td colspan="3"><code>slaredis@378e636 src/resp.sla:115-118</code><br><code>slaredis@378e636 src/resp.sla:127-129</code><br><code>slaredis@378e636 src/server.sla:194-198</code></td></tr>
+</table>
+<p><strong>Offending code</strong></p>
+<p><code>slaredis@378e636 src/resp.sla:115-118</code></p>
+<pre>  115|                 if len(buf) - n2 &lt; blen_u + 2 {
+  116|                     args = Vec::new();
+  117|                     return parse_result(PARSE_INCOMPLETE, 0);
+  118|                 };</pre>
+<p><code>slaredis@378e636 src/resp.sla:127-129</code></p>
+<pre>  127|                 let arg: Vec&lt;u8&gt; = Vec::new();
+  128|                 let arg2 = sa_vec_u8_extend_from_vec(arg, buf, n2, blen_u);
+  129|                 args.push(arg2);</pre>
+<p><code>slaredis@378e636 src/server.sla:194-198</code></p>
+<pre>  194|     while conns[i].inoff &lt; len(conns[i].inbuf) {
+  195|         let pr = resp_parse(&amp;conns[i].inbuf, conns[i].inoff);
+  196|         if pr.state == PARSE_INCOMPLETE {
+  197|             break;
+  198|         };</pre>
+<p><strong>Repro and observed output</strong></p>
+<pre>$ SLAREDIS_LOOP_MODEL=poll SLAREDIS_PORT=16399 ./slaredis_bin2 &amp;     # already authenticated (no password)
+$ python3 reparse.py $PID &lt;nargs&gt; 4000 4096       # one RPUSH, sent in 4 KB pieces</pre>
+<table>
+<tr><th>Command size</th><th>Args</th><th>Server CPU</th><th>RSS change</th><th>CPU ratio</th><th>RSS-delta ratio</th></tr>
+<tr><td>978 KB</td><td>250 × 4000 B</td><td>0.55 s</td><td>1 → 124 MB</td><td>—</td><td>—</td></tr>
+<tr><td>1957 KB</td><td>500 × 4000 B</td><td>2.29 s</td><td>124 → 607 MB</td><td>×4.2</td><td>×3.9</td></tr>
+<tr><td>3915 KB</td><td>1000 × 4000 B</td><td>10.56 s</td><td>607 → 2525 MB</td><td>×4.6</td><td>×4.0</td></tr>
+</table>
+<p>(Run back to back in one process; RSS never drops.) First audit: 0.57 / 2.32 / 8.90 s, 123 / 485 / 1891 MB. The single-threaded event loop serves no other client meanwhile.</p>
+<p><strong>Root cause</strong></p>
+<p>When data is incomplete, <code>resp_parse</code> drops the parsed <code>args</code> and returns INCOMPLETE (lines 115-117); server.sla lines 195-197 restart from the same <code>inoff</code> next round, and line 128's <code>sa_vec_u8_extend_from_vec</code> copies every already-received argument again. Bytes copied ≈ rounds × bytes received, so doubling the size costs about ×4.</p>
+<p><strong>Suggested fix</strong></p>
+<p>Parse incrementally: keep parser state on the connection as Redis does with <code>multibulklen</code>/<code>bulklen</code>, move completed arguments into the connection's args, and make lines 115-117 consume only newly arrived bytes; combine with R1's limits.</p>
+
+<h3 id="r3">R3 — About 0.9–1 KB of memory per command, growing linearly and never released</h3>
+<table>
+<tr><th>Severity</th><td><strong>High</strong></td><th>Category</th><td>Performance issue · slaredis · resource leak</td></tr>
+<tr><th>Status</th><td colspan="3">Confirmed (current-toolchain build, re-run 2026-12-09); the leaking allocation is not located</td></tr>
+<tr><th>Location</th><td colspan="3"><code>slaredis@378e636 src/resp.sla:28-30</code><br><code>slaredis@378e636 src/server.sla:195</code></td></tr>
+</table>
+<p><strong>Offending code</strong></p>
+<p><code>slaredis@378e636 src/resp.sla:28-30</code></p>
+<pre>   28| struct ParseResult {
+   29|     state: i32,
+   30|     args: Vec&lt;Vec&lt;u8&gt;&gt;,</pre>
+<p><code>slaredis@378e636 src/server.sla:195</code></p>
+<pre>  195|         let pr = resp_parse(&amp;conns[i].inbuf, conns[i].inoff);</pre>
+<p><strong>Repro and observed output</strong></p>
+<pre>$ SLAREDIS_LOOP_MODEL=poll SLAREDIS_PORT=16399 ./slaredis_bin2 &amp;
+$ python3 leak.py $PID &lt;N&gt; '&lt;cmd&gt;' 1          # pipelined in batches of 100
+b'PING\r\n'    x10000: rss 1976  -&gt; 10572 KB   (880 B/cmd)
+b'GET k\r\n'   x10000: rss 10588 -&gt; 20408 KB  (1006 B/cmd)
+b'SET k v\r\n' x10000: rss 20424 -&gt; 30828 KB  (1065 B/cmd)
+b'PING\r\n'    x50000: rss 30844 -&gt; 73640 KB  (876 B/cmd)
+b'PING\r\n'    x50000: rss 73660 -&gt; 116448 KB (876 B/cmd, linear, no plateau)</pre>
+<p><strong>Root cause</strong></p>
+<p>The leak is on the main command path: for each command <code>conn_exec_all</code> gets a <code>ParseResult.args: Vec&lt;Vec&lt;u8&gt;&gt;</code> (resp.sla lines 28-30) from <code>resp_parse</code> (server.sla line 195) plus a reply Vec; which allocation is not freed was not located. It may be a compiler/runtime regression in dropping nested <code>Vec&lt;Vec&lt;u8&gt;&gt;</code> (measured on the current sla toolchain with the scratch compile fixes and the borrow dispatch path) and might not occur with the toolchain the project originally pinned, but that is how it deploys: about 0.9 GB per million commands. slanginx's <code>docs/repro/server_rss_slope.py</code> (F1) records the same class of per-request RSS slope.</p>
+<p><strong>Suggested fix</strong></p>
+<p>Add an RSS soak test to acceptance (e.g. 1M PINGs, RSS growth &lt; 10 MB); locate the leak with <code>valgrind --leak-check</code> or heaptrack; if it is the toolchain, report it to the sla compiler line and pin the toolchain in the repo.</p>
+
+<h3 id="r4">R4 — Popping a list head only advances <code>lhead</code> and never reclaims slots: queue workloads keep growing</h3>
+<table>
+<tr><th>Severity</th><td><strong>High</strong></td><th>Category</th><td>Performance issue · slaredis · resource growth</td></tr>
+<tr><th>Status</th><td colspan="3">Confirmed (re-run 2026-12-09); growth exceeds what slot retention alone explains</td></tr>
+<tr><th>Location</th><td colspan="3"><code>slaredis@378e636 src/store.sla:877-883</code></td></tr>
+</table>
+<p><strong>Offending code</strong></p>
+<p><code>slaredis@378e636 src/store.sla:877-883</code></p>
+<pre>  877| fn list_pop_head(s: &amp;Store, e: u64) -&gt; Vec&lt;u8&gt; {
+  878|     let hp_h: u64 = s.entries[e].lhead;
+  879|     let hp_val = bytes_clone(&amp;s.entries[e].litems[hp_h]);
+  880|     s.entries[e].litems[hp_h] = Vec::new();
+  881|     s.entries[e].lhead = hp_h + 1;
+  882|     return hp_val;
+  883| }</pre>
+<p><strong>Repro and observed output</strong></p>
+<pre>$ SLAREDIS_LOOP_MODEL=poll SLAREDIS_PORT=16399 ./slaredis_bin2 &amp;
+$ python3 q.py $PID 10000      # RPUSH q x / LPOP q pairs, 1000 per batch, fresh server
+rss before KB 1980
+10000 rpush/lpop pairs in 1.6s; rss after KB 184896
+b':1\r\n'                      # LLEN q stays 1
+$ python3 q.py $PID 20000      # fresh server
+20000 rpush/lpop pairs in 3.2s; rss after KB 364520</pre>
+<p>Re-run: +179 MB for 10k pairs and +356 MB for 20k, about 18 KB per pair, linear in that range. First audit: +28 MB for 10k pairs (2.8 KB/pair) and 1,801,520 KB RSS for 100k pairs (about 18 KB/pair, 21.9 s); the first 10k-pair figure was not reproduced this time. Each pair is two commands, so R3's ~0.9 KB per command is included.</p>
+<p><strong>Root cause</strong></p>
+<p><code>list_pop_head</code> sets <code>litems[lhead]</code> to an empty Vec (line 880) and bumps <code>lhead</code> (line 881); <code>litems</code> never shrinks, and <code>list_push_head</code> only reuses slots when <code>lhead &gt; 0</code>. As long as a producer/consumer queue never empties (so no tombstone), <code>litems</code> grows without bound. About 18 KB per pair is far more than one empty Vec header, so other allocations grow with it too (suspected: old buffers not freed when <code>litems</code> grows, or the same root as R3); not located.</p>
+<p><strong>Suggested fix</strong></p>
+<p>After line 881, compact the remaining elements to the front when <code>lhead &gt; len/2</code> and above some threshold; or switch to a ring buffer / quicklist.</p>
+
+<h3 id="r7">R7 — Active expiry scans the whole table every ~100 ms</h3>
+<table>
+<tr><th>Severity</th><td><strong>Medium</strong></td><th>Category</th><td>Performance issue · slaredis · performance</td></tr>
+<tr><th>Status</th><td colspan="3">Confirmed (re-run 2026-12-09, poll model)</td></tr>
+<tr><th>Location</th><td colspan="3"><code>slaredis@378e636 src/store.sla:1140-1151</code><br><code>slaredis@378e636 src/server.sla:698</code></td></tr>
+</table>
+<p><strong>Offending code</strong></p>
+<p><code>slaredis@378e636 src/store.sla:1140-1151</code></p>
+<pre> 1140| fn store_sweep(s: &amp;Store, now_ms: i64) -&gt; u64 {
+ 1141|     let removed: u64 = 0;
+ 1142|     let i: u64 = 0;
+ 1143|     while i &lt; len(s.entries) {
+ 1144|         if s.entries[i].kind != KIND_DEAD {
+ 1145|             if entry_expired(s, i, now_ms) {
+ 1146|                 entry_tombstone(s, i);
+ 1147|                 removed = removed + 1;
+ 1148|             };
+ 1149|         };
+ 1150|         i = i + 1;
+ 1151|     }</pre>
+<p><code>slaredis@378e636 src/server.sla:698</code></p>
+<pre>  698|         if now_ms - last_sweep &gt;= 100 {</pre>
+<p><strong>Repro and observed output</strong></p>
+<pre>$ SLAREDIS_LOOP_MODEL=poll SLAREDIS_PORT=16399 ./slaredis_bin2 &amp;
+$ python3 sweep.py $PID 100000     # N SET key:i v EX 100000, then idle 3 s, then 200 PINGs
+100000 keys with TTL: idle server CPU over 3s = 0.23s
+PING latency ms p50=0.02 p99=3.66 max=4.39
+$ python3 sweep.py $PID 200000     # fresh server
+200000 keys with TTL: idle server CPU over 3s = 0.44s       (~15% of one core)
+PING latency ms p50=0.02 p99=14.04 max=14.13</pre>
+<p>Doubling the keys raises idle CPU ×1.9 (linear) and p99 from 3.66 to 14.04 ms. Extrapolating linearly, 2 million keys need about 150 ms per sweep — longer than the 100 ms period, so the server would stall continuously. First audit: 200k keys 0.47 s, p99 14.38 ms.</p>
+<p><strong>Root cause</strong></p>
+<p><code>store_sweep</code> walks every entry (lines 1143-1151) and is called about every 100 ms by <code>now_ms - last_sweep &gt;= 100</code> on server.sla line 698; the goroutine model's <code>g_sweep_step</code> does the same while holding the store lock.</p>
+<p><strong>Suggested fix</strong></p>
+<p>Use Redis-style adaptive sampling (20 random TTL keys per round, continue while &gt;25% expired, under a time budget), or keep a separate volatile-key set / min-heap scanned with an incremental cursor.</p>
+
+<h3 id="n4">N4 — No upstream connection reuse: each proxied request creates a client with <code>keep_alive = false</code></h3>
+<table>
+<tr><th>Severity</th><td><strong>Medium</strong></td><th>Category</th><td>Performance issue · slanginx · performance</td></tr>
+<tr><th>Status</th><td colspan="3">Suspected (code reading, not reproduced)</td></tr>
+<tr><th>Location</th><td colspan="3"><code>slanginx@141339e src/proxy.sla:372-373</code><br><code>sci@f28c8085 src/runtime/sa_http_client/v2_core.zig:381-382</code></td></tr>
+</table>
+<p><strong>Offending code</strong></p>
+<p><code>slanginx@141339e src/proxy.sla:372-373</code></p>
+<pre>  372|     let client: ptr = PTR_NULL();
+  373|     if sa_http_client_new_v2(0, STR_PTR(""), 0, &amp;client) != 0 {</pre>
+<p><code>sci@f28c8085 src/runtime/sa_http_client/v2_core.zig:381-382</code></p>
+<pre>  381|     var http_request = request.client.client.request(request.method, uri, .{
+  382|         .keep_alive = false,</pre>
+<p><strong>Repro and observed output</strong></p>
+<p>Not measured (code reading). proxy.sla line 373 calls <code>sa_http_client_new_v2</code> per request and sci's v2_core.zig line 382 hard-codes <code>.keep_alive = false</code>: one TCP handshake and teardown per request, piling up TIME_WAIT, exhausting ports and raising p99 under load.</p>
+<p><strong>Root cause</strong></p>
+<p>No connection pool.</p>
+<p><strong>Suggested fix</strong></p>
+<p>Keep a per-worker upstream keep-alive pool and let callers configure keep-alive at v2_core.zig line 382.</p>
+
+<h3 id="n5">N5 — shared_dict sits on one process-wide mutex, and keys are copied with <code>page_allocator</code></h3>
+<table>
+<tr><th>Severity</th><td><strong>Medium</strong></td><th>Category</th><td>Performance issue · slanginx · performance / lock contention</td></tr>
+<tr><th>Status</th><td colspan="3">Suspected (code reading, not reproduced)</td></tr>
+<tr><th>Location</th><td colspan="3"><code>sci@f28c8085 src/runtime/sa_globals.zig:91-93</code><br><code>slanginx@141339e src/shared_dict.sla:391-400</code><br><code>slanginx@141339e src/shared_dict.sla:329</code></td></tr>
+</table>
+<p><strong>Offending code</strong></p>
+<p><code>sci@f28c8085 src/runtime/sa_globals.zig:91-93</code></p>
+<pre>   91|     const alloc = std.heap.page_allocator;
+   92|     globals_mu.lockUncancelable(sio.io());
+   93|     defer globals_mu.unlock(sio.io());</pre>
+<p><code>slanginx@141339e src/shared_dict.sla:391-400</code></p>
+<pre>  391| fn dict_incr(zone: ptr, zone_len: u64,
+  392|              key: ptr, key_len: u64,
+  393|              delta: i64, ttl_s: u64, now: u64,
+  394|              res: &amp;DictNum, ds: &amp;DictScratch) -&gt; i32 {
+  395|     if !dict_zone_ok(zone_len) {
+  396|         return DICT_BAD_ARG;
+  397|     };
+  398|     if !dict_key_ok(key, key_len) {
+  399|         return DICT_BAD_ARG;
+  400|     };</pre>
+<p><code>slanginx@141339e src/shared_dict.sla:329</code></p>
+<pre>  329|             return DICT_FULL;</pre>
+<p><strong>Repro and observed output</strong></p>
+<p>Not measured (code reading). Every cell operation in sa_globals.zig takes the same <code>globals_mu</code> (lines 91-93), and keys are copied with <code>std.heap.page_allocator</code> (at least one page per new key). Each proxied request goes through <code>dict_incr</code> (shared_dict.sla line 391), where <code>dict_read_exp</code> plus <code>u64_add</code> take the lock and look up at least twice; 16 concurrent workers contend on it. Also, <code>dict_incr</code> does not check zone capacity (<code>DICT_FULL</code> exists only on the set path, line 329), and “read expiry, then add/set” is not atomic, so a concurrent expiry reset can lose counts.</p>
+<p><strong>Root cause</strong></p>
+<p>One global lock, page-sized key allocations and non-atomic compound operations.</p>
+<p><strong>Suggested fix</strong></p>
+<p>Shard locks per zone or use atomic counters; allocate keys from an arena or pool; make incr a single-lock compound operation that also checks capacity.</p>
+
+<h2>4. Known issues re-checked (not new findings)</h2>
+
+<table>
+<tr><th>Source</th><th>Known item</th><th>Current status</th></tr>
+<tr><td>slaredis GOROUTINE_DELIVERY §7</td><td>Per-connection ConnJob/CmdReq kept for the process lifetime</td><td>Still present (<code>Box::into_raw</code> at <code>gserver.sla:2396-2408</code>, no free path); accumulates slowly with many short connections</td></tr>
+<tr><td>same</td><td>driver/supervisor table capped at 8192</td><td>Still present (<code>gserver.sla:2378</code>); whether the listener spins at the cap: see R6</td></tr>
+<tr><td>same</td><td>SIGPIPE exposure</td><td>Not verified</td></tr>
+<tr><td>slaredis README</td><td>Inline commands lack quoting; AOF only; no TLS</td><td>Still present; design choices</td></tr>
+<tr><td>slanginx README</td><td>D5 referee quirk; no 301 for directories without a trailing slash</td><td>Still present (<code>main.sla:432-447</code> falls back to index)</td></tr>
+<tr><td>slanginx M1 F1 / repro/server_rss_slope.py</td><td>Per-request RSS growth in the std server face</td><td>Cannot run on aarch64, not re-checked; slaredis R3 is the same class</td></tr>
+<tr><td>slanginx IMPROVE</td><td>D6 HEAD segfault, G4, G5</td><td>Fixed in code (HEAD skips the body, query via <code>get_query_v2</code>, UA via slotted header)</td></tr>
+</table>
+
+<h2>5. Suggested fix order</h2>
+
+<ul>
+<li>Immediately: R1, N1, R8.</li>
+<li>Short term: R2 (incremental parsing), R3/R4 (RSS soak tests, list compaction), R5 (seeded SipHash), R6 (maxclients and EMFILE handling), N2 (ACL normalisation, fail closed).</li>
+<li>Medium term: R7 (sampled expiry), N3/N4/N5/N13 (retry policy, connection pool, lock splitting, overall timeout), N6/N7 (strict CL validation, TE handling).</li>
+</ul>
+
+</body>
+</html>

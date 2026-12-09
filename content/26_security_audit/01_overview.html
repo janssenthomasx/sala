@@ -1,0 +1,124 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Audit Overview and Top Findings</title>
+<link rel="stylesheet" href="../../assets/help.css">
+</head>
+<body class="topic">
+<div class="topic-header">Security and Performance Audit (2026-12) &gt; Audit Overview and Top Findings</div>
+<h1>Audit Overview and Top Findings</h1>
+
+<p><strong>This chapter records the security and performance audit of four repositories in the SA/SLA ecosystem carried out on 2026-12-09: sci (compiler, Referee, toolchain, runtime and standard library), sla (the SLA compiler), slaredis and slanginx.</strong> It contains 77 entries; each gives the repository, file and line numbers (checked against the current source), an excerpt of the offending code, a minimal repro with its observed output, the root cause, and a fix pointing at the line to change. The audit was read-only: none of the four repositories was modified, and the repro material stays in the audit workspace rather than in this repository.</p>
+
+<h2>1. Scope and audited commits</h2>
+
+<table>
+<tr><th>Repository</th><th>Commit (full hash)</th><th>Commit date</th><th>Scope</th></tr>
+<tr><td>sci</td><td><code>f28c8085925551b474cb017a68cb4c44988c2252</code></td><td>2026-12-09 10:14 +0800</td><td>parser/Flattener, Referee, LLVM-C/WASM/JS/C backends, pkg, plugin loading, CLI (cache, daemon); <code>src/runtime/</code>, <code>sa_std/</code>, JS policy shims (shallow)</td></tr>
+<tr><td>sla</td><td><code>5a26bb9008aaf60c3396dd83b26050186cc1408f</code></td><td>2026-12-07 19:26 +0800</td><td>lexer/parser, checker, lowering, text SA codegen, CLI, plugin FFI</td></tr>
+<tr><td>slaredis</td><td><code>378e6361fa0b9472a5a10bc12f948d5757b5532c</code></td><td>2026-12-05 19:57 +0800</td><td>RESP parsing, poll and goroutine server models, storage, AUTH</td></tr>
+<tr><td>slanginx</td><td><code>141339e67b294e75fa4f662bc3450e9ea2ad3344</code></td><td>2026-11-22 07:43 +0000</td><td>path resolution and traversal defence, reverse proxy, ACL, shared_dict, logging, status endpoint</td></tr>
+</table>
+
+<p>Each is the current commit of the janssenthomasx fork.</p>
+
+<h2>2. Environment and method</h2>
+
+<ul>
+<li>Environment: aarch64 Linux sandbox (2 vCPU, 7.8 GB RAM, about 2.2 GB available); <code>sa 0.0.1-f28c8085</code> (ReleaseFast with debug_info); the sla release binary; the project's bundled zig 0.17; WASM under node <code>node:wasi</code>.</li>
+<li>Platform limits: sci's goroutine runtime supports only x86_64 Linux, so slanginx could not run end to end and slaredis ran only in the poll model; AVX2 kernels did not run.</li>
+<li>Method: code reading; hand-built adversarial inputs; mutation fuzzing (sci: 1000 iterations × 2 seeds; sla: subprocess fuzzing, 2 processes × 7 minutes, about 14 CPU-minutes); running compiled programs on native / WASM / JS; C harnesses linked against <code>libsa_std.so</code>; Zig unit tests and <code>zig run</code>; Python equivalence models; component tests via <code>sla test --test-backend sa</code>; timing and RSS measurement; crash sites located with an LD_PRELOAD signal handler plus addr2line.</li>
+<li>Verification: after the first draft every line number was re-checked against the current source with <code>sed -n</code>, and code excerpts are cut by script directly from the files at the audited commit. Repros cheaper than about a minute were re-run on 2026-12-09 and the pages quote that actual output, noting every difference from the first run. Cases that would exhaust sandbox memory (R1's 8 MB OOM) were not re-run.</li>
+</ul>
+
+<h2>3. Legend</h2>
+
+<table>
+<tr><th>Severity</th><th>Meaning</th></tr>
+<tr><td>Critical</td><td>An accepted program or unauthenticated remote input directly breaks memory safety or crashes/exhausts the service</td></tr>
+<tr><td>High</td><td>Exploitable soundness bug, permission bypass, injection, or significant resource exhaustion</td></tr>
+<tr><td>Medium</td><td>Bypass or DoS under specific conditions, or a clear performance degradation</td></tr>
+<tr><td>Low / Low-Medium</td><td>Defence in depth, defaults, edge-case correctness</td></tr>
+<tr><td>Info / —</td><td>Informational record or negative result</td></tr>
+</table>
+
+<ul>
+<li><strong>Confirmed</strong>: reproduced, with command and observed output; “component level” means reproduced at function/library level, not end to end; “equivalence model” means reproduced with a model that mirrors the algorithm line by line.</li>
+<li><strong>Suspected</strong>: judged from code reading only; file:line and a code excerpt are still given.</li>
+<li>Each page has two parts: <strong>A. Low-level vulnerabilities</strong> (memory safety, soundness, injection, DoS, permission bypass, plus related correctness/informational items) and <strong>B. Performance issues</strong>.</li>
+</ul>
+
+<h2>4. Top findings: every Critical and High (in fix-priority order)</h2>
+
+<table>
+<tr><th>#</th><th>ID</th><th>Severity</th><th>Repo</th><th>Part</th><th>Status</th><th>Issue</th><th>Key location</th></tr>
+<tr><td>1</td><td><a href="02_sci_compiler.html#sci-01">SCI-01</a></td><td><strong>Critical</strong></td><td>sci</td><td>A vuln</td><td>Confirmed</td><td><code>bitcast &lt;int&gt; as ptr</code> and <code>load … as ptr</code> forge arbitrary pointers in ordinary functions</td><td><code>sci@f28c8085 src/verifier/verify_body_arms_alloc_borrow.zig:259-263</code></td></tr>
+<tr><td>2</td><td><a href="02_sci_compiler.html#sci-02">SCI-02</a></td><td><strong>Critical</strong></td><td>sci</td><td>A vuln</td><td>Confirmed</td><td><code>ptr_add</code> from an Active parent is detached; it stays usable after <code>!a</code></td><td><code>sci@f28c8085 src/verifier/verify_body_arms_alloc_borrow.zig:279-291</code></td></tr>
+<tr><td>3</td><td><a href="02_sci_compiler.html#sci-03">SCI-03</a></td><td><strong>Critical</strong></td><td>sci</td><td>A vuln</td><td>Confirmed</td><td>Negative offsets, register offsets and unknown sizes pass; no runtime bounds check in the backends</td><td><code>sci@f28c8085 src/verifier/snapshot_merge_state_in_scope.zig:209-215</code></td></tr>
+<tr><td>4</td><td><a href="03_sci_runtime.html#rt-01">RT-01</a></td><td><strong>Critical</strong></td><td>sci (runtime)</td><td>A vuln</td><td>Confirmed</td><td>Most fs/net/dlopen/process exports never call <code>policyAllows</code>; under deny-all a program can still read/write files, dlopen and bind UDP</td><td><code>sci@f28c8085 src/runtime/sa_std/std_fs.zig:41</code></td></tr>
+<tr><td>5</td><td><a href="04_sla.html#sla-01">SLA-01</a></td><td><strong>Critical</strong></td><td>sla</td><td>A vuln</td><td>Confirmed</td><td>Indexing fixed arrays <code>[T;N]</code>, slices <code>&amp;[T]</code> and arrays inside structs has no bounds check at all</td><td><code>sla@5a26bb9 crates/sla-codegen-text/src/place.rs:231-238</code></td></tr>
+<tr><td>6</td><td><a href="05_slaredis_slanginx.html#r1">R1</a></td><td><strong>Critical</strong></td><td>slaredis</td><td>A vuln</td><td>Confirmed</td><td>Input is buffered without limit before AUTH with ~50–100× memory amplification: ~8 MB from an unauthenticated client OOMs the process</td><td><code>slaredis@378e636 src/resp.sla:25-26</code></td></tr>
+<tr><td>7</td><td><a href="05_slaredis_slanginx.html#n1">N1</a></td><td><strong>High</strong></td><td>slanginx</td><td>A vuln</td><td>Confirmed (component)</td><td>The reverse proxy splices the percent-decoded path into the upstream URL; <code>%0d%0a</code> becomes a real CRLF</td><td><code>slanginx@141339e src/proxy.sla:500-507</code></td></tr>
+<tr><td>8</td><td><a href="05_slaredis_slanginx.html#r8">R8</a></td><td><strong>High</strong></td><td>slaredis / slanginx</td><td>A vuln</td><td>Confirmed</td><td>Neither repo compiles on the current toolchain; after compile fixes, a single SET/HSET/SADD crashes the poll-model server</td><td><code>slaredis@378e636 src/server.sla:272-273</code></td></tr>
+<tr><td>9</td><td><a href="03_sci_runtime.html#rt-03">RT-03</a></td><td><strong>High</strong></td><td>sci (runtime)</td><td>A vuln</td><td>Confirmed</td><td><code>parseWsFrame</code> adds <code>idx + payload_len</code> unchecked; a 64-bit length field wraps it</td><td><code>sci@f28c8085 src/runtime/sa_net_primitives.zig:45-49</code></td></tr>
+<tr><td>10</td><td><a href="03_sci_runtime.html#rt-02">RT-02</a></td><td><strong>High</strong></td><td>sci (runtime)</td><td>A vuln</td><td>Confirmed</td><td>The fs allow-list matches raw string prefixes: <code>/tmp/sb/../../etc/hostname</code> passes <code>/tmp/sb</code></td><td><code>sci@f28c8085 src/runtime/sa_policy.zig:243-250</code></td></tr>
+<tr><td>11</td><td><a href="02_sci_compiler.html#sci-07">SCI-07</a></td><td><strong>High</strong></td><td>sci</td><td>A vuln</td><td>Confirmed</td><td><code>sa pkg install -g … --ref ../../…</code> builds a path outside the cache and runs <code>deleteTree</code> on it</td><td><code>sci@f28c8085 src/pkg/fetch.zig:53-58</code></td></tr>
+<tr><td>12</td><td><a href="04_sla.html#sla-02">SLA-02</a></td><td><strong>High</strong></td><td>sla</td><td>A vuln</td><td>Confirmed</td><td>One unclosed backtick template literal makes the lexer emit <code>Invalid</code> forever until allocation fails</td><td><code>sla@5a26bb9 crates/sla-lexer/src/lexer.rs:111-113</code></td></tr>
+<tr><td>13</td><td><a href="02_sci_compiler.html#sci-05">SCI-05</a></td><td><strong>High</strong></td><td>sci</td><td>A vuln</td><td>Confirmed</td><td><code>alloc</code> result is never null-checked: huge <code>alloc N</code> + <code>store a+K</code> writes absolute address K</td><td><code>sci@f28c8085 src/emit_llvm_llvmc_shim.c:1862-1866</code></td></tr>
+<tr><td>14</td><td><a href="02_sci_compiler.html#sci-04">SCI-04</a></td><td><strong>High</strong></td><td>sci</td><td>A vuln</td><td>Confirmed</td><td>Static bounds check compares only the start offset, not the access width</td><td><code>sci@f28c8085 src/verifier/snapshot_merge_state_in_scope.zig:358-364</code></td></tr>
+<tr><td>15</td><td><a href="02_sci_compiler.html#sci-06">SCI-06</a></td><td><strong>High</strong></td><td>sci</td><td>A vuln</td><td>Confirmed</td><td>A <code>stack_alloc</code> pointer escapes through <code>store … as ptr</code> into caller memory</td><td><code>sci@f28c8085 src/verifier/verify_body_arms_alloc_borrow.zig:111-118</code></td></tr>
+<tr><td>16</td><td><a href="04_sla.html#sla-03">SLA-03</a></td><td><strong>High</strong></td><td>sla</td><td>A vuln</td><td>Confirmed</td><td>Safe code can cast integers to pointers and dereference them without <code>unsafe</code></td><td><code>sla@5a26bb9 crates/sla-checker/src/check_expr.rs:96-98</code></td></tr>
+<tr><td>17</td><td><a href="04_sla.html#sla-04">SLA-04</a></td><td><strong>High</strong></td><td>sla</td><td>A vuln</td><td>Confirmed</td><td>Integer widths are not enforced: overflow, <code>i64 as i32</code> and <code>u8 = 300</code> are never truncated</td><td><code>sla@5a26bb9 crates/sla-codegen-text/src/expr.rs:348-352</code></td></tr>
+<tr><td>18</td><td><a href="04_sla.html#sla-06">SLA-06</a></td><td><strong>High</strong></td><td>sla</td><td>A vuln</td><td>Confirmed</td><td>Unbounded recursion in every pass: ~1000-term <code>1+1+…</code>, 1000 nested <code>{}</code> or 3000 parens overflow the stack</td><td><code>sla@5a26bb9 crates/sla-checker/src/check_binary.rs:33-35</code></td></tr>
+<tr><td>19</td><td><a href="04_sla.html#sla-05">SLA-05</a></td><td><strong>High</strong></td><td>sla</td><td>A vuln</td><td>Confirmed</td><td>A reference to a local wrapped in a struct or <code>Vec&lt;&amp;T&gt;</code> and returned passes the checker</td><td><code>sla@5a26bb9 crates/sla-checker/src/check_field_borrow.rs:324-326</code></td></tr>
+<tr><td>20</td><td><a href="02_sci_compiler.html#sci-08">SCI-08</a></td><td><strong>High</strong></td><td>sci</td><td>A vuln</td><td>Suspected</td><td><code>require_plugin &lt;path&gt;</code> in <code>sa.mod</code> auto-runs <code>zig build</code> in that directory, dlopens the result and skips the runtime policy</td><td><code>sci@f28c8085 src/plugins/runtime_load.zig:67-71</code></td></tr>
+<tr><td>21</td><td><a href="03_sci_runtime.html#rt-04">RT-04</a></td><td><strong>High</strong></td><td>sci (runtime)</td><td>A vuln</td><td>Suspected</td><td><code>ARC_WEAK_UPGRADE</code> loads then <code>rmw_add</code>s instead of a CAS loop</td><td><code>sci@f28c8085 sa_std/core/cell/arc.sa:209-216</code></td></tr>
+<tr><td>22</td><td><a href="03_sci_runtime.html#rt-05">RT-05</a></td><td><strong>High</strong></td><td>sci (runtime)</td><td>A vuln</td><td>Suspected</td><td><code>ARC_MAKE_MUT</code> neither checks uniqueness nor clones; <code>ARC_TRY_UNWRAP</code> only loads; <code>ARC_DECREMENT_STRONG_COUNT</code> never frees at 0</td><td><code>sci@f28c8085 sa_std/core/cell/arc.sa:124-131</code></td></tr>
+<tr><td>23</td><td><a href="05_slaredis_slanginx.html#r2">R2</a></td><td><strong>High</strong></td><td>slaredis</td><td>B perf</td><td>Confirmed</td><td>Large multi-argument commands are re-parsed and re-copied from the start every round: O(n²) CPU and memory</td><td><code>slaredis@378e636 src/resp.sla:115-118</code></td></tr>
+<tr><td>24</td><td><a href="05_slaredis_slanginx.html#r3">R3</a></td><td><strong>High</strong></td><td>slaredis</td><td>B perf</td><td>Confirmed</td><td>About 0.9–1 KB of memory per command, growing linearly and never released</td><td><code>slaredis@378e636 src/resp.sla:28-30</code></td></tr>
+<tr><td>25</td><td><a href="05_slaredis_slanginx.html#r4">R4</a></td><td><strong>High</strong></td><td>slaredis</td><td>B perf</td><td>Confirmed</td><td>Popping a list head only advances <code>lhead</code> and never reclaims slots: queue workloads keep growing</td><td><code>slaredis@378e636 src/store.sla:877-883</code></td></tr>
+</table>
+
+<h2>5. Counts per page</h2>
+
+<table>
+<tr><th>Page</th><th>A vulnerabilities</th><th>B performance</th><th>Critical</th><th>High</th><th>Medium</th><th>Low/Low-Medium</th><th>Info/—</th></tr>
+<tr><td><a href="02_sci_compiler.html">sci: Compiler, Referee and Toolchain</a></td><td>17</td><td>1</td><td>3</td><td>5</td><td>6</td><td>4</td><td>0</td></tr>
+<tr><td><a href="03_sci_runtime.html">sci: Runtime and Standard Library</a></td><td>13</td><td>4</td><td>1</td><td>4</td><td>7</td><td>5</td><td>0</td></tr>
+<tr><td><a href="04_sla.html">sla Compiler</a></td><td>14</td><td>1</td><td>1</td><td>5</td><td>4</td><td>2</td><td>3</td></tr>
+<tr><td><a href="05_slaredis_slanginx.html">slaredis and slanginx</a></td><td>21</td><td>6</td><td>1</td><td>5</td><td>8</td><td>11</td><td>2</td></tr>
+<tr><td><strong>Total</strong></td><td><strong>65</strong></td><td><strong>12</strong></td><td><strong>6</strong></td><td><strong>19</strong></td><td><strong>25</strong></td><td><strong>22</strong></td><td><strong>5</strong></td></tr>
+</table>
+
+<h2>6. Cross-repository patterns</h2>
+
+<ul>
+<li><strong>Integer → pointer with no gate</strong>: at the SA layer <code>armOp</code> marks <code>bitcast … as ptr</code> untracked (SCI-01, <code>verify_body_arms_alloc_borrow.zig:261</code>); at the SLA layer <code>cast_allowed</code> permits integer ↔ pointer without looking at <code>unsafe_depth</code> (SLA-03, <code>check_expr_util.rs:87-92</code>).</li>
+<li><strong>No runtime bounds checks</strong>: SA's negative/dynamic offsets pass (SCI-03, SCI-04), and SLA's array/slice indexing (SLA-01, <code>place.rs:231-238</code>) is a bare <code>ptr_add</code>.</li>
+<li><strong>Predictable hashing</strong>: both the sa_std HashMap (RT-06, seed 0) and the slaredis keyspace (R5, unseeded FNV-1a) admit offline-crafted collisions.</li>
+<li><strong>Fail-open defaults</strong>: the runtime policy allows everything when unconfigured (RT-17), the slanginx ACL is skipped when the peer address is unknown (N2), and the plugin hash check passes when fields are missing (SCI-09).</li>
+<li><strong>Toolchain drift</strong>: slaredis/slanginx no longer compile on current sla, the move path crashes (R8), and the per-command leak (R3) may also come from the toolchain.</li>
+</ul>
+
+<h2>7. Coverage limits and areas not audited</h2>
+
+<ul>
+<li>sci: bc2sa (the LLVM bitcode importer) was not audited (its output goes through the same Referee, so SCI-01–06 apply); no cross-backend comparison with the C backend; the <code>sa run</code> interpreter path was not explored in depth; whether SCI-07 can be triggered by a manifest alone is unconfirmed.</li>
+<li>sci runtime: about 40 minutes; large modules such as TLS/QUIC/SSH/PG/MySQL/HTTP2/YAML/TOML were not audited; the concurrency findings (RT-04/05/09) were not exercised with a real race.</li>
+<li>sla: no nightly/cargo-fuzz, subprocess fuzzing only; no dedicated capability-mask bypass cases; no soundness probes on the SAB backend; SLA-05's run-time corruption was not reproduced on this platform.</li>
+<li>slaredis/slanginx: the goroutine model (the default) never ran; N1 and N13 need end-to-end confirmation on x86_64; SIGPIPE exposure unverified; slanginx F1 (per-request RSS slope) not re-checked.</li>
+<li>This was a single time-boxed audit; issues not listed here may still exist.</li>
+</ul>
+
+<h2>8. Pages in this chapter</h2>
+
+<ul>
+<li><a href="02_sci_compiler.html">sci: Compiler, Referee and Toolchain</a> — 18 entries</li>
+<li><a href="03_sci_runtime.html">sci: Runtime and Standard Library</a> — 17 entries</li>
+<li><a href="04_sla.html">sla Compiler</a> — 15 entries</li>
+<li><a href="05_slaredis_slanginx.html">slaredis and slanginx</a> — 27 entries</li>
+</ul>
+
+</body>
+</html>

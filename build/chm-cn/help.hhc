@@ -1886,6 +1886,54 @@
 </OBJECT>
 </UL>
 </UL>
+<UL>
+<LI> <OBJECT type="text/site properties">
+<param name="ImageNumber" value="11">
+</OBJECT>
+<LI> <OBJECT type="text/sitemap"><param name="Name" value="安全与性能审计（2026-12）">
+<param name="Local" value="../../dist/cn/content/26_security_audit/01_overview.html">
+</OBJECT>
+<UL>
+<LI> <OBJECT type="text/site properties">
+<param name="ImageNumber" value="11">
+</OBJECT>
+<LI> <OBJECT type="text/sitemap"><param name="Name" value="审计概览与重点发现">
+<param name="Local" value="../../dist/cn/content/26_security_audit/01_overview.html">
+</OBJECT>
+</UL>
+<UL>
+<LI> <OBJECT type="text/site properties">
+<param name="ImageNumber" value="11">
+</OBJECT>
+<LI> <OBJECT type="text/sitemap"><param name="Name" value="sci：编译器、Referee 与工具链">
+<param name="Local" value="../../dist/cn/content/26_security_audit/02_sci_compiler.html">
+</OBJECT>
+</UL>
+<UL>
+<LI> <OBJECT type="text/site properties">
+<param name="ImageNumber" value="11">
+</OBJECT>
+<LI> <OBJECT type="text/sitemap"><param name="Name" value="sci：运行时与标准库">
+<param name="Local" value="../../dist/cn/content/26_security_audit/03_sci_runtime.html">
+</OBJECT>
+</UL>
+<UL>
+<LI> <OBJECT type="text/site properties">
+<param name="ImageNumber" value="11">
+</OBJECT>
+<LI> <OBJECT type="text/sitemap"><param name="Name" value="sla 编译器">
+<param name="Local" value="../../dist/cn/content/26_security_audit/04_sla.html">
+</OBJECT>
+</UL>
+<UL>
+<LI> <OBJECT type="text/site properties">
+<param name="ImageNumber" value="11">
+</OBJECT>
+<LI> <OBJECT type="text/sitemap"><param name="Name" value="slaredis 与 slanginx">
+<param name="Local" value="../../dist/cn/content/26_security_audit/05_slaredis_slanginx.html">
+</OBJECT>
+</UL>
+</UL>
 </UL>
 </BODY>
 </HTML>

@@ -41,12 +41,16 @@
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="084709d"><param name="Local" value="../../dist/cn/content/25_rust2asm/04_example.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="100k 行"><param name="Local" value="../../dist/cn/content/25_rust2asm/03_speed.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="100MB档"><param name="Local" value="../../dist/cn/content/06_stdlib/11_encoding.html"></OBJECT>
+<LI> <OBJECT type="text/sitemap"><param name="Name" value="141339e"><param name="Local" value="../../dist/cn/content/26_security_audit/01_overview.html"></OBJECT>
+<LI> <OBJECT type="text/sitemap"><param name="Name" value="2026-12-09"><param name="Local" value="../../dist/cn/content/26_security_audit/01_overview.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="2x"><param name="Local" value="../../dist/cn/content/04_cli/13_bun_peer.html"></OBJECT>
+<LI> <OBJECT type="text/sitemap"><param name="Name" value="378e636"><param name="Local" value="../../dist/cn/content/26_security_audit/01_overview.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="3d"><param name="Local" value="../../dist/cn/content/05_plugins/08_3dengines.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="3D 格式"><param name="Local" value="../../dist/cn/content/01_overview/21_sax3d_whitepaper.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="3d_ecs.sal"><param name="Local" value="../../dist/cn/content/11_ecs/04_sa3d_ecs.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="520"><param name="Local" value="../../dist/cn/content/03_sa_asm/07_sab_parity.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="57 ms"><param name="Local" value="../../dist/cn/content/25_rust2asm/03_speed.html"></OBJECT>
+<LI> <OBJECT type="text/sitemap"><param name="Name" value="5a26bb9"><param name="Local" value="../../dist/cn/content/26_security_audit/01_overview.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="64MiB读修复"><param name="Local" value="../../dist/cn/content/06_stdlib/11_encoding.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value=":memory:"><param name="Local" value="../../dist/cn/content/10_db/06_limits_perf.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="? 错误传播"><param name="Local" value="../../dist/cn/content/02_sla_lang/03_functions.html"></OBJECT>
@@ -54,15 +58,16 @@
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="@expand_tuple"><param name="Local" value="../../dist/cn/content/11_ecs/03_macros.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="@extern"><param name="Local" value="../../dist/cn/content/12_vm/04_ffi_bridge.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="@ffi_wrapper"><param name="Local" value="../../dist/cn/content/09_rust_compare/06_surface_compat.html"></OBJECT>
-<LI> <OBJECT type="text/sitemap"><param name="Name" value="@import"><param name="Local" value="../../dist/cn/content/06_stdlib/13_usage_guide.html"></OBJECT>
+<LI> <OBJECT type="text/sitemap"><param name="Name" value="@import"><param name="Local" value="../../dist/cn/content/26_security_audit/02_sci_compiler.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="@overload"><param name="Local" value="../../dist/cn/content/09_rust_compare/04_macros.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="@test"><param name="Local" value="../../dist/cn/content/02_sla_lang/01_lexical.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="@test 模式"><param name="Local" value="../../dist/cn/content/12_vm/06_examples.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="[MACRO]"><param name="Local" value="../../dist/cn/content/12_vm/03_internals.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="[REP]"><param name="Local" value="../../dist/cn/content/12_vm/03_internals.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="^ XOR"><param name="Local" value="../../dist/cn/content/09_rust_compare/06_surface_compat.html"></OBJECT>
-<LI> <OBJECT type="text/sitemap"><param name="Name" value="aarch64"><param name="Local" value="../../dist/cn/content/13_build/03_cross_arm_mac.html"></OBJECT>
+<LI> <OBJECT type="text/sitemap"><param name="Name" value="aarch64"><param name="Local" value="../../dist/cn/content/26_security_audit/01_overview.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="ACID"><param name="Local" value="../../dist/cn/content/10_db/05_vs_sqlite.html"></OBJECT>
+<LI> <OBJECT type="text/sitemap"><param name="Name" value="acl"><param name="Local" value="../../dist/cn/content/26_security_audit/05_slaredis_slanginx.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="agent"><param name="Local" value="../../dist/cn/content/01_overview/06_scodex_mini.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="agy-json"><param name="Local" value="../../dist/cn/content/06_stdlib/11_encoding.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="AI"><param name="Local" value="../../dist/cn/content/19_psa_intro/01_what_is_psa.html"></OBJECT>
@@ -78,6 +83,7 @@
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="app.sax"><param name="Local" value="../../dist/cn/content/07_ui/03_project_structure.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="apply_patch"><param name="Local" value="../../dist/cn/content/12_vm/07_codex_ultra.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="Arc"><param name="Local" value="../../dist/cn/content/06_stdlib/05_collections.html"></OBJECT>
+<LI> <OBJECT type="text/sitemap"><param name="Name" value="arc"><param name="Local" value="../../dist/cn/content/26_security_audit/03_sci_runtime.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="args"><param name="Local" value="../../dist/cn/content/06_stdlib/07_env.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="argv"><param name="Local" value="../../dist/cn/content/25_rust2asm/04_example.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="ARM"><param name="Local" value="../../dist/cn/content/13_build/03_cross_arm_mac.html"></OBJECT>
@@ -91,6 +97,7 @@
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="asyncio"><param name="Local" value="../../dist/cn/content/06_stdlib/24_python_net_census.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="atomic_load"><param name="Local" value="../../dist/cn/content/03_sa_asm/02_sa_syntax.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="ATS"><param name="Local" value="../../dist/cn/content/06_stdlib/25_ios_net_census.html"></OBJECT>
+<LI> <OBJECT type="text/sitemap"><param name="Name" value="auth"><param name="Local" value="../../dist/cn/content/26_security_audit/05_slaredis_slanginx.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="await"><param name="Local" value="../../dist/cn/content/17_rust_beginners/07_modules_async.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="B-Tree"><param name="Local" value="../../dist/cn/content/10_db/05_vs_sqlite.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="base.txz"><param name="Local" value="../../dist/cn/content/13_build/04_freebsd.html"></OBJECT>
@@ -101,6 +108,8 @@
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="benchmark"><param name="Local" value="../../dist/cn/content/15_sa2c/06_perf.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="Bevy"><param name="Local" value="../../dist/cn/content/11_ecs/01_overview.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="Bevy 移植"><param name="Local" value="../../dist/cn/content/09_rust_compare/04_macros.html"></OBJECT>
+<LI> <OBJECT type="text/sitemap"><param name="Name" value="bigint"><param name="Local" value="../../dist/cn/content/26_security_audit/02_sci_compiler.html"></OBJECT>
+<LI> <OBJECT type="text/sitemap"><param name="Name" value="bitcast"><param name="Local" value="../../dist/cn/content/26_security_audit/02_sci_compiler.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="bitcode"><param name="Local" value="../../dist/cn/content/05_plugins/17_bc2sa.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="blob"><param name="Local" value="../../dist/cn/content/10_db/03_api.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="block copy"><param name="Local" value="../../dist/cn/content/03_sa_asm/11_memcpy.html"></OBJECT>
@@ -160,10 +169,13 @@
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="const"><param name="Local" value="../../dist/cn/content/08_faq/01_faq.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="const 字段"><param name="Local" value="../../dist/cn/content/02_sla_lang/11_reversed_mutability.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="constant time"><param name="Local" value="../../dist/cn/content/03_sa_asm/12_security_hardening.html"></OBJECT>
+<LI> <OBJECT type="text/sitemap"><param name="Name" value="content-length"><param name="Local" value="../../dist/cn/content/26_security_audit/05_slaredis_slanginx.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="continue"><param name="Local" value="../../dist/cn/content/24_sa2/02_syntax.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="copy"><param name="Local" value="../../dist/cn/content/17_rust_beginners/03_copy_clone_derive.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="cpp2sa"><param name="Local" value="../../dist/cn/content/01_overview/14_cpp2sa_go2sa.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="CPython"><param name="Local" value="../../dist/cn/content/06_stdlib/24_python_net_census.html"></OBJECT>
+<LI> <OBJECT type="text/sitemap"><param name="Name" value="critical"><param name="Local" value="../../dist/cn/content/26_security_audit/01_overview.html"></OBJECT>
+<LI> <OBJECT type="text/sitemap"><param name="Name" value="crlf 注入"><param name="Local" value="../../dist/cn/content/26_security_audit/05_slaredis_slanginx.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="CryptoHasher"><param name="Local" value="../../dist/cn/content/05_plugins/19_bun.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="CSS"><param name="Local" value="../../dist/cn/content/07_ui/04_styling.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="CTMC"><param name="Local" value="../../dist/cn/content/01_overview/20_biochem_education_language.html"></OBJECT>
@@ -196,7 +208,7 @@
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="disasm"><param name="Local" value="../../dist/cn/content/04_cli/06_sab.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="div"><param name="Local" value="../../dist/cn/content/15_sa2c/03_semantics.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="divmod"><param name="Local" value="../../dist/cn/content/18_py_to_sla/04_functions_tuples.html"></OBJECT>
-<LI> <OBJECT type="text/sitemap"><param name="Name" value="dlopen"><param name="Local" value="../../dist/cn/content/15_sa2c/04_extern.html"></OBJECT>
+<LI> <OBJECT type="text/sitemap"><param name="Name" value="dlopen"><param name="Local" value="../../dist/cn/content/26_security_audit/03_sci_runtime.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="dns"><param name="Local" value="../../dist/cn/content/06_stdlib/22_go_net_census.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="DnsResolver"><param name="Local" value="../../dist/cn/content/06_stdlib/21_android_net_census.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="drop"><param name="Local" value="../../dist/cn/content/02_sla_lang/06_ownership.html"></OBJECT>
@@ -211,6 +223,7 @@
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="E_FUEL_EXHAUSTED"><param name="Local" value="../../dist/cn/content/12_vm/05_limits.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="ECS"><param name="Local" value="../../dist/cn/content/11_ecs/01_overview.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="else"><param name="Local" value="../../dist/cn/content/01_overview/22_silent_surface.html"></OBJECT>
+<LI> <OBJECT type="text/sitemap"><param name="Name" value="emfile"><param name="Local" value="../../dist/cn/content/26_security_audit/05_slaredis_slanginx.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="endbr64"><param name="Local" value="../../dist/cn/content/03_sa_asm/12_security_hardening.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="EntityId"><param name="Local" value="../../dist/cn/content/11_ecs/04_sa3d_ecs.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="env"><param name="Local" value="../../dist/cn/content/16_policy/01_overview.html"></OBJECT>
@@ -231,8 +244,10 @@
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="extern.allow"><param name="Local" value="../../dist/cn/content/12_vm/04_ffi_bridge.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="F-perf"><param name="Local" value="../../dist/cn/content/01_overview/25_slaredis_impl.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="f-string"><param name="Local" value="../../dist/cn/content/19_psa_intro/08_example.html"></OBJECT>
+<LI> <OBJECT type="text/sitemap"><param name="Name" value="f28c8085"><param name="Local" value="../../dist/cn/content/26_security_audit/01_overview.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="f32"><param name="Local" value="../../dist/cn/content/15_sa2c/03_semantics.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="f64"><param name="Local" value="../../dist/cn/content/06_stdlib/03_fmt.html"></OBJECT>
+<LI> <OBJECT type="text/sitemap"><param name="Name" value="fail-open"><param name="Local" value="../../dist/cn/content/26_security_audit/03_sci_runtime.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="fallback"><param name="Local" value="../../dist/cn/content/08_faq/04_performance.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="FallthroughForbidden"><param name="Local" value="../../dist/cn/content/19_psa_intro/08_example.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="FAQ"><param name="Local" value="../../dist/cn/content/08_faq/01_faq.html"></OBJECT>
@@ -260,6 +275,7 @@
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="future"><param name="Local" value="../../dist/cn/content/17_rust_beginners/07_modules_async.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="G46"><param name="Local" value="../../dist/cn/content/22_frontends/05_example.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="Gas"><param name="Local" value="../../dist/cn/content/15_sa2c/06_perf.html"></OBJECT>
+<LI> <OBJECT type="text/sitemap"><param name="Name" value="gas"><param name="Local" value="../../dist/cn/content/26_security_audit/02_sci_compiler.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="GC"><param name="Local" value="../../dist/cn/content/01_overview/12_haxe_backend.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="GitHub Release"><param name="Local" value="../../dist/cn/content/13_build/06_release_npm.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="GLB"><param name="Local" value="../../dist/cn/content/01_overview/21_sax3d_whitepaper.html"></OBJECT>
@@ -277,8 +293,10 @@
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="gsa-example"><param name="Local" value="../../dist/cn/content/22_frontends/03_example.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="handler"><param name="Local" value="../../dist/cn/content/07_ui/02_syntax.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="hardening"><param name="Local" value="../../dist/cn/content/03_sa_asm/12_security_hardening.html"></OBJECT>
+<LI> <OBJECT type="text/sitemap"><param name="Name" value="hashdos"><param name="Local" value="../../dist/cn/content/26_security_audit/03_sci_runtime.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="HashLink"><param name="Local" value="../../dist/cn/content/01_overview/12_haxe_backend.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="HashMap"><param name="Local" value="../../dist/cn/content/06_stdlib/05_collections.html"></OBJECT>
+<LI> <OBJECT type="text/sitemap"><param name="Name" value="hashmap"><param name="Local" value="../../dist/cn/content/26_security_audit/03_sci_runtime.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="HashSet"><param name="Local" value="../../dist/cn/content/06_stdlib/05_collections.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="Haxe"><param name="Local" value="../../dist/cn/content/01_overview/12_haxe_backend.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="hello world"><param name="Local" value="../../dist/cn/content/01_overview/03_quick_start.html"></OBJECT>
@@ -287,6 +305,7 @@
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="helper"><param name="Local" value="../../dist/cn/content/15_sa2c/02_runtime.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="Heng"><param name="Local" value="../../dist/cn/content/01_overview/20_biochem_education_language.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="hex"><param name="Local" value="../../dist/cn/content/06_stdlib/27_bytes.html"></OBJECT>
+<LI> <OBJECT type="text/sitemap"><param name="Name" value="high"><param name="Local" value="../../dist/cn/content/26_security_audit/01_overview.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="hl2sa"><param name="Local" value="../../dist/cn/content/01_overview/12_haxe_backend.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="home"><param name="Local" value="../../dist/cn/content/06_stdlib/07_env.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="hostvds"><param name="Local" value="../../dist/cn/content/23_playground_os/01_overview.html"></OBJECT>
@@ -322,6 +341,7 @@
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="InvalidTextExpression"><param name="Local" value="../../dist/cn/content/07_ui/02_syntax.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="io"><param name="Local" value="../../dist/cn/content/06_stdlib/02_io_print.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="iOS"><param name="Local" value="../../dist/cn/content/06_stdlib/25_ios_net_census.html"></OBJECT>
+<LI> <OBJECT type="text/sitemap"><param name="Name" value="ipv6"><param name="Local" value="../../dist/cn/content/26_security_audit/05_slaredis_slanginx.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="IR"><param name="Local" value="../../dist/cn/content/01_overview/01_sa_sla_overview.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="Iris"><param name="Local" value="../../dist/cn/content/06_stdlib/23_unreal_net_census.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="issue035"><param name="Local" value="../../dist/cn/content/11_ecs/05_status.html"></OBJECT>
@@ -330,6 +350,7 @@
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="java"><param name="Local" value="../../dist/cn/content/06_stdlib/21_java_net_census.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="jdk"><param name="Local" value="../../dist/cn/content/06_stdlib/21_java_net_census.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="jihoo"><param name="Local" value="../../dist/cn/content/20_jihoo/03_borrow_drop_speed.html"></OBJECT>
+<LI> <OBJECT type="text/sitemap"><param name="Name" value="js 后端"><param name="Local" value="../../dist/cn/content/26_security_audit/02_sci_compiler.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="json"><param name="Local" value="../../dist/cn/content/06_stdlib/11_encoding.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="JSON"><param name="Local" value="../../dist/cn/content/03_sa_asm/05_diagnostics.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="JS目标"><param name="Local" value="../../dist/cn/content/04_cli/11_build_js.html"></OBJECT>
@@ -361,6 +382,7 @@
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="lock"><param name="Local" value="../../dist/cn/content/02_sla_lang/11_reversed_mutability.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="Locked_Mut"><param name="Local" value="../../dist/cn/content/09_rust_compare/11_mut_borrow_compare.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="Locked_Read"><param name="Local" value="../../dist/cn/content/09_rust_compare/11_mut_borrow_compare.html"></OBJECT>
+<LI> <OBJECT type="text/sitemap"><param name="Name" value="lpop"><param name="Local" value="../../dist/cn/content/26_security_audit/05_slaredis_slanginx.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="lshr"><param name="Local" value="../../dist/cn/content/15_sa2c/03_semantics.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="M:N"><param name="Local" value="../../dist/cn/content/01_overview/13_goroutine_runtime.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="Mach-O"><param name="Local" value="../../dist/cn/content/13_build/03_cross_arm_mac.html"></OBJECT>
@@ -374,6 +396,7 @@
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="Material UI"><param name="Local" value="../../dist/cn/content/05_plugins/04_mui.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="material.sax"><param name="Local" value="../../dist/cn/content/07_ui/05_mui.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="matmul"><param name="Local" value="../../dist/cn/content/09_rust_compare/09_performance.html"></OBJECT>
+<LI> <OBJECT type="text/sitemap"><param name="Name" value="maxclients"><param name="Local" value="../../dist/cn/content/26_security_audit/05_slaredis_slanginx.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="MEMCP"><param name="Local" value="../../dist/cn/content/03_sa_asm/11_memcpy.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="memcpy"><param name="Local" value="../../dist/cn/content/03_sa_asm/11_memcpy.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="memory_addr"><param name="Local" value="../../dist/cn/content/24_sa2/01_overview.html"></OBJECT>
@@ -393,6 +416,7 @@
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="mui"><param name="Local" value="../../dist/cn/content/05_plugins/04_mui.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="MUI"><param name="Local" value="../../dist/cn/content/07_ui/05_mui.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="Mutex"><param name="Local" value="../../dist/cn/content/17_rust_beginners/06_concurrency.html"></OBJECT>
+<LI> <OBJECT type="text/sitemap"><param name="Name" value="mutex"><param name="Local" value="../../dist/cn/content/26_security_audit/03_sci_runtime.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="MySQL"><param name="Local" value="../../dist/cn/content/10_db/08_mysql_sqlite_compare.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="native"><param name="Local" value="../../dist/cn/content/14_zig017_perf/01_zig017_vs_014.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="net"><param name="Local" value="../../dist/cn/content/06_stdlib/24_python_net_census.html"></OBJECT>
@@ -434,6 +458,7 @@
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="panic"><param name="Local" value="../../dist/cn/content/25_rust2asm/02_subset.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="panic 码"><param name="Local" value="../../dist/cn/content/19_psa_intro/07_structured_diagnostics.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="panic_msg"><param name="Local" value="../../dist/cn/content/09_rust_compare/05_stdlib_errors_async.html"></OBJECT>
+<LI> <OBJECT type="text/sitemap"><param name="Name" value="parsewsframe"><param name="Local" value="../../dist/cn/content/26_security_audit/03_sci_runtime.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="PartialOrd"><param name="Local" value="../../dist/cn/content/17_rust_beginners/04_enums_traits_generics.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="PATH"><param name="Local" value="../../dist/cn/content/08_faq/03_runtime_env.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="peer"><param name="Local" value="../../dist/cn/content/04_cli/13_bun_peer.html"></OBJECT>
@@ -444,9 +469,10 @@
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="phi"><param name="Local" value="../../dist/cn/content/09_rust_compare/07_rosetta_bc2sa.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="PhiStateConflict"><param name="Local" value="../../dist/cn/content/03_sa_asm/06_limitations.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="ping"><param name="Local" value="../../dist/cn/content/06_stdlib/20_ws_client.html"></OBJECT>
-<LI> <OBJECT type="text/sitemap"><param name="Name" value="pkg"><param name="Local" value="../../dist/cn/content/05_plugins/13_pkg.html"></OBJECT>
+<LI> <OBJECT type="text/sitemap"><param name="Name" value="pkg"><param name="Local" value="../../dist/cn/content/26_security_audit/02_sci_compiler.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="playground"><param name="Local" value="../../dist/cn/content/23_playground_os/01_overview.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="plugin"><param name="Local" value="../../dist/cn/content/05_plugins/01_overview.html"></OBJECT>
+<LI> <OBJECT type="text/sitemap"><param name="Name" value="policyallows"><param name="Local" value="../../dist/cn/content/26_security_audit/03_sci_runtime.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="poll"><param name="Local" value="../../dist/cn/content/01_overview/25_slaredis_impl.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="pong"><param name="Local" value="../../dist/cn/content/06_stdlib/20_ws_client.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="PowerShell"><param name="Local" value="../../dist/cn/content/13_build/06_release_npm.html"></OBJECT>
@@ -463,6 +489,7 @@
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="PsaVal"><param name="Local" value="../../dist/cn/content/01_overview/24_sapy_blueprint.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="pthread"><param name="Local" value="../../dist/cn/content/15_sa2c/04_extern.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="pthread_*"><param name="Local" value="../../dist/cn/content/12_vm/04_ffi_bridge.html"></OBJECT>
+<LI> <OBJECT type="text/sitemap"><param name="Name" value="ptr_add"><param name="Local" value="../../dist/cn/content/26_security_audit/02_sci_compiler.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="ptr_json_index"><param name="Local" value="../../dist/cn/content/06_stdlib/11_encoding.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="PTR_MEMCPY_BLOCK"><param name="Local" value="../../dist/cn/content/03_sa_asm/11_memcpy.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="PTY"><param name="Local" value="../../dist/cn/content/01_overview/08_cxu_rewrite_roadmap.html"></OBJECT>
@@ -473,6 +500,7 @@
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="python"><param name="Local" value="../../dist/cn/content/19_psa_intro/08_example.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="qemu"><param name="Local" value="../../dist/cn/content/23_playground_os/02_security.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="qmod"><param name="Local" value="../../dist/cn/content/10_db/07_vm_support.html"></OBJECT>
+<LI> <OBJECT type="text/sitemap"><param name="Name" value="query buffer"><param name="Local" value="../../dist/cn/content/26_security_audit/05_slaredis_slanginx.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="QUERY_ACCESS"><param name="Local" value="../../dist/cn/content/11_ecs/04_sa3d_ecs.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="QUIC"><param name="Local" value="../../dist/cn/content/06_stdlib/26_dotnet_net_census.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="quickening"><param name="Local" value="../../dist/cn/content/12_vm/03_internals.html"></OBJECT>
@@ -487,7 +515,7 @@
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="recvmsg"><param name="Local" value="../../dist/cn/content/13_build/03_cross_arm_mac.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="Redis"><param name="Local" value="../../dist/cn/content/01_overview/25_slaredis_impl.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="Referee"><param name="Local" value="../../dist/cn/content/03_sa_asm/09_ownership_transfer.html"></OBJECT>
-<LI> <OBJECT type="text/sitemap"><param name="Name" value="referee"><param name="Local" value="../../dist/cn/content/25_rust2asm/02_subset.html"></OBJECT>
+<LI> <OBJECT type="text/sitemap"><param name="Name" value="referee"><param name="Local" value="../../dist/cn/content/26_security_audit/02_sci_compiler.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="regex"><param name="Local" value="../../dist/cn/content/06_stdlib/11_encoding.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="regression"><param name="Local" value="../../dist/cn/content/14_zig017_perf/01_zig017_vs_014.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="Release"><param name="Local" value="../../dist/cn/content/13_build/06_release_npm.html"></OBJECT>
@@ -496,6 +524,7 @@
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="rep movsb"><param name="Local" value="../../dist/cn/content/03_sa_asm/11_memcpy.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="Replication"><param name="Local" value="../../dist/cn/content/06_stdlib/23_unreal_net_census.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="RESP"><param name="Local" value="../../dist/cn/content/01_overview/25_slaredis_impl.html"></OBJECT>
+<LI> <OBJECT type="text/sitemap"><param name="Name" value="resp"><param name="Local" value="../../dist/cn/content/26_security_audit/05_slaredis_slanginx.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="Responses"><param name="Local" value="../../dist/cn/content/01_overview/06_scodex_mini.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="Result"><param name="Local" value="../../dist/cn/content/06_stdlib/05_collections.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="result"><param name="Local" value="../../dist/cn/content/25_rust2asm/04_example.html"></OBJECT>
@@ -550,6 +579,7 @@
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="sa_plugin_db"><param name="Local" value="../../dist/cn/content/10_db/01_overview.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="SA_PLUGIN_DEV"><param name="Local" value="../../dist/cn/content/07_ui/06_toolchain.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="sa_plugin_vm"><param name="Local" value="../../dist/cn/content/12_vm/01_overview.html"></OBJECT>
+<LI> <OBJECT type="text/sitemap"><param name="Name" value="sa_policy"><param name="Local" value="../../dist/cn/content/26_security_audit/03_sci_runtime.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="sa_std"><param name="Local" value="../../dist/cn/content/06_stdlib/23_unreal_net_census.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="SA_STD_DIR"><param name="Local" value="../../dist/cn/content/06_stdlib/01_overview.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="sa_task_join"><param name="Local" value="../../dist/cn/content/17_rust_beginners/06_concurrency.html"></OBJECT>
@@ -573,7 +603,7 @@
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="sax"><param name="Local" value="../../dist/cn/content/05_plugins/03_react.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="SAX3D"><param name="Local" value="../../dist/cn/content/01_overview/21_sax3d_whitepaper.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="scaffold"><param name="Local" value="../../dist/cn/content/05_plugins/15_http_server.html"></OBJECT>
-<LI> <OBJECT type="text/sitemap"><param name="Name" value="sci"><param name="Local" value="../../dist/cn/content/20_jihoo/03_borrow_drop_speed.html"></OBJECT>
+<LI> <OBJECT type="text/sitemap"><param name="Name" value="sci"><param name="Local" value="../../dist/cn/content/26_security_audit/01_overview.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="SCI_ROOT"><param name="Local" value="../../dist/cn/content/04_cli/10_env_vars.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="scodex-mini"><param name="Local" value="../../dist/cn/content/01_overview/06_scodex_mini.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="screens"><param name="Local" value="../../dist/cn/content/07_ui/03_project_structure.html"></OBJECT>
@@ -596,7 +626,7 @@
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="skills"><param name="Local" value="../../dist/cn/content/05_plugins/01_overview.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="SLA"><param name="Local" value="../../dist/cn/content/11_ecs/01_overview.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="Sla"><param name="Local" value="../../dist/cn/content/01_overview/01_sa_sla_overview.html"></OBJECT>
-<LI> <OBJECT type="text/sitemap"><param name="Name" value="sla"><param name="Local" value="../../dist/cn/content/25_rust2asm/02_subset.html"></OBJECT>
+<LI> <OBJECT type="text/sitemap"><param name="Name" value="sla"><param name="Local" value="../../dist/cn/content/26_security_audit/04_sla.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="SLA 前端"><param name="Local" value="../../dist/cn/content/05_plugins/20_system_redesign.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="sla 命令"><param name="Local" value="../../dist/cn/content/04_cli/01_overview.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="SLA 实现"><param name="Local" value="../../dist/cn/content/01_overview/20_biochem_education_language.html"></OBJECT>
@@ -611,12 +641,14 @@
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="SLA_SAB_NO_FALLBACK"><param name="Local" value="../../dist/cn/content/08_faq/02_compile_failures.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="sla_std"><param name="Local" value="../../dist/cn/content/06_stdlib/27_bytes.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="slab"><param name="Local" value="../../dist/cn/content/04_cli/06_sab.html"></OBJECT>
-<LI> <OBJECT type="text/sitemap"><param name="Name" value="slaredis"><param name="Local" value="../../dist/cn/content/01_overview/25_slaredis_impl.html"></OBJECT>
+<LI> <OBJECT type="text/sitemap"><param name="Name" value="slanginx"><param name="Local" value="../../dist/cn/content/26_security_audit/05_slaredis_slanginx.html"></OBJECT>
+<LI> <OBJECT type="text/sitemap"><param name="Name" value="slaredis"><param name="Local" value="../../dist/cn/content/26_security_audit/05_slaredis_slanginx.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="slars"><param name="Local" value="../../dist/cn/content/09_rust_compare/10_std_census.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="SLASL"><param name="Local" value="../../dist/cn/content/01_overview/21_sax3d_whitepaper.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="sleep"><param name="Local" value="../../dist/cn/content/06_stdlib/08_time.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="slot"><param name="Local" value="../../dist/cn/content/05_plugins/04_mui.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="Slot"><param name="Local" value="../../dist/cn/content/07_ui/05_mui.html"></OBJECT>
+<LI> <OBJECT type="text/sitemap"><param name="Name" value="slowloris"><param name="Local" value="../../dist/cn/content/26_security_audit/05_slaredis_slanginx.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="snapshot"><param name="Local" value="../../dist/cn/content/10_db/02_cli.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="SNI"><param name="Local" value="../../dist/cn/content/06_stdlib/19_tls_client.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="socket"><param name="Local" value="../../dist/cn/content/06_stdlib/24_python_net_census.html"></OBJECT>
@@ -631,6 +663,7 @@
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="SSE"><param name="Local" value="../../dist/cn/content/05_plugins/15_http_server.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="ssh"><param name="Local" value="../../dist/cn/content/23_playground_os/01_overview.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="ssl"><param name="Local" value="../../dist/cn/content/06_stdlib/24_python_net_census.html"></OBJECT>
+<LI> <OBJECT type="text/sitemap"><param name="Name" value="ssrf"><param name="Local" value="../../dist/cn/content/26_security_audit/03_sci_runtime.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="stability"><param name="Local" value="../../dist/cn/content/04_cli/08_skills.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="stable"><param name="Local" value="../../dist/cn/content/25_rust2asm/01_overview.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="stack homing"><param name="Local" value="../../dist/cn/content/02_sla_lang/06_ownership.html"></OBJECT>
@@ -688,6 +721,7 @@
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="trap"><param name="Local" value="../../dist/cn/content/03_sa_asm/05_diagnostics.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="trap stub"><param name="Local" value="../../dist/cn/content/15_sa2c/04_extern.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="TrapReport"><param name="Local" value="../../dist/cn/content/03_sa_asm/05_diagnostics.html"></OBJECT>
+<LI> <OBJECT type="text/sitemap"><param name="Name" value="trapreport"><param name="Local" value="../../dist/cn/content/26_security_audit/02_sci_compiler.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="tree-sitter"><param name="Local" value="../../dist/cn/content/01_overview/08_cxu_rewrite_roadmap.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="trim"><param name="Local" value="../../dist/cn/content/06_stdlib/04_string.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="triple"><param name="Local" value="../../dist/cn/content/13_build/01_matrix.html"></OBJECT>
@@ -704,6 +738,7 @@
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="TypeScript"><param name="Local" value="../../dist/cn/content/22_frontends/01_four_frontends.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="typescript"><param name="Local" value="../../dist/cn/content/22_frontends/04_example.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="u32 u64 约定"><param name="Local" value="../../dist/cn/content/05_plugins/12_node.html"></OBJECT>
+<LI> <OBJECT type="text/sitemap"><param name="Name" value="uaf"><param name="Local" value="../../dist/cn/content/26_security_audit/02_sci_compiler.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="ubsan"><param name="Local" value="../../dist/cn/content/14_zig017_perf/01_zig017_vs_014.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="udp"><param name="Local" value="../../dist/cn/content/06_stdlib/10_net.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="UE5"><param name="Local" value="../../dist/cn/content/06_stdlib/23_unreal_net_census.html"></OBJECT>
@@ -714,11 +749,12 @@
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="Undefined call"><param name="Local" value="../../dist/cn/content/17_rust_beginners/04_enums_traits_generics.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="union"><param name="Local" value="../../dist/cn/content/22_frontends/02_example.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="Unreal Engine"><param name="Local" value="../../dist/cn/content/06_stdlib/23_unreal_net_census.html"></OBJECT>
-<LI> <OBJECT type="text/sitemap"><param name="Name" value="unsafe"><param name="Local" value="../../dist/cn/content/05_plugins/18_ffi_vs_bc2sa.html"></OBJECT>
+<LI> <OBJECT type="text/sitemap"><param name="Name" value="unsafe"><param name="Local" value="../../dist/cn/content/26_security_audit/04_sla.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="unsigned"><param name="Local" value="../../dist/cn/content/15_sa2c/03_semantics.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="UNSUPPORTED_ANY_ESCAPE"><param name="Local" value="../../dist/cn/content/21_escapes_overflows/01_any_escape.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="unwrap"><param name="Local" value="../../dist/cn/content/25_rust2asm/02_subset.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="url"><param name="Local" value="../../dist/cn/content/06_stdlib/10_net.html"></OBJECT>
+<LI> <OBJECT type="text/sitemap"><param name="Name" value="url 解析"><param name="Local" value="../../dist/cn/content/26_security_audit/03_sci_runtime.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="urllib"><param name="Local" value="../../dist/cn/content/06_stdlib/24_python_net_census.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="URLSession"><param name="Local" value="../../dist/cn/content/06_stdlib/25_ios_net_census.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="UseAfterMove"><param name="Local" value="../../dist/cn/content/08_faq/02_compile_failures.html"></OBJECT>
@@ -753,9 +789,10 @@
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="wasm"><param name="Local" value="../../dist/cn/content/23_playground_os/01_overview.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="wasm-matrix"><param name="Local" value="../../dist/cn/content/13_build/05_verify_troubleshoot.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="watch"><param name="Local" value="../../dist/cn/content/05_plugins/05_vite.html"></OBJECT>
+<LI> <OBJECT type="text/sitemap"><param name="Name" value="weak upgrade"><param name="Local" value="../../dist/cn/content/26_security_audit/03_sci_runtime.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="Web 服务器"><param name="Local" value="../../dist/cn/content/01_overview/09_nginx_rebuild_roadmap.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="WebGPU"><param name="Local" value="../../dist/cn/content/05_plugins/07_wgpu.html"></OBJECT>
-<LI> <OBJECT type="text/sitemap"><param name="Name" value="websocket"><param name="Local" value="../../dist/cn/content/06_stdlib/10_net.html"></OBJECT>
+<LI> <OBJECT type="text/sitemap"><param name="Name" value="websocket"><param name="Local" value="../../dist/cn/content/26_security_audit/03_sci_runtime.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="WebSocket"><param name="Local" value="../../dist/cn/content/06_stdlib/20_ws_client.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="wgpu"><param name="Local" value="../../dist/cn/content/05_plugins/07_wgpu.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="WGSL"><param name="Local" value="../../dist/cn/content/05_plugins/07_wgpu.html"></OBJECT>
@@ -787,12 +824,15 @@
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="下降"><param name="Local" value="../../dist/cn/content/25_rust2asm/02_subset.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="世界对拍"><param name="Local" value="../../dist/cn/content/06_stdlib/11_encoding.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="两遍预处理"><param name="Local" value="../../dist/cn/content/12_vm/03_internals.html"></OBJECT>
+<LI> <OBJECT type="text/sitemap"><param name="Name" value="严重度"><param name="Local" value="../../dist/cn/content/26_security_audit/01_overview.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="临时授权"><param name="Local" value="../../dist/cn/content/16_policy/01_overview.html"></OBJECT>
+<LI> <OBJECT type="text/sitemap"><param name="Name" value="临时目录"><param name="Local" value="../../dist/cn/content/26_security_audit/04_sla.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="主题"><param name="Local" value="../../dist/cn/content/05_plugins/04_mui.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="乱码"><param name="Local" value="../../dist/cn/content/08_faq/03_runtime_env.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="事件"><param name="Local" value="../../dist/cn/content/05_plugins/03_react.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="事务"><param name="Local" value="../../dist/cn/content/10_db/03_api.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="事务推测"><param name="Local" value="../../dist/cn/content/01_overview/17_verse_game_profile.html"></OBJECT>
+<LI> <OBJECT type="text/sitemap"><param name="Name" value="二次复杂度"><param name="Local" value="../../dist/cn/content/26_security_audit/02_sci_compiler.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="五符号契约"><param name="Local" value="../../dist/cn/content/03_sa_asm/01_sa_model.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="交付客户"><param name="Local" value="../../dist/cn/content/01_overview/18_mobile_transpile.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="交叉编译"><param name="Local" value="../../dist/cn/content/13_build/03_cross_arm_mac.html"></OBJECT>
@@ -805,6 +845,7 @@
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="位级打包"><param name="Local" value="../../dist/cn/content/06_stdlib/23_unreal_net_census.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="位运算"><param name="Local" value="../../dist/cn/content/24_sa2/03_examples.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="作用域出口"><param name="Local" value="../../dist/cn/content/24_sa2/02_syntax.html"></OBJECT>
+<LI> <OBJECT type="text/sitemap"><param name="Name" value="作用域查找"><param name="Local" value="../../dist/cn/content/26_security_audit/04_sla.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="例子"><param name="Local" value="../../dist/cn/content/19_psa_intro/04_two_styles.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="侧信道"><param name="Local" value="../../dist/cn/content/03_sa_asm/12_security_hardening.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="候选语法"><param name="Local" value="../../dist/cn/content/01_overview/15_go_feature_candidates.html"></OBJECT>
@@ -814,6 +855,7 @@
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="值分类器"><param name="Local" value="../../dist/cn/content/22_frontends/02_example.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="值语义"><param name="Local" value="../../dist/cn/content/06_stdlib/27_bytes.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="偏移"><param name="Local" value="../../dist/cn/content/06_stdlib/18_api_layout.html"></OBJECT>
+<LI> <OBJECT type="text/sitemap"><param name="Name" value="健全性"><param name="Local" value="../../dist/cn/content/26_security_audit/02_sci_compiler.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="元组"><param name="Local" value="../../dist/cn/content/22_frontends/04_example.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="元编程"><param name="Local" value="../../dist/cn/content/09_rust_compare/04_macros.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="克隆成本"><param name="Local" value="../../dist/cn/content/01_overview/25_slaredis_impl.html"></OBJECT>
@@ -827,6 +869,8 @@
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="关键字"><param name="Local" value="../../dist/cn/content/02_sla_lang/01_lexical.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="内存安全保证"><param name="Local" value="../../dist/cn/content/09_rust_compare/03_ownership.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="内存模型"><param name="Local" value="../../dist/cn/content/17_rust_beginners/08_engineering.html"></OBJECT>
+<LI> <OBJECT type="text/sitemap"><param name="Name" value="内存泄漏"><param name="Local" value="../../dist/cn/content/26_security_audit/05_slaredis_slanginx.html"></OBJECT>
+<LI> <OBJECT type="text/sitemap"><param name="Name" value="内存耗尽"><param name="Local" value="../../dist/cn/content/26_security_audit/05_slaredis_slanginx.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="内嵌SA"><param name="Local" value="../../dist/cn/content/24_sa2/03_examples.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="内建形"><param name="Local" value="../../dist/cn/content/25_rust2asm/02_subset.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="内置 shim"><param name="Local" value="../../dist/cn/content/12_vm/04_ffi_bridge.html"></OBJECT>
@@ -834,7 +878,7 @@
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="函数"><param name="Local" value="../../dist/cn/content/06_stdlib/16_api_externs.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="分层"><param name="Local" value="../../dist/cn/content/19_psa_intro/03_layers.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="分级教学"><param name="Local" value="../../dist/cn/content/01_overview/20_biochem_education_language.html"></OBJECT>
-<LI> <OBJECT type="text/sitemap"><param name="Name" value="切片"><param name="Local" value="../../dist/cn/content/18_py_to_sla/05_collections.html"></OBJECT>
+<LI> <OBJECT type="text/sitemap"><param name="Name" value="切片"><param name="Local" value="../../dist/cn/content/26_security_audit/04_sla.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="列式存储"><param name="Local" value="../../dist/cn/content/10_db/01_overview.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="列表"><param name="Local" value="../../dist/cn/content/18_py_to_sla/05_collections.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="别名"><param name="Local" value="../../dist/cn/content/15_sa2c/03_semantics.html"></OBJECT>
@@ -856,7 +900,7 @@
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="双向 spawn"><param name="Local" value="../../dist/cn/content/01_overview/08_cxu_rewrite_roadmap.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="双实现"><param name="Local" value="../../dist/cn/content/01_overview/23_zig_seal_rust_mainline.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="双重释放"><param name="Local" value="../../dist/cn/content/18_py_to_sla/08_ownership_safety.html"></OBJECT>
-<LI> <OBJECT type="text/sitemap"><param name="Name" value="反向代理"><param name="Local" value="../../dist/cn/content/01_overview/09_nginx_rebuild_roadmap.html"></OBJECT>
+<LI> <OBJECT type="text/sitemap"><param name="Name" value="反向代理"><param name="Local" value="../../dist/cn/content/26_security_audit/05_slaredis_slanginx.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="反向可变性"><param name="Local" value="../../dist/cn/content/02_sla_lang/11_reversed_mutability.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="反应网络"><param name="Local" value="../../dist/cn/content/01_overview/20_biochem_education_language.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="发射器上限"><param name="Local" value="../../dist/cn/content/03_sa_asm/10_asm_backend.html"></OBJECT>
@@ -864,6 +908,7 @@
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="发版"><param name="Local" value="../../dist/cn/content/13_build/06_release_npm.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="取地址"><param name="Local" value="../../dist/cn/content/02_sla_lang/06_ownership.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="变量"><param name="Local" value="../../dist/cn/content/18_py_to_sla/01_basics.html"></OBJECT>
+<LI> <OBJECT type="text/sitemap"><param name="Name" value="句柄复用"><param name="Local" value="../../dist/cn/content/26_security_audit/03_sci_runtime.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="可变性"><param name="Local" value="../../dist/cn/content/25_rust2asm/02_subset.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="可变性阶段"><param name="Local" value="../../dist/cn/content/09_rust_compare/03_ownership.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="可变默认参数"><param name="Local" value="../../dist/cn/content/18_py_to_sla/08_ownership_safety.html"></OBJECT>
@@ -876,6 +921,7 @@
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="向量"><param name="Local" value="../../dist/cn/content/22_frontends/03_example.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="命令行"><param name="Local" value="../../dist/cn/content/16_policy/01_overview.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="命名约定"><param name="Local" value="../../dist/cn/content/07_ui/03_project_structure.html"></OBJECT>
+<LI> <OBJECT type="text/sitemap"><param name="Name" value="哈希洪泛"><param name="Local" value="../../dist/cn/content/26_security_audit/05_slaredis_slanginx.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="响亮拒绝"><param name="Local" value="../../dist/cn/content/25_rust2asm/04_example.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="四科一体"><param name="Local" value="../../dist/cn/content/01_overview/20_biochem_education_language.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="四路对照"><param name="Local" value="../../dist/cn/content/04_cli/12_sixway.html"></OBJECT>
@@ -887,6 +933,7 @@
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="场景选择"><param name="Local" value="../../dist/cn/content/09_rust_compare/08_migration.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="基准"><param name="Local" value="../../dist/cn/content/25_rust2asm/03_speed.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="基本类型"><param name="Local" value="../../dist/cn/content/02_sla_lang/02_types.html"></OBJECT>
+<LI> <OBJECT type="text/sitemap"><param name="Name" value="墓碑"><param name="Local" value="../../dist/cn/content/26_security_audit/03_sci_runtime.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="增量"><param name="Local" value="../../dist/cn/content/25_rust2asm/03_speed.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="复制"><param name="Local" value="../../dist/cn/content/01_overview/11_sardis_roadmap.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="大数组初始化"><param name="Local" value="../../dist/cn/content/08_faq/04_performance.html"></OBJECT>
@@ -912,6 +959,7 @@
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="守卫"><param name="Local" value="../../dist/cn/content/22_frontends/05_example.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="守恒"><param name="Local" value="../../dist/cn/content/01_overview/20_biochem_education_language.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="安全"><param name="Local" value="../../dist/cn/content/23_playground_os/02_security.html"></OBJECT>
+<LI> <OBJECT type="text/sitemap"><param name="Name" value="安全审计"><param name="Local" value="../../dist/cn/content/26_security_audit/01_overview.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="安全清零"><param name="Local" value="../../dist/cn/content/03_sa_asm/12_security_hardening.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="安装"><param name="Local" value="../../dist/cn/content/13_build/02_linux_windows.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="安装包"><param name="Local" value="../../dist/cn/content/01_overview/02_install_build.html"></OBJECT>
@@ -959,12 +1007,15 @@
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="快速上手"><param name="Local" value="../../dist/cn/content/15_sa2c/01_overview.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="性能"><param name="Local" value="../../dist/cn/content/15_sa2c/06_perf.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="性能实测"><param name="Local" value="../../dist/cn/content/09_rust_compare/09_performance.html"></OBJECT>
+<LI> <OBJECT type="text/sitemap"><param name="Name" value="性能审计"><param name="Local" value="../../dist/cn/content/26_security_audit/01_overview.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="性能对比"><param name="Local" value="../../dist/cn/content/14_zig017_perf/01_zig017_vs_014.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="总索引"><param name="Local" value="../../dist/cn/content/06_stdlib/15_api_index.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="恒定时间"><param name="Local" value="../../dist/cn/content/03_sa_asm/12_security_hardening.html"></OBJECT>
+<LI> <OBJECT type="text/sitemap"><param name="Name" value="悬垂引用"><param name="Local" value="../../dist/cn/content/26_security_audit/04_sla.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="成套引入"><param name="Local" value="../../dist/cn/content/01_overview/15_go_feature_candidates.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="成熟度"><param name="Local" value="../../dist/cn/content/02_sla_lang/10_maturity.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="成绩报告"><param name="Local" value="../../dist/cn/content/19_psa_intro/08_example.html"></OBJECT>
+<LI> <OBJECT type="text/sitemap"><param name="Name" value="截断"><param name="Local" value="../../dist/cn/content/26_security_audit/04_sla.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="所有权"><param name="Local" value="../../dist/cn/content/25_rust2asm/02_subset.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="所有权推导"><param name="Local" value="../../dist/cn/content/01_overview/24_sapy_blueprint.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="所有权转移"><param name="Local" value="../../dist/cn/content/03_sa_asm/09_ownership_transfer.html"></OBJECT>
@@ -979,7 +1030,8 @@
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="接口表"><param name="Local" value="../../dist/cn/content/01_overview/21_sax3d_whitepaper.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="推导式"><param name="Local" value="../../dist/cn/content/18_py_to_sla/05_collections.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="推测执行"><param name="Local" value="../../dist/cn/content/03_sa_asm/12_security_hardening.html"></OBJECT>
-<LI> <OBJECT type="text/sitemap"><param name="Name" value="插件"><param name="Local" value="../../dist/cn/content/05_plugins/01_overview.html"></OBJECT>
+<LI> <OBJECT type="text/sitemap"><param name="Name" value="提交"><param name="Local" value="../../dist/cn/content/26_security_audit/01_overview.html"></OBJECT>
+<LI> <OBJECT type="text/sitemap"><param name="Name" value="插件"><param name="Local" value="../../dist/cn/content/26_security_audit/02_sci_compiler.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="插件安装"><param name="Local" value="../../dist/cn/content/07_ui/06_toolchain.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="插件系统"><param name="Local" value="../../dist/cn/content/05_plugins/20_system_redesign.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="插值"><param name="Local" value="../../dist/cn/content/07_ui/02_syntax.html"></OBJECT>
@@ -995,7 +1047,9 @@
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="数据库"><param name="Local" value="../../dist/cn/content/05_plugins/16_db.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="数据库插件"><param name="Local" value="../../dist/cn/content/10_db/01_overview.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="数组"><param name="Local" value="../../dist/cn/content/02_sla_lang/02_types.html"></OBJECT>
-<LI> <OBJECT type="text/sitemap"><param name="Name" value="整数溢出"><param name="Local" value="../../dist/cn/content/01_overview/19_side_tracks_foundation_gaps.html"></OBJECT>
+<LI> <OBJECT type="text/sitemap"><param name="Name" value="数组下标"><param name="Local" value="../../dist/cn/content/26_security_audit/04_sla.html"></OBJECT>
+<LI> <OBJECT type="text/sitemap"><param name="Name" value="整数溢出"><param name="Local" value="../../dist/cn/content/26_security_audit/03_sci_runtime.html"></OBJECT>
+<LI> <OBJECT type="text/sitemap"><param name="Name" value="整数转换"><param name="Local" value="../../dist/cn/content/26_security_audit/04_sla.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="文件"><param name="Local" value="../../dist/cn/content/06_stdlib/06_fs.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="断点"><param name="Local" value="../../dist/cn/content/19_psa_intro/05_source_map.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="新建工程"><param name="Local" value="../../dist/cn/content/07_ui/07_getting_started.html"></OBJECT>
@@ -1017,6 +1071,7 @@
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="最小示例"><param name="Local" value="../../dist/cn/content/07_ui/07_getting_started.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="未标定"><param name="Local" value="../../dist/cn/content/10_db/06_limits_perf.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="权限"><param name="Local" value="../../dist/cn/content/16_policy/01_overview.html"></OBJECT>
+<LI> <OBJECT type="text/sitemap"><param name="Name" value="权限绕过"><param name="Local" value="../../dist/cn/content/26_security_audit/03_sci_runtime.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="材质"><param name="Local" value="../../dist/cn/content/01_overview/21_sax3d_whitepaper.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="构建"><param name="Local" value="../../dist/cn/content/01_overview/02_install_build.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="枚举"><param name="Local" value="../../dist/cn/content/22_frontends/04_example.html"></OBJECT>
@@ -1028,6 +1083,8 @@
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="标记 bound"><param name="Local" value="../../dist/cn/content/25_rust2asm/02_subset.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="栈帧"><param name="Local" value="../../dist/cn/content/12_vm/03_internals.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="栈槽汇合"><param name="Local" value="../../dist/cn/content/24_sa2/03_examples.html"></OBJECT>
+<LI> <OBJECT type="text/sitemap"><param name="Name" value="栈溢出"><param name="Local" value="../../dist/cn/content/26_security_audit/04_sla.html"></OBJECT>
+<LI> <OBJECT type="text/sitemap"><param name="Name" value="栈逃逸"><param name="Local" value="../../dist/cn/content/26_security_audit/02_sci_compiler.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="栈驻留"><param name="Local" value="../../dist/cn/content/02_sla_lang/06_ownership.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="样式令牌"><param name="Local" value="../../dist/cn/content/07_ui/04_styling.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="核心演算"><param name="Local" value="../../dist/cn/content/01_overview/20_biochem_education_language.html"></OBJECT>
@@ -1037,11 +1094,11 @@
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="概念模型"><param name="Local" value="../../dist/cn/content/03_sa_asm/01_sa_model.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="模块"><param name="Local" value="../../dist/cn/content/11_ecs/02_architecture.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="模块地图"><param name="Local" value="../../dist/cn/content/06_stdlib/15_api_index.html"></OBJECT>
-<LI> <OBJECT type="text/sitemap"><param name="Name" value="模板字面量"><param name="Local" value="../../dist/cn/content/22_frontends/04_example.html"></OBJECT>
+<LI> <OBJECT type="text/sitemap"><param name="Name" value="模板字面量"><param name="Local" value="../../dist/cn/content/26_security_audit/04_sla.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="正则"><param name="Local" value="../../dist/cn/content/06_stdlib/11_encoding.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="正式模式"><param name="Local" value="../../dist/cn/content/05_plugins/20_system_redesign.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="死代码"><param name="Local" value="../../dist/cn/content/15_sa2c/02_runtime.html"></OBJECT>
-<LI> <OBJECT type="text/sitemap"><param name="Name" value="段错误"><param name="Local" value="../../dist/cn/content/21_escapes_overflows/01_any_escape.html"></OBJECT>
+<LI> <OBJECT type="text/sitemap"><param name="Name" value="段错误"><param name="Local" value="../../dist/cn/content/26_security_audit/02_sci_compiler.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="毫秒级"><param name="Local" value="../../dist/cn/content/03_sa_asm/10_asm_backend.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="求和 CLI"><param name="Local" value="../../dist/cn/content/25_rust2asm/04_example.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="沙箱"><param name="Local" value="../../dist/cn/content/16_policy/01_overview.html"></OBJECT>
@@ -1081,6 +1138,7 @@
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="相等"><param name="Local" value="../../dist/cn/content/21_escapes_overflows/01_any_escape.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="真实回归目标"><param name="Local" value="../../dist/cn/content/11_ecs/01_overview.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="着色器"><param name="Local" value="../../dist/cn/content/01_overview/21_sax3d_whitepaper.html"></OBJECT>
+<LI> <OBJECT type="text/sitemap"><param name="Name" value="确定性"><param name="Local" value="../../dist/cn/content/26_security_audit/04_sla.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="示例"><param name="Local" value="../../dist/cn/content/06_stdlib/14_recipes.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="祭品机"><param name="Local" value="../../dist/cn/content/23_playground_os/02_security.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="移动"><param name="Local" value="../../dist/cn/content/18_py_to_sla/08_ownership_safety.html"></OBJECT>
@@ -1147,6 +1205,7 @@
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="覆盖度"><param name="Local" value="../../dist/cn/content/05_plugins/19_bun.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="覆盖率"><param name="Local" value="../../dist/cn/content/24_sa2/01_overview.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="覆盖矩阵"><param name="Local" value="../../dist/cn/content/18_py_to_sla/07_modules_matrix.html"></OBJECT>
+<LI> <OBJECT type="text/sitemap"><param name="Name" value="覆盖范围"><param name="Local" value="../../dist/cn/content/26_security_audit/01_overview.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="规划"><param name="Local" value="../../dist/cn/content/10_db/07_vm_support.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="规模"><param name="Local" value="../../dist/cn/content/11_ecs/01_overview.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="规范"><param name="Local" value="../../dist/cn/content/03_sa_asm/08_sab_whitepaper.html"></OBJECT>
@@ -1160,6 +1219,7 @@
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="评估"><param name="Local" value="../../dist/cn/content/20_jihoo/01_measured.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="诊断"><param name="Local" value="../../dist/cn/content/05_plugins/20_system_redesign.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="词法"><param name="Local" value="../../dist/cn/content/04_cli/03_check.html"></OBJECT>
+<LI> <OBJECT type="text/sitemap"><param name="Name" value="词法器"><param name="Local" value="../../dist/cn/content/26_security_audit/04_sla.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="试点"><param name="Local" value="../../dist/cn/content/01_overview/08_cxu_rewrite_roadmap.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="诚实登记"><param name="Local" value="../../dist/cn/content/25_rust2asm/04_example.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="语义"><param name="Local" value="../../dist/cn/content/19_psa_intro/02_semantic_stance.html"></OBJECT>
@@ -1168,22 +1228,25 @@
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="语法普查"><param name="Local" value="../../dist/cn/content/18_py_to_sla/07_modules_matrix.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="语法糖"><param name="Local" value="../../dist/cn/content/24_sa2/01_overview.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="语言前端"><param name="Local" value="../../dist/cn/content/05_plugins/20_system_redesign.html"></OBJECT>
+<LI> <OBJECT type="text/sitemap"><param name="Name" value="请求拆分"><param name="Local" value="../../dist/cn/content/26_security_audit/05_slaredis_slanginx.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="读句柄"><param name="Local" value="../../dist/cn/content/10_db/03_api.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="读文件"><param name="Local" value="../../dist/cn/content/06_stdlib/14_recipes.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="调度器"><param name="Local" value="../../dist/cn/content/01_overview/13_goroutine_runtime.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="调用语法"><param name="Local" value="../../dist/cn/content/24_sa2/03_examples.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="调试器"><param name="Local" value="../../dist/cn/content/19_psa_intro/05_source_map.html"></OBJECT>
-<LI> <OBJECT type="text/sitemap"><param name="Name" value="越界"><param name="Local" value="../../dist/cn/content/18_py_to_sla/08_ownership_safety.html"></OBJECT>
+<LI> <OBJECT type="text/sitemap"><param name="Name" value="越界"><param name="Local" value="../../dist/cn/content/26_security_audit/02_sci_compiler.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="跨平台"><param name="Local" value="../../dist/cn/content/01_overview/19_side_tracks_foundation_gaps.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="跨语言普查"><param name="Local" value="../../dist/cn/content/06_stdlib/24_python_net_census.html"></OBJECT>
+<LI> <OBJECT type="text/sitemap"><param name="Name" value="路径穿越"><param name="Local" value="../../dist/cn/content/26_security_audit/05_slaredis_slanginx.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="路线图"><param name="Local" value="../../dist/cn/content/08_faq/05_limitations_roadmap.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="转换器"><param name="Local" value="../../dist/cn/content/01_overview/21_sax3d_whitepaper.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="转译"><param name="Local" value="../../dist/cn/content/01_overview/18_mobile_transpile.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="输入"><param name="Local" value="../../dist/cn/content/05_plugins/06_tui.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="输出参数打头"><param name="Local" value="../../dist/cn/content/17_rust_beginners/05_errors_closures_macros.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="边界"><param name="Local" value="../../dist/cn/content/15_sa2c/05_verify.html"></OBJECT>
-<LI> <OBJECT type="text/sitemap"><param name="Name" value="边界检查"><param name="Local" value="../../dist/cn/content/20_jihoo/02_proof_elimination.html"></OBJECT>
+<LI> <OBJECT type="text/sitemap"><param name="Name" value="边界检查"><param name="Local" value="../../dist/cn/content/26_security_audit/04_sla.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="迁移"><param name="Local" value="../../dist/cn/content/09_rust_compare/08_migration.html"></OBJECT>
+<LI> <OBJECT type="text/sitemap"><param name="Name" value="过期"><param name="Local" value="../../dist/cn/content/26_security_audit/05_slaredis_slanginx.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="运算"><param name="Local" value="../../dist/cn/content/18_py_to_sla/01_basics.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="运行时"><param name="Local" value="../../dist/cn/content/01_overview/13_goroutine_runtime.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="运行时检测"><param name="Local" value="../../dist/cn/content/05_plugins/20_system_redesign.html"></OBJECT>
@@ -1197,6 +1260,7 @@
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="逃逸"><param name="Local" value="../../dist/cn/content/23_playground_os/02_security.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="选型"><param name="Local" value="../../dist/cn/content/10_db/08_mysql_sqlite_compare.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="透传参数"><param name="Local" value="../../dist/cn/content/04_cli/09_host_commands.html"></OBJECT>
+<LI> <OBJECT type="text/sitemap"><param name="Name" value="递归"><param name="Local" value="../../dist/cn/content/26_security_audit/04_sla.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="通道"><param name="Local" value="../../dist/cn/content/17_rust_beginners/06_concurrency.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="逻辑通道"><param name="Local" value="../../dist/cn/content/01_overview/21_sax3d_whitepaper.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="配方"><param name="Local" value="../../dist/cn/content/06_stdlib/14_recipes.html"></OBJECT>
@@ -1205,6 +1269,7 @@
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="配额"><param name="Local" value="../../dist/cn/content/23_playground_os/02_security.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="里程碑"><param name="Local" value="../../dist/cn/content/25_rust2asm/01_overview.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="重声明"><param name="Local" value="../../dist/cn/content/22_frontends/03_example.html"></OBJECT>
+<LI> <OBJECT type="text/sitemap"><param name="Name" value="重复解析"><param name="Local" value="../../dist/cn/content/26_security_audit/05_slaredis_slanginx.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="重构"><param name="Local" value="../../dist/cn/content/01_overview/09_nginx_rebuild_roadmap.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="金丝雀"><param name="Local" value="../../dist/cn/content/04_cli/14_caches.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="钩子"><param name="Local" value="../../dist/cn/content/16_policy/01_overview.html"></OBJECT>
@@ -1218,6 +1283,7 @@
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="阶段二"><param name="Local" value="../../dist/cn/content/06_stdlib/11_encoding.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="陈旧产物"><param name="Local" value="../../dist/cn/content/04_cli/14_caches.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="限制"><param name="Local" value="../../dist/cn/content/10_db/06_limits_perf.html"></OBJECT>
+<LI> <OBJECT type="text/sitemap"><param name="Name" value="除零"><param name="Local" value="../../dist/cn/content/26_security_audit/04_sla.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="陷阱 1007"><param name="Local" value="../../dist/cn/content/21_escapes_overflows/01_any_escape.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="隐式接口"><param name="Local" value="../../dist/cn/content/01_overview/15_go_feature_candidates.html"></OBJECT>
 <LI> <OBJECT type="text/sitemap"><param name="Name" value="集合"><param name="Local" value="../../dist/cn/content/18_py_to_sla/05_collections.html"></OBJECT>

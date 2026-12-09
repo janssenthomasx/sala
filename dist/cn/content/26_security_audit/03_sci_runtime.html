@@ -1,0 +1,634 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>sci：运行时与标准库</title>
+<link rel="stylesheet" href="../../assets/help.css">
+</head>
+<body class="topic">
+<div class="topic-header">安全与性能审计（2026-12） &gt; sci：运行时与标准库</div>
+<h1>sci：运行时与标准库</h1>
+
+<p>仓库 <code>sci</code> @ <code>f28c8085</code>，范围：<code>src/runtime/</code>（Zig/C 运行时、网络/WS/HTTP、权限策略、句柄注册表）、<code>sa_std/</code>（HashMap、Arc、Mutex 等 .sa 标准库）、JS 后端策略垫片（浅读）。编译器前端与 Referee 见上一页。方法：读代码；C 程序直接链接 <code>zig-out/lib/libsa_std.so</code>（ICU 符号用桩函数补齐，编译方式 <code>gcc X.c icu_stub.c -rdynamic -L sci/zig-out/lib -lsa_std -Wl,-rpath,sci/zig-out/lib</code>）；Zig 单元测试（依赖同目录复制的 <code>sa_net_primitives.zig</code>，与仓库文件逐字节相同）；Python 等价模型。行号已对照当前源码核实，复现输出为 2026-12-09 复跑值。仓库未做修改。</p>
+
+<h2>1. 摘要</h2>
+
+<p>背景：“gas 计量”和“能力掩码”只在编译期生效（instruction_count / Referee），运行时没有对应的执行机制；运行时唯一的权限边界是 <code>sa_policy</code>（<code>SA_POLICY_*</code> 环境变量），所以权限类问题都围绕它展开。最紧急的是 RT-01/RT-02（权限系统基本可被绕过）和 RT-03（远程可触发的 WS 长度溢出）；其次是 Arc 的弱引用升级竞态（RT-04/05）和 HashMap 的 DoS 面（RT-06/07）。</p>
+
+<p><strong>A. 底层漏洞</strong></p>
+
+<table>
+<tr><th>ID</th><th>严重度</th><th>状态</th><th>类别</th><th>一句话</th></tr>
+<tr><td><a href="#rt-01">RT-01</a></td><td>Critical</td><td>已确认</td><td>权限绕过</td><td>大多数 fs/net/dlopen/进程导出函数不调用 <code>policyAllows</code>，deny-all 下仍可读写文件、dlopen、绑定 UDP</td></tr>
+<tr><td><a href="#rt-02">RT-02</a></td><td>High</td><td>已确认</td><td>权限绕过 / 路径穿越</td><td>fs 白名单按原始字符串前缀匹配，<code>/tmp/sb/../../etc/hostname</code> 通过 <code>/tmp/sb</code></td></tr>
+<tr><td><a href="#rt-03">RT-03</a></td><td>High</td><td>已确认</td><td>整数溢出 → 远程 DoS / 越界</td><td><code>parseWsFrame</code> 中 <code>idx + payload_len</code> 未检查，64 位长度字段可使其回绕</td></tr>
+<tr><td><a href="#rt-04">RT-04</a></td><td>High</td><td>疑似</td><td>竞态 / UAF</td><td><code>ARC_WEAK_UPGRADE</code> 先 load 再 <code>rmw_add</code>，不是 CAS 循环</td></tr>
+<tr><td><a href="#rt-05">RT-05</a></td><td>High</td><td>疑似</td><td>别名 / 数据竞争</td><td><code>ARC_MAKE_MUT</code> 不检查唯一性也不 clone；<code>ARC_TRY_UNWRAP</code> 只 load 判断；<code>ARC_DECREMENT_STRONG_COUNT</code> 减到 0 不释放</td></tr>
+<tr><td><a href="#rt-06">RT-06</a></td><td>Medium</td><td>已确认</td><td>HashDoS</td><td>HashMap 字符串键：FNV-1a、默认 seed=0、弱 xor-fold、取低位 + 线性探测</td></tr>
+<tr><td><a href="#rt-07">RT-07</a></td><td>Medium</td><td>已确认</td><td>内存无界增长</td><td>墓碑计入扩容压力且总是翻倍：插删交替时 len≈1，cap 仍无限翻倍</td></tr>
+<tr><td><a href="#rt-08">RT-08</a></td><td>Medium</td><td>已确认</td><td>句柄复用 / 混淆（逻辑 UAF）</td><td>句柄取最低空闲槽且无代数，close 后旧句柄立即指向新资源</td></tr>
+<tr><td><a href="#rt-09">RT-09</a></td><td>Medium</td><td>疑似</td><td>fd 复用竞态</td><td>readHandle/writeHandle 在锁内取 fd、解锁后才 read/write</td></tr>
+<tr><td><a href="#rt-10">RT-10</a></td><td>Medium</td><td>已确认</td><td>逻辑缺陷 / DoS</td><td>buffer 句柄的 <code>sa_std_read</code> 每次从偏移 0 拷贝、永不 EOF</td></tr>
+<tr><td><a href="#rt-11">RT-11</a></td><td>Medium</td><td>已确认</td><td>URL 解析混淆（SSRF 白名单绕过）</td><td><code>parseUrlParts</code> 不识别 <code>?</code>/<code>#</code>：<code>http://good.com#@evil.com/</code> 解析为 host=evil.com</td></tr>
+<tr><td><a href="#rt-16">RT-16</a></td><td>Low</td><td>疑似</td><td>不安全 API</td><td><code>sa_b64dec_simd</code> 没有输出容量参数</td></tr>
+<tr><td><a href="#rt-17">RT-17</a></td><td>Low</td><td>已确认</td><td>默认不安全（fail-open）</td><td>没有任何 SA_POLICY_* 时一律允许</td></tr>
+</table>
+
+<p><strong>B. 性能问题</strong></p>
+
+<table>
+<tr><th>ID</th><th>严重度</th><th>状态</th><th>类别</th><th>一句话</th></tr>
+<tr><td><a href="#rt-12">RT-12</a></td><td>Medium</td><td>疑似</td><td>性能 / 公平性</td><td>Mutex 为 xchg 自旋 + 每轮 <code>sa_time_sleep_ns</code>，无 futex、不公平；unlock 不校验持有者</td></tr>
+<tr><td><a href="#rt-13">RT-13</a></td><td>Low</td><td>疑似</td><td>性能 / 全局锁</td><td>全局注册表锁用 <code>tryLock + yield</code> 忙等，注册线性扫描，所有 I/O 共用一把锁</td></tr>
+<tr><td><a href="#rt-14">RT-14</a></td><td>Low</td><td>疑似</td><td>性能 / 二次方解析</td><td>WS v2 每解一帧整体前移剩余缓冲；HTTP 头每次 fill 从头重扫 <code>\r\n\r\n</code></td></tr>
+<tr><td><a href="#rt-15">RT-15</a></td><td>Low</td><td>疑似</td><td>性能 / 多余拷贝</td><td>读 WS 帧先分配整帧，再分配并拷贝 payload（双分配 + 双拷贝）</td></tr>
+</table>
+
+<h2>2. A 部分：底层漏洞（内存安全、健全性、注入、DoS、权限绕过）</h2>
+
+<h3 id="rt-01">RT-01 — 大多数 fs/net/dlopen/进程导出函数不调用 <code>policyAllows</code>，deny-all 下仍可读写文件、dlopen、绑定 UDP</h3>
+<table>
+<tr><th>严重度</th><td><strong>Critical</strong></td><th>类别</th><td>底层漏洞 · 权限绕过</td></tr>
+<tr><th>状态</th><td colspan="3">已确认（2026-12-09 复跑）</td></tr>
+<tr><th>位置</th><td colspan="3"><code>sci@f28c8085 src/runtime/sa_std/std_fs.zig:41</code><br><code>sci@f28c8085 src/runtime/sa_std/fs.zig:94-98</code><br><code>sci@f28c8085 src/runtime/sa_std/fs.zig:232-237</code><br><code>sci@f28c8085 src/runtime/sa_std/dlopen.zig:40-45</code><br><code>sci@f28c8085 src/runtime/sa_std/std_net_udp.zig:120-126</code></td></tr>
+</table>
+<p><code>grep -c 'export fn'</code> 与 <code>grep -c policyAllows</code> 逐文件统计（2026-12-09 复核）：</p>
+<table>
+<tr><th>文件（src/runtime/sa_std/）</th><th>导出函数</th><th>policy 调用</th></tr>
+<tr><td>fs.zig</td><td>55</td><td>0</td></tr>
+<tr><td>fs_meta.zig</td><td>39</td><td>0</td></tr>
+<tr><td>net.zig</td><td>61</td><td>0</td></tr>
+<tr><td>std_net_udp.zig</td><td>21</td><td>0</td></tr>
+<tr><td>std_net_unix.zig</td><td>20</td><td>0</td></tr>
+<tr><td>std_process.zig</td><td>35</td><td>0</td></tr>
+<tr><td>std_process_spawn.zig</td><td>15</td><td>0</td></tr>
+<tr><td>dlopen.zig</td><td>3</td><td>0</td></tr>
+<tr><td>std_fs.zig</td><td>27</td><td>3</td></tr>
+</table>
+<p>标准库自身就在用这些未受控入口：<code>sa_std/io/file/fs.sa:185</code> 调用 <code>@sa_fs_write_file</code>，<code>sa_std/net/dns/dns.sla:665</code> 调用 <code>sa_std_net_udp_bind</code>。</p>
+<p><strong>问题代码</strong></p>
+<p><code>sci@f28c8085 src/runtime/sa_std/std_fs.zig:41</code></p>
+<pre>   41|     if (!policyAllows(.{ .fs = .{ .path = path, .write = false } })) return finish(SA_STD_ERR_PERMISSION_DENIED);</pre>
+<p><code>sci@f28c8085 src/runtime/sa_std/fs.zig:94-98</code></p>
+<pre>   94| pub export fn sa_fs_file_open(path_ptr: ?[*]const u8, path_len: u64, flags: u32) i32 {
+   95|     const path = pathBytes(path_ptr, path_len) catch |err| return finishErr(err);
+   96|     const file = saFsOpenFile(path, flags, 0o666, 0) catch |err| return finishErr(err);
+   97|     const handle = registerResource(.{ .file = file }) catch |err| return finishErr(err);
+   98|     return @as(i32, @intCast(handle));</pre>
+<p><code>sci@f28c8085 src/runtime/sa_std/fs.zig:232-237</code></p>
+<pre>  232| pub export fn sa_fs_write_file(path_ptr: ?[*]const u8, path_len: u64, buf: ?[*]const u8, len: u64) i32 {
+  233|     const path = pathBytes(path_ptr, path_len) catch |err| return finishErr(err);
+  234|     const bytes = constBytes(buf, len) catch |err| return finishErr(err);
+  235|     const file = sio.cwd().createFile(path, .{ .read = true, .truncate = true }) catch |err| return finishErr(err);
+  236|     defer file.close();
+  237|     file.writeAll(bytes) catch |err| return finishErr(err);</pre>
+<p><code>sci@f28c8085 src/runtime/sa_std/dlopen.zig:40-45</code></p>
+<pre>   40| pub export fn sa_dl_open(path_ptr: ?[*]const u8, path_len: u64, out_handle: ?*u64) i32 {
+   41|     const handle_ptr = out_handle orelse return finish(SA_STD_ERR_INVALID_ARGUMENT);
+   42|     handle_ptr.* = 0;
+   43|     // wasm32-wasi has no dlopen; comptime guard keeps std.DynLib refs out of wasm build.
+   44|     if (comptime builtin.cpu.arch.isWasm()) return finish(SA_STD_ERR_UNSUPPORTED);
+   45|     if (builtin.os.tag != .linux) return finish(SA_STD_ERR_UNSUPPORTED);</pre>
+<p><code>sci@f28c8085 src/runtime/sa_std/std_net_udp.zig:120-126</code></p>
+<pre>  120| pub export fn sa_std_net_udp_bind(host_ptr: ?[*]const u8, host_len: u64, port: u32, out_handle: ?*u64) i32 {
+  121|     if (comptime is_wasm) return finish(SA_STD_ERR_UNSUPPORTED);
+  122|     const handle_ptr = out_handle orelse return finish(SA_STD_ERR_INVALID_ARGUMENT);
+  123|     handle_ptr.* = 0;
+  124|     const host = hostBytes(host_ptr, host_len) catch |err| return finishErr(err);
+  125|     const port16 = portFromU32(port) catch |err| return finishErr(err);
+  126|     const address = resolveFirstAddressFromParts(host, port16) catch |err| return finishErr(err);</pre>
+<p><strong>复现与实测输出</strong></p>
+<pre>$ gcc policy_bypass.c icu_stub.c -rdynamic -L sci/zig-out/lib -lsa_std -Wl,-rpath,sci/zig-out/lib
+$ SA_POLICY_JSON='{"permissions":{"fs":{"mode":"deny"},"run":{"mode":"deny"},"net":{"mode":"deny"}}}' ./policy_bypass
+gated   sa_std_fs_open_read(/etc/hostname)  rc=10        # 10 = PERMISSION_DENIED
+gated   sa_std_fs_open_write(/tmp/sa_policy_bypass.txt) rc=10
+UNGATED sa_fs_file_open(/etc/hostname)      rc=4 (&gt;0 = handle)
+UNGATED sa_fs_write_file(/tmp/sa_policy_bypass.txt)  rc=0
+UNGATED sa_dl_open(libc.so.6) rc=0
+$ cat /tmp/sa_policy_bypass.txt
+pwned
+$ SA_POLICY_JSON='{"permissions":{"net":{"mode":"deny"}}}' ./policy2
+gated   tcp_connect rc=10
+UNGATED udp_bind    rc=0 handle=4</pre>
+<p><strong>根因</strong></p>
+<p>权限检查只放在少数导出函数里（<code>std_fs.zig:41/53</code> 的 open_read/open_write、<code>std_net_tcp.zig</code> 的 connect、<code>spawn.zig</code>、<code>env.zig</code>、<code>time.zig</code>、<code>math.zig</code>）。<code>fs.zig:94-98</code> 的 <code>sa_fs_file_open</code> 直接 <code>saFsOpenFile</code> 并注册句柄，<code>fs.zig:232-237</code> 直接 <code>createFile</code> + <code>writeAll</code>，<code>dlopen.zig:40-45</code>、<code>std_net_udp.zig:120-126</code> 同样没有 gate。dlopen 不受控意味着可加载任意原生代码，沙箱整体失效。</p>
+<p><strong>修复建议</strong></p>
+<p>把检查下沉到最底层的获取原语（openat/socket/connect/bind/sendto/execve/dlopen/unlink/rename/mkdir/stat），例如在 <code>fs.zig:95</code> 取得 path 之后、<code>dlopen.zig:45</code> 之后、<code>std_net_udp.zig:126</code> 解析地址之后各加一次 <code>policyAllows</code>；CI 加 lint：凡带 path/host 参数的 <code>export fn</code> 必须经过 gate。dlopen 与 <code>*_from_raw_fd</code> 单列为 <code>ffi</code>/<code>run</code> 类，默认 deny。JS 后端（<code>emit_js</code>）只有少量 shim 调用 <code>__sa_policy_fs</code>，需做同样审计。</p>
+
+<h3 id="rt-02">RT-02 — fs 白名单按原始字符串前缀匹配，<code>/tmp/sb/../../etc/hostname</code> 通过 <code>/tmp/sb</code></h3>
+<table>
+<tr><th>严重度</th><td><strong>High</strong></td><th>类别</th><td>底层漏洞 · 权限绕过 / 路径穿越</td></tr>
+<tr><th>状态</th><td colspan="3">已确认（2026-12-09 复跑）</td></tr>
+<tr><th>位置</th><td colspan="3"><code>sci@f28c8085 src/runtime/sa_policy.zig:243-250</code><br><code>sci@f28c8085 src/emit_js/runtime_policy.zig:119-126</code></td></tr>
+</table>
+<p><strong>问题代码</strong></p>
+<p><code>sci@f28c8085 src/runtime/sa_policy.zig:243-250</code></p>
+<pre>  243| pub fn fsListAllows(list: []const []const u8, path: []const u8) bool {
+  244|     for (list) |entry| {
+  245|         const prefix = std.mem.trimEnd(u8, entry, "/");
+  246|         if (std.mem.eql(u8, path, prefix)) return true;
+  247|         if (std.mem.startsWith(u8, path, prefix) and path.len &gt; prefix.len and path[prefix.len] == '/') return true;
+  248|     }
+  249|     return false;
+  250| }</pre>
+<p><code>sci@f28c8085 src/emit_js/runtime_policy.zig:119-126</code></p>
+<pre>  119|     \\  function fsListAllows(list, path) {
+  120|     \\    for (let entry of list) {
+  121|     \\      let prefix = entry;
+  122|     \\      while (prefix.endsWith('/')) prefix = prefix.slice(0, -1);
+  123|     \\      if (path === prefix) return true;
+  124|     \\      if (path.length &gt; prefix.length &amp;&amp; path.startsWith(prefix) &amp;&amp; path.charAt(prefix.length) === '/') return true;
+  125|     \\    }
+  126|     \\    return false;</pre>
+<p><strong>复现与实测输出</strong></p>
+<pre>$ SA_POLICY_JSON='{"permissions":{"fs":{"mode":"allow-list","read":["/tmp/sb"]}}}' ./policy3
+open_read(/etc/hostname) rc=10
+open_read(/tmp/sb/../../etc/hostname) rc=0</pre>
+<p><strong>根因</strong></p>
+<p><code>fsListAllows</code> 第 246-247 行只做 <code>eql</code> 与 <code>startsWith(path, prefix)</code> 加分隔符判断，不做规范化、不解析 <code>..</code> 和符号链接；JS 版（runtime_policy.zig 第 119-126 行）逻辑相同。相对路径实际按 cwd 解析，匹配却用原始字符串，两者也不一致。</p>
+<p><strong>修复建议</strong></p>
+<p>在第 244 行循环前：拒绝含 <code>..</code> 段的路径，相对路径先转绝对；打开时用 <code>openat2(RESOLVE_BENEATH|RESOLVE_NO_SYMLINKS)</code>，或先 realpath 再匹配并对结果 fd 做 <code>fstat</code>、<code>/proc/self/fd</code> 复核。</p>
+
+<h3 id="rt-03">RT-03 — <code>parseWsFrame</code> 中 <code>idx + payload_len</code> 未检查，64 位长度字段可使其回绕</h3>
+<table>
+<tr><th>严重度</th><td><strong>High</strong></td><th>类别</th><td>底层漏洞 · 整数溢出 → 远程 DoS / 越界</td></tr>
+<tr><th>状态</th><td colspan="3">已确认（2026-12-09 复跑）</td></tr>
+<tr><th>位置</th><td colspan="3"><code>sci@f28c8085 src/runtime/sa_net_primitives.zig:45-49</code><br><code>sci@f28c8085 src/runtime/sa_net_primitives.zig:59-67</code><br><code>sci@f28c8085 src/runtime/sa_net_uring/u07.zig:128-134</code></td></tr>
+</table>
+<p><strong>问题代码</strong></p>
+<p><code>sci@f28c8085 src/runtime/sa_net_primitives.zig:45-49</code></p>
+<pre>   45|     } else if (payload_len == 127) {
+   46|         if (bytes.len &lt; 10) return error.Incomplete;
+   47|         const raw = std.mem.readInt(u64, bytes[2..10], .big);
+   48|         payload_len = std.math.cast(usize, raw) orelse return error.Invalid;
+   49|         idx = 10;</pre>
+<p><code>sci@f28c8085 src/runtime/sa_net_primitives.zig:59-67</code></p>
+<pre>   59|     if (bytes.len &lt; idx + payload_len) return error.Incomplete;
+   60|     return .{
+   61|         .fin = fin,
+   62|         .opcode = opcode,
+   63|         .masked = masked,
+   64|         .payload_start = idx,
+   65|         .payload_len = payload_len,
+   66|         .frame_len = idx + payload_len,
+   67|         .mask = mask,</pre>
+<p><code>sci@f28c8085 src/runtime/sa_net_uring/u07.zig:128-134</code></p>
+<pre>  128|                 if (parseWsFrame(pending)) |frame| {
+  129|                     if (pending.len &lt; frame.frame_len) break;
+  130|                     const payload_start = slot.message_start + frame.payload_start;
+  131|                     const payload_end = payload_start + frame.payload_len;
+  132|                     const payload = slot.scratch[payload_start..payload_end];
+  133|                     if (frame.masked) {
+  134|                         unmaskFrame(slot.scratch[payload_start..payload_end], frame.mask);</pre>
+<p><strong>复现与实测输出</strong></p>
+<pre># ws_overflow_test.zig: frame = 81 FF FFFFFFFFFFFFFFF8 01020304 0000
+#   (FIN|text, MASK|127, len=0xFFFFFFFFFFFFFFF8, mask, 2 payload bytes)
+$ zig test -ODebug ws_overflow_test.zig
+1/1 ws_overflow_test.test.ws len overflow...thread 5742 panic: integer overflow
+sa_net_primitives.zig:59:25: 0x118c213 in parseWsFrame (test)
+    if (bytes.len &lt; idx + payload_len) return error.Incomplete;
+$ zig test -OReleaseSafe ws_overflow_test.zig    # same: panic: integer overflow (first audit run)</pre>
+<p>ReleaseFast 下首次运行碰巧返回 Incomplete；这是 UB，结果取决于优化器，不能当作安全。</p>
+<p><strong>根因</strong></p>
+<p>127 型扩展长度在第 47-48 行只做 <code>std.math.cast(usize, raw)</code>，未检查 RFC 6455 要求的最高位为 0，也没有上限；第 59 行与第 66 行的加法未检查。<code>ws_stream</code>/<code>http_client</code> 调用前有 <code>max_len</code> 保护，但 io_uring reactor <code>u07.zig:128-134</code> 把网络原始字节直接交给它，随后 <code>payload_start + frame.payload_len</code>（第 131 行）再次相加并按其切片 <code>slot.scratch[...]</code>、<code>unmaskFrame</code> 原地写；导出函数 <code>sa_std_ws_frame_parse</code>（<code>u03.zig:472</code>）也直接暴露给 SA 程序。</p>
+<p><strong>修复建议</strong></p>
+<p>第 47 行后加 <code>if (raw &gt;&gt; 63 != 0) return error.Invalid;</code>；第 59/66 行改用 <code>std.math.add</code> 并给 <code>parseWsFrame</code> 加 <code>max_payload</code> 参数；<code>u07.zig:129</code> 处再校验 <code>frame_len &lt;= slot.scratch.len</code>。同时按 RFC 6455 校验最短编码、控制帧 ≤125 且 FIN=1、RSV 位为 0——<code>h03.decodeV2Frame</code> 已经这样做，可作参照。</p>
+
+<h3 id="rt-04">RT-04 — <code>ARC_WEAK_UPGRADE</code> 先 load 再 <code>rmw_add</code>，不是 CAS 循环</h3>
+<table>
+<tr><th>严重度</th><td><strong>High</strong></td><th>类别</th><td>底层漏洞 · 竞态 / UAF</td></tr>
+<tr><th>状态</th><td colspan="3">疑似（读代码，未实机复现）</td></tr>
+<tr><th>位置</th><td colspan="3"><code>sci@f28c8085 sa_std/core/cell/arc.sa:209-216</code></td></tr>
+</table>
+<p><strong>问题代码</strong></p>
+<p><code>sci@f28c8085 sa_std/core/cell/arc.sa:209-216</code></p>
+<pre>  209| [MACRO] ARC_WEAK_UPGRADE %out_arc, %out_ok, %weak_reg
+  210|     __weak_strong_%out_arc = atomic_load %weak_reg+ArcBox_strong as u64 acquire
+  211|     __weak_is_alive_%out_arc = ne __weak_strong_%out_arc, 0
+  212|     br __weak_is_alive_%out_arc -&gt; L_ARC_WEAK_UPGRADE_OK_%out_arc, L_ARC_WEAK_UPGRADE_NONE_%out_arc
+  213| L_ARC_WEAK_UPGRADE_OK_%out_arc:
+  214|     __weak_next_strong_%out_arc = atomic_rmw_add %weak_reg+ArcBox_strong, 1 as u64 acq_rel
+  215|     __weak_upgrade_overflow_%out_arc = eq __weak_next_strong_%out_arc, NUM_U64_MAX
+  216|     br __weak_upgrade_overflow_%out_arc -&gt; L_ARC_WEAK_UPGRADE_OVERFLOW_%out_arc, L_ARC_WEAK_UPGRADE_STORE_%out_arc</pre>
+<p><strong>复现与实测输出</strong></p>
+<p>未实机复现（并发时序，读代码）。时序：线程 A 执行 <code>ARC_DROP</code>（strong 1→0，进入 cleanup 析构数据）；线程 B 在第 210 行 load 到 1、第 214 行 add 之前被抢占，随后把 strong 加回 1，拿到指向已析构数据的 Arc（UAF），之后再次 DROP 会第二次进入 cleanup（double free）。</p>
+<p><strong>根因</strong></p>
+<p>“检查非零”（第 210-212 行）与“加一”（第 214 行）是两个独立的原子操作；溢出检查（第 215 行）也是在 add 之后。Rust 的实现是 <code>compare_exchange_weak</code> 循环，只在 n≠0 时设为 n+1。</p>
+<p><strong>修复建议</strong></p>
+<p>把第 210-216 行改为 cmpxchg 循环：读 n，n==0 则失败，n==MAX 则 panic，否则 <code>cmpxchg strong, n, n+1</code>，失败重试。</p>
+
+<h3 id="rt-05">RT-05 — <code>ARC_MAKE_MUT</code> 不检查唯一性也不 clone；<code>ARC_TRY_UNWRAP</code> 只 load 判断；<code>ARC_DECREMENT_STRONG_COUNT</code> 减到 0 不释放</h3>
+<table>
+<tr><th>严重度</th><td><strong>High</strong></td><th>类别</th><td>底层漏洞 · 别名 / 数据竞争</td></tr>
+<tr><th>状态</th><td colspan="3">疑似（读代码，未实机复现）</td></tr>
+<tr><th>位置</th><td colspan="3"><code>sci@f28c8085 sa_std/core/cell/arc.sa:124-131</code><br><code>sci@f28c8085 sa_std/core/cell/arc.sa:108-114</code><br><code>sci@f28c8085 sa_std/core/cell/arc.sa:65-70</code></td></tr>
+</table>
+<p><strong>问题代码</strong></p>
+<p><code>sci@f28c8085 sa_std/core/cell/arc.sa:124-131</code></p>
+<pre>  124| [MACRO] ARC_MAKE_MUT_U64 %out_ptr, %arc_reg
+  125|     %out_ptr = ptr_add %arc_reg, ArcBox_data
+  126| [END_MACRO]
+  127| 
+  128| // Rust method-name alias over ARC_MAKE_MUT_U64.
+  129| [MACRO] ARC_MAKE_MUT %out_ptr, %arc_reg
+  130|     EXPAND ARC_MAKE_MUT_U64 %out_ptr, %arc_reg
+  131| [END_MACRO]</pre>
+<p><code>sci@f28c8085 sa_std/core/cell/arc.sa:108-114</code></p>
+<pre>  108| [MACRO] ARC_TRY_UNWRAP %out_ok, %out_value, %arc_reg
+  109|     __arc_unwrap_strong_%out_ok = atomic_load %arc_reg+ArcBox_strong as u64 acquire
+  110|     __arc_unwrap_unique_%out_ok = eq __arc_unwrap_strong_%out_ok, 1
+  111|     br __arc_unwrap_unique_%out_ok -&gt; L_ARC_TRY_UNWRAP_OK_%out_ok, L_ARC_TRY_UNWRAP_FAIL_%out_ok
+  112| L_ARC_TRY_UNWRAP_OK_%out_ok:
+  113|     %out_value = load %arc_reg+ArcBox_data as u64
+  114|     %out_ok = add 0, 1</pre>
+<p><code>sci@f28c8085 sa_std/core/cell/arc.sa:65-70</code></p>
+<pre>   65| [MACRO] ARC_DECREMENT_STRONG_COUNT %raw_ptr
+   66|     __arc_dec_box_%raw_ptr = sub %raw_ptr, ArcBox_data
+   67|     __arc_dec_old_%raw_ptr = atomic_rmw_sub __arc_dec_box_%raw_ptr+ArcBox_strong, 1 as u64 acq_rel
+   68|     !__arc_dec_old_%raw_ptr
+   69|     !__arc_dec_box_%raw_ptr
+   70| [END_MACRO]</pre>
+<p><strong>复现与实测输出</strong></p>
+<p>未实机复现（读代码）。<code>ARC_MAKE_MUT_U64</code> 第 125 行直接返回 <code>ptr_add arc, ArcBox_data</code>，多个持有者会同时拿到可变指针；<code>ARC_TRY_UNWRAP</code> 第 109-110 行只 <code>atomic_load</code> 判断 ==1 就在第 113 行取值，并发 Weak upgrade 时值被“取走”但对象仍存活，之后 DROP 产生二次所有权；第 67 行 <code>atomic_rmw_sub</code> 后不看旧值，减到 0 时泄漏（Rust 的 <code>decrement_strong_count</code> 会 drop）。</p>
+<p><strong>根因</strong></p>
+<p>名字对标 Rust 的 <code>Arc::make_mut</code>/<code>try_unwrap</code>，语义却缺少唯一性 CAS，容易被误用。</p>
+<p><strong>修复建议</strong></p>
+<p>第 125 行：先做 <code>strong==1 &amp;&amp; weak==1</code> 的 CAS 检查，失败时 clone；第 109 行：改为 <code>cmpxchg strong 1→0</code>；第 67 行：旧值为 1 时走 drop 路径。</p>
+
+<h3 id="rt-06">RT-06 — HashMap 字符串键：FNV-1a、默认 seed=0、弱 xor-fold、取低位 + 线性探测</h3>
+<table>
+<tr><th>严重度</th><td><strong>Medium</strong></td><th>类别</th><td>底层漏洞 · HashDoS</td></tr>
+<tr><th>状态</th><td colspan="3">已确认（等价模型 <code>hashmodel.py</code> 复跑，逐行照搬 .sa 算法）</td></tr>
+<tr><th>位置</th><td colspan="3"><code>sci@f28c8085 sa_std/collections/hashmap/hashmap.sa:365-373</code><br><code>sci@f28c8085 sa_std/collections/hashmap/hashmap.sa:1998</code><br><code>sci@f28c8085 sa_std/collections/hashmap/hashmap.sa:2033-2042</code><br><code>sci@f28c8085 sa_std/collections/hashmap/hashmap.sa:54-55</code><br><code>sci@f28c8085 sa_std/core/hash/hash.sal:12-13</code></td></tr>
+</table>
+<p><strong>问题代码</strong></p>
+<p><code>sci@f28c8085 sa_std/collections/hashmap/hashmap.sa:365-373</code></p>
+<pre>  365| @export sa_map_new() -&gt; ^ptr:
+  366| L_ENTRY:
+  367|     map = alloc HashMap_SIZE
+  368|     store map+HashMap_slots, 0 as ptr
+  369|     store map+HashMap_cap, 0 as u64
+  370|     store map+HashMap_len, 0 as u64
+  371|     store map+HashMap_tombs, 0 as u64
+  372|     store map+HashMap_seed, 0 as u64
+  373|     return map</pre>
+<p><code>sci@f28c8085 sa_std/collections/hashmap/hashmap.sa:1998</code></p>
+<pre> 1998|     h_init = xor seed, 1469598103934665603</pre>
+<p><code>sci@f28c8085 sa_std/collections/hashmap/hashmap.sa:2033-2042</code></p>
+<pre> 2033|     raw = load h_slot+0 as u64
+ 2034|     shift1 = 32 as u64
+ 2035|     shift2 = 16 as u64
+ 2036|     shift3 = 8 as u64
+ 2037|     bits1 = shr raw, shift1
+ 2038|     hash1 = xor raw, bits1
+ 2039|     bits2 = shr hash1, shift2
+ 2040|     hash2 = xor hash1, bits2
+ 2041|     bits3 = shr hash2, shift3
+ 2042|     hash3 = xor hash2, bits3</pre>
+<p><code>sci@f28c8085 sa_std/collections/hashmap/hashmap.sa:54-55</code></p>
+<pre>   54|     cap_minus_one = sub cap, 1
+   55|     start_index = and hash, cap_minus_one</pre>
+<p><code>sci@f28c8085 sa_std/core/hash/hash.sal:12-13</code></p>
+<pre>   12| #def RANDOM_STATE_DEFAULT_K0 = 7809847782465536322
+   13| #def RANDOM_STATE_DEFAULT_K1 = 7113472399480571277</pre>
+<p><strong>复现与实测输出</strong></p>
+<pre>$ python3 hashmodel.py
+found 300 colliding keys for cap=4096 in 1.7s (tried 1297829)
+linear-probe comparisons to insert them: ~45000 (vs ~300 random)
+all collide for cap 8..4096: True</pre>
+<p>首次审计耗时 3.6 s，复跑 1.7 s，结论一致：满足 <code>hash &amp; (cap-1) == 0</code> 的键在所有更小容量下也冲突，扩容无法缓解。</p>
+<p><strong>根因</strong></p>
+<p><code>sa_map_new</code> 第 372 行把 seed 固定为 0；<code>map_hash_str_seed</code> 第 1998 行以公开常量为初值逐字节 FNV-1a，第 2033-2042 行只做 &gt;&gt;32/&gt;&gt;16/&gt;&gt;8 的 xor-fold，没有乘法 finalizer；第 54-55 行 <code>start_index = hash &amp; (cap-1)</code> 后线性探测。<code>RandomState</code> 默认键是第 12-13 行的固定常量，<code>DefaultHasher</code> 也是无 finalizer 的 FNV 乘法（<code>core/hash/hasher.sa:32-36</code>）。冲突键可离线批量生成，外部输入（HTTP 头、查询参数、JSON 键、cookie）作为 String key 时，n 个键插入为 O(n²)。</p>
+<p><strong>修复建议</strong></p>
+<p>第 372 行改为进程级随机种子（getrandom）；第 1998-2042 行换成带 finalizer 的 SipHash-1-3 / wyhash / foldhash；<code>hash.sal</code> 第 12-13 行的 <code>RandomState</code> 改为真正随机。</p>
+
+<h3 id="rt-07">RT-07 — 墓碑计入扩容压力且总是翻倍：插删交替时 len≈1，cap 仍无限翻倍</h3>
+<table>
+<tr><th>严重度</th><td><strong>Medium</strong></td><th>类别</th><td>底层漏洞 · 内存无界增长</td></tr>
+<tr><th>状态</th><td colspan="3">已确认（等价模型 <code>hashmodel.py</code> 复跑，逐行照搬 .sa 算法）</td></tr>
+<tr><th>位置</th><td colspan="3"><code>sci@f28c8085 sa_std/collections/hashmap/hashmap.sa:684-695</code><br><code>sci@f28c8085 sa_std/collections/hashmap/hashmap.sa:703-704</code></td></tr>
+</table>
+<p><strong>问题代码</strong></p>
+<p><code>sci@f28c8085 sa_std/collections/hashmap/hashmap.sa:684-695</code></p>
+<pre>  684|     cap = load map+HashMap_cap as u64
+  685|     len = load map+HashMap_len as u64
+  686|     tombs = load map+HashMap_tombs as u64
+  687|     used = add len, tombs
+  688|     used_twice = shl used, 1
+  689|     cap_is_zero = eq cap, 0
+  690|     pressure = uge used_twice, cap
+  691|     grow = or cap_is_zero, pressure
+  692|     br grow -&gt; L_PUT_GROW, L_PUT_PROBE_DIRECT
+  693| 
+  694| L_PUT_GROW:
+  695|     br cap_is_zero -&gt; L_PUT_GROW_INIT, L_PUT_GROW_DOUBLE</pre>
+<p><code>sci@f28c8085 sa_std/collections/hashmap/hashmap.sa:703-704</code></p>
+<pre>  703|     EXPAND NUM_U64_CHECKED_ADD next_cap_raw_ok, next_cap_raw, cap, cap
+  704|     br next_cap_raw_ok -&gt; L_PUT_GROW_DOUBLE_OK, L_PUT_GROW_DOUBLE_OVERFLOW</pre>
+<p><strong>复现与实测输出</strong></p>
+<pre>$ python3 hashmodel.py
+after 2e5 put/del churn with len&lt;=1: cap=262144 slots (8.0 MiB at 32B/slot)</pre>
+<p><strong>根因</strong></p>
+<p>第 687-691 行 <code>pressure = (len + tombs)*2 &gt;= cap</code>，一旦成立第 695 行就走 <code>L_PUT_GROW_DOUBLE</code>，第 703 行 <code>next_cap = cap + cap</code>；没有“墓碑多就按原容量 rehash”的分支。容量随操作次数线性增长，长期运行的连接表、会话表会持续吃内存。</p>
+<p><strong>修复建议</strong></p>
+<p>在第 695 行分支前按存活元素决定新容量：<code>if len*2 &lt; cap/2 then rehash(cap) else rehash(cap*2)</code>。</p>
+
+<h3 id="rt-08">RT-08 — 句柄取最低空闲槽且无代数，close 后旧句柄立即指向新资源</h3>
+<table>
+<tr><th>严重度</th><td><strong>Medium</strong></td><th>类别</th><td>底层漏洞 · 句柄复用 / 混淆（逻辑 UAF）</td></tr>
+<tr><th>状态</th><td colspan="3">已确认（2026-12-09 复跑）</td></tr>
+<tr><th>位置</th><td colspan="3"><code>sci@f28c8085 src/runtime/sa_std/core_util.zig:213-222</code></td></tr>
+</table>
+<p><strong>问题代码</strong></p>
+<p><code>sci@f28c8085 src/runtime/sa_std/core_util.zig:213-222</code></p>
+<pre>  213| pub fn registerResourceLocked(resource: Resource) !u64 {
+  214|     for (spawn.registry_slots.items, 0..) |slot, idx| {
+  215|         if (slot == null) {
+  216|             spawn.registry_slots.items[idx] = resource;
+  217|             return FIRST_DYNAMIC_HANDLE + @as(u64, @intCast(idx));
+  218|         }
+  219|     }
+  220|     const idx = spawn.registry_slots.items.len;
+  221|     try spawn.registry_slots.append(resource);
+  222|     return FIRST_DYNAMIC_HANDLE + @as(u64, @intCast(idx));</pre>
+<p><strong>复现与实测输出</strong></p>
+<pre>$ ./reuse
+h1(/etc/hostname)=4 closed; h2(/etc/passwd)=4 -&gt; stale handle h1 now aliases /etc/passwd</pre>
+<p><strong>根因</strong></p>
+<p><code>registerResourceLocked</code> 第 214-217 行从 0 扫描，遇到第一个 <code>null</code> 槽就复用，返回 <code>FIRST_DYNAMIC_HANDLE + idx</code>，句柄值不含任何代数信息；另一任务仍持有的悬垂句柄会读写别的资源。</p>
+<p><strong>修复建议</strong></p>
+<p>第 217/222 行返回 <code>(generation&lt;&lt;32)|slot</code>，释放时 generation 加一，查找时校验；或改用 FIFO 空闲表延迟复用。</p>
+
+<h3 id="rt-09">RT-09 — readHandle/writeHandle 在锁内取 fd、解锁后才 read/write</h3>
+<table>
+<tr><th>严重度</th><td><strong>Medium</strong></td><th>类别</th><td>底层漏洞 · fd 复用竞态</td></tr>
+<tr><th>状态</th><td colspan="3">疑似（读代码，未实机复现）</td></tr>
+<tr><th>位置</th><td colspan="3"><code>sci@f28c8085 src/runtime/sa_std/io_plan.zig:108-114</code><br><code>sci@f28c8085 src/runtime/sa_std/io_plan.zig:138-146</code></td></tr>
+</table>
+<p><strong>问题代码</strong></p>
+<p><code>sci@f28c8085 src/runtime/sa_std/io_plan.zig:108-114</code></p>
+<pre>  108| pub fn readHandle(handle: u64, buffer: []u8) !usize {
+  109|     lockRegistry();
+  110|     switch (ioPlanLocked(handle, false)) {
+  111|         .fd, .file_fd =&gt; |fd| {
+  112|             sa_std.registry_mutex.unlock();
+  113|             return lxRead(fd, buffer);
+  114|         },</pre>
+<p><code>sci@f28c8085 src/runtime/sa_std/io_plan.zig:138-146</code></p>
+<pre>  138|         .file_fd =&gt; |fd| {
+  139|             sa_std.registry_mutex.unlock();
+  140|             var off: usize = 0;
+  141|             while (off &lt; data.len) {
+  142|                 const n = try lxWrite(fd, data[off..]);
+  143|                 if (n == 0) return error.Io;
+  144|                 off += n;
+  145|             }
+  146|             return data.len;</pre>
+<p><strong>复现与实测输出</strong></p>
+<p>未实机复现（并发时序）。第 109-112 行加锁取 fd 后立即 <code>unlock</code>，第 113 行才 <code>lxRead(fd)</code>；写路径第 139-142 行相同。期间另一线程 close 该句柄、新的 open 拿到同号 fd，读写就落进无关文件或 socket。</p>
+<p><strong>根因</strong></p>
+<p>资源没有引用计数，I/O 期间不持有对资源的引用。</p>
+<p><strong>修复建议</strong></p>
+<p>资源加引用计数，第 112/139 行解锁前先 acquire，I/O 完成后 release；close 只做标记，最后一个引用释放时才真正 close；或在锁内 <code>dup</code> 后用副本做 I/O。</p>
+
+<h3 id="rt-10">RT-10 — buffer 句柄的 <code>sa_std_read</code> 每次从偏移 0 拷贝、永不 EOF</h3>
+<table>
+<tr><th>严重度</th><td><strong>Medium</strong></td><th>类别</th><td>底层漏洞 · 逻辑缺陷 / DoS</td></tr>
+<tr><th>状态</th><td colspan="3">已确认（2026-12-09 复跑）</td></tr>
+<tr><th>位置</th><td colspan="3"><code>sci@f28c8085 src/runtime/sa_std/io_plan.zig:33-37</code></td></tr>
+</table>
+<p><strong>问题代码</strong></p>
+<p><code>sci@f28c8085 src/runtime/sa_std/io_plan.zig:33-37</code></p>
+<pre>   33|                 .buffer =&gt; |*buf| blk: {
+   34|                     const copy_len = @min(buffer.len, buf.bytes.len);
+   35|                     @memcpy(buffer[0..copy_len], buf.bytes[0..copy_len]);
+   36|                     break :blk copy_len;
+   37|                 },</pre>
+<p><strong>复现与实测输出</strong></p>
+<pre>$ ./bufread
+read_file status=0 handle=4
+read#0 rc=0 n=4 'debu'
+read#1 rc=0 n=4 'debu'
+read#2 rc=0 n=4 'debu'      ... identical forever, never returns 0</pre>
+<p><strong>根因</strong></p>
+<p>第 34-35 行 <code>@memcpy(buffer[0..copy_len], buf.bytes[0..copy_len])</code> 不维护读偏移，<code>copy_len</code> 永远 &gt;0（只要缓冲区非空），所以任何“读到 EOF”的循环都会死循环。</p>
+<p><strong>修复建议</strong></p>
+<p>给 <code>BufferHandle</code> 加 <code>pos</code> 字段，第 34-36 行从 <code>pos</code> 拷贝并推进（参照同文件 process 分支的 <code>stdout_pos</code>）。</p>
+
+<h3 id="rt-11">RT-11 — <code>parseUrlParts</code> 不识别 <code>?</code>/<code>#</code>：<code>http://good.com#@evil.com/</code> 解析为 host=evil.com</h3>
+<table>
+<tr><th>严重度</th><td><strong>Medium</strong></td><th>类别</th><td>底层漏洞 · URL 解析混淆（SSRF 白名单绕过）</td></tr>
+<tr><th>状态</th><td colspan="3">已确认（2026-12-09 复跑）</td></tr>
+<tr><th>位置</th><td colspan="3"><code>sci@f28c8085 src/runtime/sa_net_primitives.zig:156-169</code></td></tr>
+</table>
+<p><strong>问题代码</strong></p>
+<p><code>sci@f28c8085 src/runtime/sa_net_primitives.zig:156-169</code></p>
+<pre>  156| pub fn parseUrlParts(url: []const u8) !UrlParts {
+  157|     const scheme_sep = std.mem.indexOf(u8, url, "://") orelse return error.Invalid;
+  158|     const scheme = url[0..scheme_sep];
+  159|     if (scheme.len == 0) return error.Invalid;
+  160|     var rest = url[scheme_sep + 3 ..];
+  161| 
+  162|     var path: []const u8 = "/";
+  163|     if (std.mem.indexOfScalar(u8, rest, '/')) |slash| {
+  164|         path = rest[slash..];
+  165|         rest = rest[0..slash];
+  166|     }
+  167|     if (std.mem.indexOfScalar(u8, rest, '@')) |at| {
+  168|         rest = rest[at + 1 ..];
+  169|     }</pre>
+<p><strong>复现与实测输出</strong></p>
+<pre>$ zig test -ODebug url_test.zig
+1/1 url_test.test.url...
+http://good.com#@evil.com/x -&gt; host=evil.com port=80 path=/x
+http://good.com?@evil.com/x -&gt; host=evil.com port=80 path=/x
+http://user@good.com:8080/ -&gt; host=good.com port=8080 path=/OK
+All 1 tests passed.</pre>
+<p><strong>根因</strong></p>
+<p>第 163-165 行只按第一个 <code>/</code> 截断 authority，不考虑 <code>?</code>、<code>#</code>；第 167-168 行在剩余部分里用 <code>indexOfScalar('@')</code>（第一个 <code>@</code>）剥离 userinfo，因此 fragment/query 中的 <code>@</code> 被当成 userinfo 分隔符。调用方：<code>sa_ws_client.zig:325</code>、<code>sa_net_uring/u03.zig:567/590</code>。若上层用另一套解析器（JS URL、std.Uri）做白名单再交给本函数连接，即可 SSRF。此外 IPv6 <code>]</code> 之后的非 <code>:</code> 字符被静默忽略（第 177-180 行）。</p>
+<p><strong>修复建议</strong></p>
+<p>第 163 行改为在 <code>/</code>、<code>?</code>、<code>#</code> 中最先出现者处截断 authority；第 167 行改用 <code>lastIndexOfScalar('@')</code>；或直接改用 <code>std.Uri.parse</code>，全路径统一只用一个解析器。</p>
+
+<h3 id="rt-16">RT-16 — <code>sa_b64dec_simd</code> 没有输出容量参数</h3>
+<table>
+<tr><th>严重度</th><td><strong>Low</strong></td><th>类别</th><td>底层漏洞 · 不安全 API</td></tr>
+<tr><th>状态</th><td colspan="3">疑似（读代码，未实机复现）</td></tr>
+<tr><th>位置</th><td colspan="3"><code>sci@f28c8085 src/runtime/sa_std/b64_simd.zig:16-27</code></td></tr>
+</table>
+<p><strong>问题代码</strong></p>
+<p><code>sci@f28c8085 src/runtime/sa_std/b64_simd.zig:16-27</code></p>
+<pre>   16| pub export fn sa_b64dec_simd(in_ptr: ?[*]const u8, in_len: u64, out_ptr: ?[*]u8) u64 {
+   17|     // AVX2 swizzle kernel (src/runtime/sa_b64_swizzle.c, Apache-2.0
+   18|     // attribution in-file) when the CPU supports it; otherwise the
+   19|     // portable Mula path below. Non-x86_64 builds stub the C side out.
+   20|     if (comptime builtin.cpu.arch == .x86_64) {
+   21|         if (sa_cpu_has_avx2() != 0) return sa_b64dec_avx2(in_ptr, in_len, out_ptr);
+   22|     }
+   23|     const input = constBytes(in_ptr, in_len) catch return 0;
+   24|     const n = input.len;
+   25|     if (n == 0) return 0;
+   26|     const out_p = out_ptr orelse return 0;
+   27|     const out = out_p[0 .. n / 4 * 3];</pre>
+<p><strong>复现与实测输出</strong></p>
+<p>未实机复现（读代码；AVX2 内核在 aarch64 上未运行）。第 27 行按 <code>out_p[0 .. n / 4 * 3]</code> 构造输出切片，容量完全由调用方保证（<code>.sai</code> 只在注释里说明）；调用方算错就是堆溢出。实现本身逻辑正确：<code>sa_b64_swizzle.c</code> 的标量尾部与 64 字节块写入都不超过 <code>len/4*3</code>。</p>
+<p><strong>根因</strong></p>
+<p>API 缺少 <code>out_cap</code>。</p>
+<p><strong>修复建议</strong></p>
+<p>新增 <code>(out, out_cap)</code> 版本并在第 27 行前比较 <code>n/4*3 &lt;= out_cap</code>；旧接口标记 deprecated。</p>
+
+<h3 id="rt-17">RT-17 — 没有任何 SA_POLICY_* 时一律允许</h3>
+<table>
+<tr><th>严重度</th><td><strong>Low</strong></td><th>类别</th><td>底层漏洞 · 默认不安全（fail-open）</td></tr>
+<tr><th>状态</th><td colspan="3">已确认（2026-12-09 复跑）</td></tr>
+<tr><th>位置</th><td colspan="3"><code>sci@f28c8085 src/runtime/sa_std/hub.zig:16-22</code><br><code>sci@f28c8085 src/runtime/sa_std/policy.zig:150-151</code></td></tr>
+</table>
+<p><strong>问题代码</strong></p>
+<p><code>sci@f28c8085 src/runtime/sa_std/hub.zig:16-22</code></p>
+<pre>   16| pub fn policyAllows(resource: sa_policy.Resource) bool {
+   17|     // On wasm there is no ELF-constructor guarantee, so the first gated
+   18|     // call installs the policy lazily (policyBootstrap is idempotent).
+   19|     if (comptime is_wasm) policyBootstrap();
+   20|     if (sa_policy.active_context == null) return true;
+   21|     const now_ns: i64 = @intCast(std.Io.Clock.awake.now(sio.io()).toNanoseconds());
+   22|     return sa_policy.gate(std.heap.page_allocator, resource, now_ns);</pre>
+<p><code>sci@f28c8085 src/runtime/sa_std/policy.zig:150-151</code></p>
+<pre>  150|     if (policyEnvFlag(allocator, "SA_POLICY_REQUIRED")) {
+  151|         policyBootstrapFail("SA_POLICY_REQUIRED is set but no policy was provided (set SA_POLICY_JSON, SA_POLICY_FILE, or SA_POLICY_ALLOW_ALL=1)", 1);</pre>
+<p><strong>复现与实测输出</strong></p>
+<pre>$ env | grep SA_POLICY      # (none)
+$ ./policy_bypass
+gated   sa_std_fs_open_read(/etc/hostname)  rc=0
+gated   sa_std_fs_open_write(/tmp/sa_policy_bypass.txt) rc=0</pre>
+<p><strong>根因</strong></p>
+<p><code>policyAllows</code> 第 20 行：<code>active_context == null</code> 时 <code>return true</code>。只有显式 <code>SA_POLICY_REQUIRED=1</code>（policy.zig 第 150-151 行）才 fail-closed。对把 SA 当“安全 asm”沙箱用的场景，这个默认值很危险。</p>
+<p><strong>修复建议</strong></p>
+<p>发布 / 沙箱模式下第 20 行默认 deny；至少在启动时打印一次“未配置策略，全部允许”的警告。</p>
+
+<h2>3. B 部分：性能问题</h2>
+
+<h3 id="rt-12">RT-12 — Mutex 为 xchg 自旋 + 每轮 <code>sa_time_sleep_ns</code>，无 futex、不公平；unlock 不校验持有者</h3>
+<table>
+<tr><th>严重度</th><td><strong>Medium</strong></td><th>类别</th><td>性能问题 · 性能 / 公平性</td></tr>
+<tr><th>状态</th><td colspan="3">疑似（读代码，未实机复现）</td></tr>
+<tr><th>位置</th><td colspan="3"><code>sci@f28c8085 sa_std/sync/mutex/mutex.sa:11-19</code><br><code>sci@f28c8085 sa_std/sync/mutex/mutex.sa:72-74</code></td></tr>
+</table>
+<p><strong>问题代码</strong></p>
+<p><code>sci@f28c8085 sa_std/sync/mutex/mutex.sa:11-19</code></p>
+<pre>   11| L_MUTEX_LOCK_TRY:
+   12|     prev = atomic_rmw_xchg lock+Mutex_lock, 1 as u64 acq_rel
+   13|     free = eq prev, 0
+   14|     br free -&gt; L_MUTEX_LOCK_DONE, L_MUTEX_LOCK_WAIT
+   15| 
+   16| L_MUTEX_LOCK_WAIT:
+   17|     backoff_ns = load backoff_slot+0 as u64
+   18|     call @sa_time_sleep_ns(backoff_ns)
+   19|     backoff_at_limit = uge backoff_ns, 1024</pre>
+<p><code>sci@f28c8085 sa_std/sync/mutex/mutex.sa:72-74</code></p>
+<pre>   72| [MACRO] MUTEX_UNLOCK %lock_ptr
+   73|     atomic_store %lock_ptr+Mutex_lock, 0 as u64 release
+   74| [END_MACRO]</pre>
+<p><strong>复现与实测输出</strong></p>
+<p>未实测（读代码）。第 12 行 <code>atomic_rmw_xchg</code> 失败后第 18 行调用 <code>sa_time_sleep_ns</code>（系统调用；1 ns → 1024 ns 指数退避，第 19-24 行），Linux 默认 timer slack 约 50 µs，实际睡眠远大于 1 µs；无唤醒机制，可能饥饿。第 73 行 <code>MUTEX_UNLOCK</code> 无条件 store 0，任何线程都能解锁别人持有的锁。</p>
+<p><strong>根因</strong></p>
+<p>没有 futex 等待/唤醒，也没有持有者记录。</p>
+<p><strong>修复建议</strong></p>
+<p>第 11-36 行改为“短暂自旋 → futex wait/wake 三态锁（0/1/2）”；debug 模式记录 owner 并在第 73 行校验。</p>
+
+<h3 id="rt-13">RT-13 — 全局注册表锁用 <code>tryLock + yield</code> 忙等，注册线性扫描，所有 I/O 共用一把锁</h3>
+<table>
+<tr><th>严重度</th><td><strong>Low</strong></td><th>类别</th><td>性能问题 · 性能 / 全局锁</td></tr>
+<tr><th>状态</th><td colspan="3">疑似（读代码，未实机复现）</td></tr>
+<tr><th>位置</th><td colspan="3"><code>sci@f28c8085 src/runtime/sa_std.zig:567</code><br><code>sci@f28c8085 src/runtime/sa_std/core_util.zig:225-231</code></td></tr>
+</table>
+<p><strong>问题代码</strong></p>
+<p><code>sci@f28c8085 src/runtime/sa_std.zig:567</code></p>
+<pre>  567| pub var registry_mutex: std.atomic.Mutex = .unlocked;</pre>
+<p><code>sci@f28c8085 src/runtime/sa_std/core_util.zig:225-231</code></p>
+<pre>  225| pub fn registerResource(resource: Resource) !u64 {
+  226|     while (!sa_std.registry_mutex.tryLock()) {
+  227|         std.Thread.yield() catch {};
+  228|     }
+  229|     defer sa_std.registry_mutex.unlock();
+  230|     return try registerResourceLocked(resource);
+  231| }</pre>
+<p><strong>复现与实测输出</strong></p>
+<p>未实测（读代码）。<code>registry_mutex</code> 是 <code>std.atomic.Mutex</code>（sa_std.zig 第 567 行），调用点写成 <code>while (!tryLock()) yield()</code>（core_util.zig 第 226-228 行）；<code>registerResourceLocked</code> 每次从 0 扫描空槽（第 214 行），大量句柄时注册为 O(n²)；所有句柄的 I/O、注册、查找都串行在这把锁上（另见 <code>core_misc.zig:230</code>、<code>bytes_buffer.zig:36</code>）。</p>
+<p><strong>根因</strong></p>
+<p>自旋 + yield 代替阻塞锁；空闲槽无 free-list。</p>
+<p><strong>修复建议</strong></p>
+<p>第 567 行改为阻塞型（futex）Mutex，或分片 / RCU 读路径；空闲槽用 free-list 维护，注册 O(1)。</p>
+
+<h3 id="rt-14">RT-14 — WS v2 每解一帧整体前移剩余缓冲；HTTP 头每次 fill 从头重扫 <code>\r\n\r\n</code></h3>
+<table>
+<tr><th>严重度</th><td><strong>Low</strong></td><th>类别</th><td>性能问题 · 性能 / 二次方解析</td></tr>
+<tr><th>状态</th><td colspan="3">疑似（读代码，未实机复现）</td></tr>
+<tr><th>位置</th><td colspan="3"><code>sci@f28c8085 src/runtime/sa_http_server/h03.zig:513-514</code><br><code>sci@f28c8085 src/runtime/sa_http_server/h02_conn_recycle.zig:207-212</code></td></tr>
+</table>
+<p><strong>问题代码</strong></p>
+<p><code>sci@f28c8085 src/runtime/sa_http_server/h03.zig:513-514</code></p>
+<pre>  513|     const remaining = bytes.len - frame_len;
+  514|     std.mem.copyForwards(u8, handle.incoming.items[0..remaining], handle.incoming.items[frame_len..]);</pre>
+<p><code>sci@f28c8085 src/runtime/sa_http_server/h02_conn_recycle.zig:207-212</code></p>
+<pre>  207|         while (true) {
+  208|             const avail = conn.read_buffer[conn.request_start..conn.read_len];
+  209|             if (std.mem.indexOf(u8, avail, "\r\n\r\n")) |_| break;
+  210|             if (avail.len &gt;= 64 * 1024) return error.HttpHeadersOversize;
+  211|             try HttpServer_connFill(conn);
+  212|         }</pre>
+<p><strong>复现与实测输出</strong></p>
+<p>未实测（读代码）。h03.zig 第 514 行每解出一帧就 <code>copyForwards</code> 整个剩余缓冲区，流水线小帧时 O(n²)；h02 第 208-209 行每次 <code>HttpServer_connFill</code> 之后都从 <code>request_start</code> 起重新 <code>indexOf("\r\n\r\n")</code>；头部数量只受第 210 行 64 KB 限制，每个头 2 次分配。</p>
+<p><strong>根因</strong></p>
+<p>没有保存扫描位置 / 读偏移。</p>
+<p><strong>修复建议</strong></p>
+<p>h03 第 514 行改为维护读偏移，必要时一次性 compact；h02 第 209 行从上次扫描位置减 3 处继续；对头部数量设上限（例如 100）。</p>
+
+<h3 id="rt-15">RT-15 — 读 WS 帧先分配整帧，再分配并拷贝 payload（双分配 + 双拷贝）</h3>
+<table>
+<tr><th>严重度</th><td><strong>Low</strong></td><th>类别</th><td>性能问题 · 性能 / 多余拷贝</td></tr>
+<tr><th>状态</th><td colspan="3">疑似（读代码，未实机复现）</td></tr>
+<tr><th>位置</th><td colspan="3"><code>sci@f28c8085 src/runtime/sa_ws_stream.zig:62-65</code><br><code>sci@f28c8085 src/runtime/sa_ws_stream.zig:71-75</code><br><code>sci@f28c8085 src/runtime/sa_http_client/core.zig:73-77</code></td></tr>
+</table>
+<p><strong>问题代码</strong></p>
+<p><code>sci@f28c8085 src/runtime/sa_ws_stream.zig:62-65</code></p>
+<pre>   62|     const frame = try allocator.alloc(u8, frame_len);
+   63|     defer allocator.free(frame);
+   64|     @memcpy(frame[0..header_len], header[0..header_len]);
+   65|     if (payload_len_usize &gt; 0) try readExact(stream, frame[header_len..frame_len]);</pre>
+<p><code>sci@f28c8085 src/runtime/sa_ws_stream.zig:71-75</code></p>
+<pre>   71|     if (parsed.payload_len &gt; 0) {
+   72|         payload = try allocator.alloc(u8, parsed.payload_len);
+   73|         errdefer allocator.free(payload);
+   74|         @memcpy(payload, frame[parsed.payload_offset .. parsed.payload_offset + parsed.payload_len]);
+   75|         if (parsed.masked) try unmaskWebSocketPayload(payload, parsed.mask);</pre>
+<p><code>sci@f28c8085 src/runtime/sa_http_client/core.zig:73-77</code></p>
+<pre>   73|     const frame_len = std.math.add(usize, header_len, payload_len_usize) catch return error.InvalidWebSocketFrame;
+   74|     const frame = try allocator.alloc(u8, frame_len);
+   75|     defer allocator.free(frame);
+   76|     @memcpy(frame[0..header_len], header[0..header_len]);
+   77|     if (payload_len_usize &gt; 0) try readExact(reader, frame[header_len..frame_len]);</pre>
+<p><strong>复现与实测输出</strong></p>
+<p>未实测（读代码）。<code>readWebSocketFrameAlloc</code> 第 62 行分配 <code>frame_len</code>，第 65 行读入，第 72-74 行再分配 <code>payload_len</code> 并 memcpy；<code>sa_http_client/core.zig:73-77</code> 同样的模式；HTTP 大 body 走 extra 缓冲后又 append，也是双拷贝。该函数有 <code>max_len</code> + <code>std.math.add</code>（第 61 行）保护，不受 RT-03 影响。</p>
+<p><strong>根因</strong></p>
+<p>头部与 payload 未分开读取。</p>
+<p><strong>修复建议</strong></p>
+<p>把头部读到栈上，payload 直接读进最终缓冲区并原地 unmask，去掉第 62-64 行的整帧分配与第 74 行的拷贝。</p>
+
+<h2>4. 已检查、未发现问题</h2>
+
+<ul>
+<li><code>sa_b64_swizzle.c</code>：标量尾部与 64 字节块的边界检查正确，写入不超过 <code>len/4*3</code>。</li>
+<li><code>sa_pthread_host.c</code>：只是 dlvsym 转发。</li>
+<li><code>sa_ws_stream.readWebSocketFrameAlloc</code>、<code>sa_http_client/core.zig</code>：有 <code>max_len</code> 与 <code>std.math.add</code> 保护，不受 RT-03 影响。</li>
+<li><code>h03.decodeV2Frame</code>：校验完整（RSV、最短编码、最高位、控制帧），可作为 RT-03 修复的参照。</li>
+<li><code>sa_json_parse</code>：嵌套深度 10⁶ 的 <code>[[[…]]]</code> 不崩溃（<code>deepjson.c</code>），但没有深度上限，建议加可配置上限。</li>
+<li>HTTP server：<code>Content-Length &gt; max_body_len</code> 被拒绝（<code>h02_conn_recycle.zig:246</code>），头部有 64 KB 上限（第 210 行）。</li>
+</ul>
+
+<h2>5. 覆盖限制</h2>
+
+<p>约 40 分钟，覆盖不完整：TLS/QUIC/SSH/PG/MySQL/HTTP2/YAML/TOML 等大模块未审；平台为 aarch64，AVX2 base64 内核未实际运行；并发类问题（RT-04/05/09）未构造实测竞态。</p>
+
+<div class="lang-switch" style="margin:16px 0 8px;font-size:13px;"><a href="../../../content/26_security_audit/03_sci_runtime.html">English version</a></div>
+<footer class="copyright">© 2026 layola13 · SA / SLA 帮助文档 · 转载请注明出处<br>SA 编译器（<a href="https://github.com/layola13/sci">sci</a>）为 Apache License 2.0 授权发布，版权归 NOTICE 所列作者所有；本文档提及的各插件与上游组件遵循各自原始许可证。</footer>
+</body>
+</html>

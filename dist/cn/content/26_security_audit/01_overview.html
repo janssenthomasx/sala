@@ -1,0 +1,126 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>审计概览与重点发现</title>
+<link rel="stylesheet" href="../../assets/help.css">
+</head>
+<body class="topic">
+<div class="topic-header">安全与性能审计（2026-12） &gt; 审计概览与重点发现</div>
+<h1>审计概览与重点发现</h1>
+
+<p><strong>本章记录 2026-12-09 对 SA/SLA 生态四个仓库所做的安全与性能审计：sci（编译器、Referee、工具链、运行时与标准库）、sla（SLA 编译器）、slaredis 与 slanginx。</strong>共 77 条记录，每条都给出仓库、文件与行号（已对照当前源码核实）、问题代码摘录、最小复现与实测输出、根因和指向具体行的修复建议。审计只读：四个仓库本身未做任何修改，复现材料保存在审计工作区，未放入本仓库。</p>
+
+<h2>1. 范围与被审提交</h2>
+
+<table>
+<tr><th>仓库</th><th>提交（完整哈希）</th><th>提交时间</th><th>范围</th></tr>
+<tr><td>sci</td><td><code>f28c8085925551b474cb017a68cb4c44988c2252</code></td><td>2026-12-09 10:14 +0800</td><td>parser/Flattener、Referee、LLVM-C/WASM/JS/C 后端、pkg、插件加载、CLI（缓存、daemon）；<code>src/runtime/</code>、<code>sa_std/</code>、JS 策略垫片（浅读）</td></tr>
+<tr><td>sla</td><td><code>5a26bb9008aaf60c3396dd83b26050186cc1408f</code></td><td>2026-12-07 19:26 +0800</td><td>词法/语法、检查器、lowering、文本 SA codegen、CLI、插件 FFI</td></tr>
+<tr><td>slaredis</td><td><code>378e6361fa0b9472a5a10bc12f948d5757b5532c</code></td><td>2026-12-05 19:57 +0800</td><td>RESP 解析、poll 与 goroutine 服务模型、存储、AUTH</td></tr>
+<tr><td>slanginx</td><td><code>141339e67b294e75fa4f662bc3450e9ea2ad3344</code></td><td>2026-11-22 07:43 +0000</td><td>路径解析与穿越防护、反向代理、ACL、shared_dict、日志、状态端点</td></tr>
+</table>
+
+<p>各仓库均为 janssenthomasx 的 fork 当前提交。</p>
+
+<h2>2. 环境与方法</h2>
+
+<ul>
+<li>环境：aarch64 Linux 沙盒（2 vCPU、7.8 GB RAM，可用约 2.2 GB）；<code>sa 0.0.1-f28c8085</code>（ReleaseFast，带 debug_info）；sla release 二进制；项目自带 zig 0.17；WASM 用 node <code>node:wasi</code>。</li>
+<li>平台限制：sci 的 goroutine 运行时只支持 x86_64 Linux，因此 slanginx 无法端到端运行、slaredis 只能跑 poll 模型；AVX2 内核未运行。</li>
+<li>方法：代码阅读；手工构造对抗输入；变异 fuzz（sci：1000 次 × 2 种子；sla：子进程方式 2 进程 × 7 分钟，约 14 CPU 分钟）；在 native / WASM / JS 上实际运行编译产物；C 程序直接链接 <code>libsa_std.so</code>；Zig 单元测试与 <code>zig run</code>；Python 等价模型；<code>sla test --test-backend sa</code> 组件级测试；计时与 RSS 测量；崩溃点用 LD_PRELOAD 信号处理器 + addr2line 定位。</li>
+<li>核实：初稿完成后，所有行号用 <code>sed -n</code> 对照当前源码复核，代码摘录由脚本从该提交的文件直接截取；耗时低于约 1 分钟的复现在 2026-12-09 重新运行，页面中引用的是复跑的实际输出（与首次审计不同之处均已注明）。会打满沙箱内存的用例（R1 的 8 MB OOM）没有复跑。</li>
+</ul>
+
+<h2>3. 图例</h2>
+
+<table>
+<tr><th>严重度</th><th>含义</th></tr>
+<tr><td>Critical</td><td>被接受的程序或远程未认证输入可直接破坏内存安全或打崩/耗尽服务</td></tr>
+<tr><td>High</td><td>可利用的健全性缺陷、权限绕过、注入，或显著的资源耗尽</td></tr>
+<tr><td>Medium</td><td>需要特定条件的绕过 / DoS，或明显的性能退化</td></tr>
+<tr><td>Low / Low-Medium</td><td>纵深防御、默认值、边缘正确性问题</td></tr>
+<tr><td>Info / —</td><td>信息性记录或阴性结果</td></tr>
+</table>
+
+<ul>
+<li><strong>已确认</strong>：已复现，附命令与实测输出；“组件级”表示在函数/库层面复现、未做端到端；“等价模型”表示用逐行照搬算法的模型复现。</li>
+<li><strong>疑似</strong>：仅凭读代码判断，仍给出 file:line 与代码摘录。</li>
+<li>每页分为 <strong>A. 底层漏洞</strong>（内存安全、健全性、注入、DoS、权限绕过，以及相关的正确性/信息项）与 <strong>B. 性能问题</strong> 两部分。</li>
+</ul>
+
+<h2>4. 重点发现：全部 Critical 与 High（按修复优先级）</h2>
+
+<table>
+<tr><th>#</th><th>ID</th><th>严重度</th><th>仓库</th><th>类</th><th>状态</th><th>问题</th><th>关键位置</th></tr>
+<tr><td>1</td><td><a href="02_sci_compiler.html#sci-01">SCI-01</a></td><td><strong>Critical</strong></td><td>sci</td><td>A 漏洞</td><td>已确认</td><td>普通函数里 <code>bitcast &lt;int&gt; as ptr</code>、<code>load … as ptr</code> 可伪造任意指针并读写</td><td><code>sci@f28c8085 src/verifier/verify_body_arms_alloc_borrow.zig:259-263</code></td></tr>
+<tr><td>2</td><td><a href="02_sci_compiler.html#sci-02">SCI-02</a></td><td><strong>Critical</strong></td><td>sci</td><td>A 漏洞</td><td>已确认</td><td><code>ptr_add</code> 派生指针与 Active 父对象脱钩，<code>!a</code> 后仍可读写</td><td><code>sci@f28c8085 src/verifier/verify_body_arms_alloc_borrow.zig:279-291</code></td></tr>
+<tr><td>3</td><td><a href="02_sci_compiler.html#sci-03">SCI-03</a></td><td><strong>Critical</strong></td><td>sci</td><td>A 漏洞</td><td>已确认</td><td>负偏移、寄存器偏移、未知大小一律放行，且后端无运行时边界检查</td><td><code>sci@f28c8085 src/verifier/snapshot_merge_state_in_scope.zig:209-215</code></td></tr>
+<tr><td>4</td><td><a href="03_sci_runtime.html#rt-01">RT-01</a></td><td><strong>Critical</strong></td><td>sci (runtime)</td><td>A 漏洞</td><td>已确认</td><td>大多数 fs/net/dlopen/进程导出函数不调用 <code>policyAllows</code>，deny-all 下仍可读写文件、dlopen、绑定 UDP</td><td><code>sci@f28c8085 src/runtime/sa_std/std_fs.zig:41</code></td></tr>
+<tr><td>5</td><td><a href="04_sla.html#sla-01">SLA-01</a></td><td><strong>Critical</strong></td><td>sla</td><td>A 漏洞</td><td>已确认</td><td>定长数组 <code>[T;N]</code>、切片 <code>&amp;[T]</code>、结构体内嵌数组的下标完全没有边界检查</td><td><code>sla@5a26bb9 crates/sla-codegen-text/src/place.rs:231-238</code></td></tr>
+<tr><td>6</td><td><a href="05_slaredis_slanginx.html#r1">R1</a></td><td><strong>Critical</strong></td><td>slaredis</td><td>A 漏洞</td><td>已确认</td><td>AUTH 之前无上限缓存输入，内存放大约 50–100 倍：未认证客户端约 8 MB 即可让进程 OOM</td><td><code>slaredis@378e636 src/resp.sla:25-26</code></td></tr>
+<tr><td>7</td><td><a href="05_slaredis_slanginx.html#n1">N1</a></td><td><strong>High</strong></td><td>slanginx</td><td>A 漏洞</td><td>已确认（组件级）</td><td>反向代理把已百分号解码的路径原样拼进上游 URL，<code>%0d%0a</code> 变成真正的 CRLF</td><td><code>slanginx@141339e src/proxy.sla:500-507</code></td></tr>
+<tr><td>8</td><td><a href="05_slaredis_slanginx.html#r8">R8</a></td><td><strong>High</strong></td><td>slaredis / slanginx</td><td>A 漏洞</td><td>已确认</td><td>两仓库在当前工具链上编译失败；修复编译后 poll 模型中一条 SET/HSET/SADD 即打崩进程</td><td><code>slaredis@378e636 src/server.sla:272-273</code></td></tr>
+<tr><td>9</td><td><a href="03_sci_runtime.html#rt-03">RT-03</a></td><td><strong>High</strong></td><td>sci (runtime)</td><td>A 漏洞</td><td>已确认</td><td><code>parseWsFrame</code> 中 <code>idx + payload_len</code> 未检查，64 位长度字段可使其回绕</td><td><code>sci@f28c8085 src/runtime/sa_net_primitives.zig:45-49</code></td></tr>
+<tr><td>10</td><td><a href="03_sci_runtime.html#rt-02">RT-02</a></td><td><strong>High</strong></td><td>sci (runtime)</td><td>A 漏洞</td><td>已确认</td><td>fs 白名单按原始字符串前缀匹配，<code>/tmp/sb/../../etc/hostname</code> 通过 <code>/tmp/sb</code></td><td><code>sci@f28c8085 src/runtime/sa_policy.zig:243-250</code></td></tr>
+<tr><td>11</td><td><a href="02_sci_compiler.html#sci-07">SCI-07</a></td><td><strong>High</strong></td><td>sci</td><td>A 漏洞</td><td>已确认</td><td><code>sa pkg install -g … --ref ../../…</code> 拼出缓存外路径并对其 <code>deleteTree</code></td><td><code>sci@f28c8085 src/pkg/fetch.zig:53-58</code></td></tr>
+<tr><td>12</td><td><a href="04_sla.html#sla-02">SLA-02</a></td><td><strong>High</strong></td><td>sla</td><td>A 漏洞</td><td>已确认</td><td>一个未闭合的反引号模板字面量使词法器无限产出 <code>Invalid</code>，内存涨到分配失败</td><td><code>sla@5a26bb9 crates/sla-lexer/src/lexer.rs:111-113</code></td></tr>
+<tr><td>13</td><td><a href="02_sci_compiler.html#sci-05">SCI-05</a></td><td><strong>High</strong></td><td>sci</td><td>A 漏洞</td><td>已确认</td><td><code>alloc</code> 失败不判空：超大 <code>alloc N</code> + <code>store a+K</code> 等于写绝对地址 K</td><td><code>sci@f28c8085 src/emit_llvm_llvmc_shim.c:1862-1866</code></td></tr>
+<tr><td>14</td><td><a href="02_sci_compiler.html#sci-04">SCI-04</a></td><td><strong>High</strong></td><td>sci</td><td>A 漏洞</td><td>已确认</td><td>静态边界检查只比起始偏移，不计访问宽度</td><td><code>sci@f28c8085 src/verifier/snapshot_merge_state_in_scope.zig:358-364</code></td></tr>
+<tr><td>15</td><td><a href="02_sci_compiler.html#sci-06">SCI-06</a></td><td><strong>High</strong></td><td>sci</td><td>A 漏洞</td><td>已确认</td><td><code>stack_alloc</code> 指针可经 <code>store … as ptr</code> 逃逸到调用方堆中</td><td><code>sci@f28c8085 src/verifier/verify_body_arms_alloc_borrow.zig:111-118</code></td></tr>
+<tr><td>16</td><td><a href="04_sla.html#sla-03">SLA-03</a></td><td><strong>High</strong></td><td>sla</td><td>A 漏洞</td><td>已确认</td><td>安全代码不需要 <code>unsafe</code> 就能把整数转成指针并解引用</td><td><code>sla@5a26bb9 crates/sla-checker/src/check_expr.rs:96-98</code></td></tr>
+<tr><td>17</td><td><a href="04_sla.html#sla-04">SLA-04</a></td><td><strong>High</strong></td><td>sla</td><td>A 漏洞</td><td>已确认</td><td>整数宽度语义失效：溢出、<code>i64 as i32</code>、<code>u8 = 300</code> 都不截断</td><td><code>sla@5a26bb9 crates/sla-codegen-text/src/expr.rs:348-352</code></td></tr>
+<tr><td>18</td><td><a href="04_sla.html#sla-06">SLA-06</a></td><td><strong>High</strong></td><td>sla</td><td>A 漏洞</td><td>已确认</td><td>各遍为无深度上限的递归：约 1000 项 <code>1+1+…</code>、1000 层 <code>{}</code>、3000 层括号即栈溢出 abort</td><td><code>sla@5a26bb9 crates/sla-checker/src/check_binary.rs:33-35</code></td></tr>
+<tr><td>19</td><td><a href="04_sla.html#sla-05">SLA-05</a></td><td><strong>High</strong></td><td>sla</td><td>A 漏洞</td><td>已确认</td><td>局部变量的引用包进结构体或 <code>Vec&lt;&amp;T&gt;</code> 后返回，检查器放行</td><td><code>sla@5a26bb9 crates/sla-checker/src/check_field_borrow.rs:324-326</code></td></tr>
+<tr><td>20</td><td><a href="02_sci_compiler.html#sci-08">SCI-08</a></td><td><strong>High</strong></td><td>sci</td><td>A 漏洞</td><td>疑似</td><td><code>sa.mod</code> 的 <code>require_plugin &lt;path&gt;</code> 会自动 <code>zig build</code> 该目录并 dlopen，且跳过运行时权限策略</td><td><code>sci@f28c8085 src/plugins/runtime_load.zig:67-71</code></td></tr>
+<tr><td>21</td><td><a href="03_sci_runtime.html#rt-04">RT-04</a></td><td><strong>High</strong></td><td>sci (runtime)</td><td>A 漏洞</td><td>疑似</td><td><code>ARC_WEAK_UPGRADE</code> 先 load 再 <code>rmw_add</code>，不是 CAS 循环</td><td><code>sci@f28c8085 sa_std/core/cell/arc.sa:209-216</code></td></tr>
+<tr><td>22</td><td><a href="03_sci_runtime.html#rt-05">RT-05</a></td><td><strong>High</strong></td><td>sci (runtime)</td><td>A 漏洞</td><td>疑似</td><td><code>ARC_MAKE_MUT</code> 不检查唯一性也不 clone；<code>ARC_TRY_UNWRAP</code> 只 load 判断；<code>ARC_DECREMENT_STRONG_COUNT</code> 减到 0 不释放</td><td><code>sci@f28c8085 sa_std/core/cell/arc.sa:124-131</code></td></tr>
+<tr><td>23</td><td><a href="05_slaredis_slanginx.html#r2">R2</a></td><td><strong>High</strong></td><td>slaredis</td><td>B 性能</td><td>已确认</td><td>大多参数命令每轮从头重新解析并复制参数：CPU 与内存 O(n²)</td><td><code>slaredis@378e636 src/resp.sla:115-118</code></td></tr>
+<tr><td>24</td><td><a href="05_slaredis_slanginx.html#r3">R3</a></td><td><strong>High</strong></td><td>slaredis</td><td>B 性能</td><td>已确认</td><td>每条命令约 0.9–1 KB 线性内存增长，不回落</td><td><code>slaredis@378e636 src/resp.sla:28-30</code></td></tr>
+<tr><td>25</td><td><a href="05_slaredis_slanginx.html#r4">R4</a></td><td><strong>High</strong></td><td>slaredis</td><td>B 性能</td><td>已确认</td><td>list 头部弹出只推进 <code>lhead</code>，槽位永不回收：队列场景内存持续增长</td><td><code>slaredis@378e636 src/store.sla:877-883</code></td></tr>
+</table>
+
+<h2>5. 各页统计</h2>
+
+<table>
+<tr><th>页面</th><th>A 底层漏洞</th><th>B 性能问题</th><th>Critical</th><th>High</th><th>Medium</th><th>Low/Low-Medium</th><th>Info/—</th></tr>
+<tr><td><a href="02_sci_compiler.html">sci：编译器、Referee 与工具链</a></td><td>17</td><td>1</td><td>3</td><td>5</td><td>6</td><td>4</td><td>0</td></tr>
+<tr><td><a href="03_sci_runtime.html">sci：运行时与标准库</a></td><td>13</td><td>4</td><td>1</td><td>4</td><td>7</td><td>5</td><td>0</td></tr>
+<tr><td><a href="04_sla.html">sla 编译器</a></td><td>14</td><td>1</td><td>1</td><td>5</td><td>4</td><td>2</td><td>3</td></tr>
+<tr><td><a href="05_slaredis_slanginx.html">slaredis 与 slanginx</a></td><td>21</td><td>6</td><td>1</td><td>5</td><td>8</td><td>11</td><td>2</td></tr>
+<tr><td><strong>合计</strong></td><td><strong>65</strong></td><td><strong>12</strong></td><td><strong>6</strong></td><td><strong>19</strong></td><td><strong>25</strong></td><td><strong>22</strong></td><td><strong>5</strong></td></tr>
+</table>
+
+<h2>6. 跨仓库的共同模式</h2>
+
+<ul>
+<li><strong>整数 → 指针无门槛</strong>：SA 层 <code>armOp</code> 把 <code>bitcast … as ptr</code> 标为 untracked（SCI-01，<code>verify_body_arms_alloc_borrow.zig:261</code>）；SLA 层 <code>cast_allowed</code> 允许整数 ↔ 指针且不看 <code>unsafe_depth</code>（SLA-03，<code>check_expr_util.rs:87-92</code>）。</li>
+<li><strong>没有运行时边界检查</strong>：SA 的负/动态偏移放行（SCI-03、SCI-04），SLA 的数组/切片下标（SLA-01，<code>place.rs:231-238</code>）都直接 <code>ptr_add</code>。</li>
+<li><strong>可预测哈希</strong>：sa_std HashMap（RT-06，seed=0）与 slaredis 键空间（R5，无种子 FNV-1a）都可被离线构造冲突。</li>
+<li><strong>fail-open 默认值</strong>：运行时策略无配置即全允许（RT-17）、slanginx ACL 拿不到对端地址即跳过（N2）、插件哈希检查缺字段即放行（SCI-09）。</li>
+<li><strong>工具链漂移</strong>：slaredis/slanginx 在当前 sla 上编译失败，move 路径崩溃（R8），每命令泄漏（R3）也可能源自工具链。</li>
+</ul>
+
+<h2>7. 覆盖限制与未审计部分</h2>
+
+<ul>
+<li>sci：bc2sa（LLVM bitcode 导入器）未审计（其输出经同一 Referee，SCI-01～06 同样适用）；C 后端未做跨后端对比；<code>sa run</code> 解释器路径未深入；SCI-07 能否仅经 manifest 触发未确认。</li>
+<li>sci 运行时：约 40 分钟，TLS/QUIC/SSH/PG/MySQL/HTTP2/YAML/TOML 等大模块未审；并发类问题（RT-04/05/09）未构造实际竞态。</li>
+<li>sla：无 nightly/cargo-fuzz，只有子进程方式 fuzz；未专门构造 capability mask 绕过用例；SAB 后端未做健全性探针；SLA-05 的运行时破坏未在本平台复现。</li>
+<li>slaredis/slanginx：goroutine 模型（默认）未实机运行；N1 与 N13 需在 x86_64 端到端确认；SIGPIPE 暴露未验证；slanginx F1（每请求 RSS 斜率）未复核。</li>
+<li>仅为一次时间受限的审计，未发现的问题不代表不存在。</li>
+</ul>
+
+<h2>8. 本章各页</h2>
+
+<ul>
+<li><a href="02_sci_compiler.html">sci：编译器、Referee 与工具链</a> — 18 条</li>
+<li><a href="03_sci_runtime.html">sci：运行时与标准库</a> — 17 条</li>
+<li><a href="04_sla.html">sla 编译器</a> — 15 条</li>
+<li><a href="05_slaredis_slanginx.html">slaredis 与 slanginx</a> — 27 条</li>
+</ul>
+
+<div class="lang-switch" style="margin:16px 0 8px;font-size:13px;"><a href="../../../content/26_security_audit/01_overview.html">English version</a></div>
+<footer class="copyright">© 2026 layola13 · SA / SLA 帮助文档 · 转载请注明出处<br>SA 编译器（<a href="https://github.com/layola13/sci">sci</a>）为 Apache License 2.0 授权发布，版权归 NOTICE 所列作者所有；本文档提及的各插件与上游组件遵循各自原始许可证。</footer>
+</body>
+</html>

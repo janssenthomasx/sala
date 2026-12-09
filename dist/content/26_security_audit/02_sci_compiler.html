@@ -1,0 +1,766 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>sci: Compiler, Referee and Toolchain</title>
+<link rel="stylesheet" href="../../assets/help.css">
+</head>
+<body class="topic">
+<div class="topic-header">Security and Performance Audit (2026-12) &gt; sci: Compiler, Referee and Toolchain</div>
+<h1>sci: Compiler, Referee and Toolchain</h1>
+
+<p>Repository <code>sci</code> at <code>f28c8085</code> (2026-12-09 10:14 +0800). Scope: parser/Flattener, the Referee static verifier, the LLVM-C / WASM / JS / C backends, pkg, plugin loading, and the CLI (cache, daemon). The runtime and sa_std are on the next page. The binary under test is the prebuilt <code>zig-out/bin/sa</code> (<code>sa 0.0.1-f28c8085</code>, aarch64, ReleaseFast with debug_info); WASM runs under node <code>node:wasi</code>. Every line number below was checked against the current source with <code>sed -n</code>, the code excerpts are cut by script from the files at that commit, and repro output is from the 2026-12-09 re-run unless noted. The repository itself was not modified.</p>
+
+<h2>1. Summary</h2>
+
+<p>Core conclusion: the Referee tracks only register ownership states (Active / Borrow / Consumed), not pointer provenance or address ranges, and the backends emit no runtime bounds or null checks. Any integer-to-pointer channel (bitcast, <code>load as ptr</code>, <code>ptr_add</code> with a dynamic or negative offset) or any derived pointer detached from its parent breaks the “Rust-level memory safety” claim. SCI-01 through SCI-06 are all programs that <code>sa check</code> accepts and that corrupt memory on native; WASM does not report them either, it merely confines the damage to linear memory (data in the same module can still be overwritten).</p>
+
+<p><strong>A. Low-level vulnerabilities</strong></p>
+
+<table>
+<tr><th>ID</th><th>Severity</th><th>Status</th><th>Category</th><th>Summary</th></tr>
+<tr><td><a href="#sci-01">SCI-01</a></td><td>Critical</td><td>Confirmed</td><td>Referee soundness / type confusion</td><td><code>bitcast &lt;int&gt; as ptr</code> and <code>load … as ptr</code> forge arbitrary pointers in ordinary functions</td></tr>
+<tr><td><a href="#sci-02">SCI-02</a></td><td>Critical</td><td>Confirmed</td><td>Referee soundness / use-after-free</td><td><code>ptr_add</code> from an Active parent is detached; it stays usable after <code>!a</code></td></tr>
+<tr><td><a href="#sci-03">SCI-03</a></td><td>Critical</td><td>Confirmed</td><td>Referee soundness / out-of-bounds</td><td>Negative offsets, register offsets and unknown sizes pass; no runtime bounds check in the backends</td></tr>
+<tr><td><a href="#sci-04">SCI-04</a></td><td>High</td><td>Confirmed</td><td>Referee soundness / out-of-bounds</td><td>Static bounds check compares only the start offset, not the access width</td></tr>
+<tr><td><a href="#sci-05">SCI-05</a></td><td>High</td><td>Confirmed</td><td>Code generation / null pointer + offset</td><td><code>alloc</code> result is never null-checked: huge <code>alloc N</code> + <code>store a+K</code> writes absolute address K</td></tr>
+<tr><td><a href="#sci-06">SCI-06</a></td><td>High</td><td>Confirmed</td><td>Referee soundness / stack escape</td><td>A <code>stack_alloc</code> pointer escapes through <code>store … as ptr</code> into caller memory</td></tr>
+<tr><td><a href="#sci-07">SCI-07</a></td><td>High</td><td>Confirmed</td><td>pkg / path traversal / arbitrary delete</td><td><code>sa pkg install -g … --ref ../../…</code> builds a path outside the cache and runs <code>deleteTree</code> on it</td></tr>
+<tr><td><a href="#sci-08">SCI-08</a></td><td>High</td><td>Suspected</td><td>Plugins / code execution at compile time</td><td><code>require_plugin &lt;path&gt;</code> in <code>sa.mod</code> auto-runs <code>zig build</code> in that directory, dlopens the result and skips the runtime policy</td></tr>
+<tr><td><a href="#sci-09">SCI-09</a></td><td>Medium</td><td>Suspected</td><td>Plugins / integrity</td><td>Pre-dlopen hash check fails open; every <code>*.so</code> in a plugin directory is loaded</td></tr>
+<tr><td><a href="#sci-10">SCI-10</a></td><td>Medium</td><td>Confirmed</td><td>Gas metering / resource exhaustion</td><td>Gas is only instrumented in the C backend behind a flag; infinite loops and recursion pass <code>sa check</code></td></tr>
+<tr><td><a href="#sci-11">SCI-11</a></td><td>Medium</td><td>Confirmed</td><td>Compiler input / arbitrary file read</td><td><code>@import</code> accepts absolute paths and <code>../</code>; the imported file's first line is echoed in diagnostics</td></tr>
+<tr><td><a href="#sci-12">SCI-12</a></td><td>Medium</td><td>Confirmed</td><td>Crash / DoS</td><td>Malformed top-level lines such as <code>@a b = c</code> segfault <code>sa check</code></td></tr>
+<tr><td><a href="#sci-13">SCI-13</a></td><td>Medium</td><td>Confirmed</td><td>Backend divergence (silent miscomputation)</td><td>The JS backend emits 64-bit immediates as JS Numbers and loses precision</td></tr>
+<tr><td><a href="#sci-15">SCI-15</a></td><td>Low</td><td>Confirmed</td><td>Compiler memory safety / information leak</td><td>TrapReport's self-referential slices are copied by value; <code>suggested_alternatives</code> prints dangling memory</td></tr>
+<tr><td><a href="#sci-16">SCI-16</a></td><td>Low</td><td>Suspected</td><td>pkg integrity</td><td>Source and remote-plugin archive hashes are optional; absent means unchecked (TOFU)</td></tr>
+<tr><td><a href="#sci-17">SCI-17</a></td><td>Low</td><td>Suspected</td><td>Daemon socket</td><td>Fixed <code>/tmp/sa-daemon.sock</code>: delete, then listen, then chmod</td></tr>
+<tr><td><a href="#sci-18">SCI-18</a></td><td>Low</td><td>Suspected</td><td>pkg / git protocols</td><td>Identities containing <code>://</code> go to git verbatim; protocols are not restricted</td></tr>
+</table>
+
+<p><strong>B. Performance issues</strong></p>
+
+<table>
+<tr><th>ID</th><th>Severity</th><th>Status</th><th>Category</th><th>Summary</th></tr>
+<tr><td><a href="#sci-14">SCI-14</a></td><td>Medium</td><td>Confirmed</td><td>Performance / O(n²)</td><td>Referee time is quadratic in function size</td></tr>
+</table>
+
+<h2>2. Part A: Low-level vulnerabilities (memory safety, soundness, injection, DoS, permission bypass)</h2>
+
+<h3 id="sci-01">SCI-01 — <code>bitcast &lt;int&gt; as ptr</code> and <code>load … as ptr</code> forge arbitrary pointers in ordinary functions</h3>
+<table>
+<tr><th>Severity</th><td><strong>Critical</strong></td><th>Category</th><td>Low-level vulnerability · Referee soundness / type confusion</td></tr>
+<tr><th>Status</th><td colspan="3">Confirmed (re-run 2026-12-09)</td></tr>
+<tr><th>Location</th><td colspan="3"><code>sci@f28c8085 src/verifier/verify_body_arms_alloc_borrow.zig:259-263</code><br><code>sci@f28c8085 src/verifier/verify_body_arms_alloc_borrow.zig:111-118</code></td></tr>
+</table>
+<p><strong>Offending code</strong></p>
+<p><code>sci@f28c8085 src/verifier/verify_body_arms_alloc_borrow.zig:259-263</code></p>
+<pre>  259|         }
+  260|     }
+  261|     if (assignValue(item, vb.current_function_text, vb.current_is_ffi_wrapper, classified.parts[0], item.operands[0].reg, vb.state, vb.flags, maskOf(.untracked), &amp;vb.interior)) |tr| return tr;
+  262|     vb.flags[@intCast(item.operands[0].reg)] = 0;
+  263|     return null;</pre>
+<p><code>sci@f28c8085 src/verifier/verify_body_arms_alloc_borrow.zig:111-118</code></p>
+<pre>  111|     if (item.operands[2] == .text and isIdentLike(item.operands[2].text)) {
+  112|         if (vb.current_scope) |scope| {
+  113|             if (resolveScopedRegId(&amp;scope, &amp;vb.metadata.symbols, item.operands[2].text)) |value_id| {
+  114|                 if (readCheck(item, vb.current_function_text, vb.current_is_ffi_wrapper, item.operands[2].text, value_id, vb.state, vb.flags)) |tr| return tr;
+  115|             }
+  116|         }
+  117|     }
+  118|     return null;</pre>
+<p><strong>Repro and observed output</strong></p>
+<p><code>t6_forge.sa</code> (no <code>@ffi_wrapper</code> needed):</p>
+<pre>@main() -&gt; i32:
+L_ENTRY:
+    m = 4096 as i64
+    p = bitcast m as ptr
+    v = load p+0 as u64
+    store p+0, 1 as u64
+    ...</pre>
+<pre>$ sa check t6_forge.sa
+check ok: instructions=10 compile_tokens=20
+$ sa build t6_forge.sa -o t6.exe &amp;&amp; ./t6.exe
+Segmentation fault   rc=139</pre>
+<p><code>t12_conf.sa</code>: <code>store a+0, 4096 as u64; q = load a+0 as ptr; v = load q+0 as u64</code> → <code>check ok</code>, run rc=139. <code>t7_forge_free.sa</code>: <code>i = bitcast a as i64; p = bitcast i as ptr; !a; v = load p+0; store p+0, …</code> → <code>check ok</code>; the run prints <code>AAAAAAAA</code> and exits rc=212 (re-run value; 61 in the first audit run — in both cases the low byte of tcache metadata read after free). The IR still has <code>load</code>/<code>store %malloced</code> after <code>call void @free(i8* %malloced)</code>; under WASM rc=65 with no error.</p>
+<p><strong>Root cause</strong></p>
+<p><code>armOp</code> (lines 259-263) assigns every operation result — including <code>bitcast … as ptr</code> — the <code>.untracked</code> mask without looking at whether the target type is a pointer; <code>armStore</code> only runs <code>readCheck</code> on the stored value operand (lines 111-117), so nothing links <code>store …, x as ptr</code> to a later <code>load … as ptr</code>. Nothing in the verifier handles bitcast/inttoptr specifically (<code>grep bitcast src/verifier src/referee</code> is empty).</p>
+<p><strong>Suggested fix</strong></p>
+<p>In <code>armOp</code> (before the assignment on line 261), recognise a bitcast whose result type is <code>ptr</code>, plus <code>load/atomic_load … as ptr</code> and the ptr result of <code>cmpxchg</code>: trap in non-<code>@ffi_wrapper</code> functions, route through <code>ffi_borrow</code>/<code>assume_safe</code> inside one. Keep <code>ptr→int</code> but never let the integer become a pointer again; in <code>armStore</code> at line 111 treat an <code>as ptr</code> value operand as a move/escape.</p>
+
+<h3 id="sci-02">SCI-02 — <code>ptr_add</code> from an Active parent is detached; it stays usable after <code>!a</code></h3>
+<table>
+<tr><th>Severity</th><td><strong>Critical</strong></td><th>Category</th><td>Low-level vulnerability · Referee soundness / use-after-free</td></tr>
+<tr><th>Status</th><td colspan="3">Confirmed (re-run 2026-12-09)</td></tr>
+<tr><th>Location</th><td colspan="3"><code>sci@f28c8085 src/verifier/verify_body_arms_alloc_borrow.zig:279-291</code></td></tr>
+</table>
+<p><strong>Offending code</strong></p>
+<p><code>sci@f28c8085 src/verifier/verify_body_arms_alloc_borrow.zig:279-291</code></p>
+<pre>  279|     const has_borrow_lifetime = (vb.state[src_idx] &amp; (maskOf(.borrow_view) | maskOf(.ffi_borrow) | maskOf(.interior_ptr))) != 0 or hasInteriorTree(vb.state, vb.interior_first_child, item.operands[1].reg);
+  280|     // Static OOB check before linking the child: forming an
+  281|     // out-of-bounds derived pointer is rejected even if it is
+  282|     // never dereferenced.
+  283|     if (checkStaticOffsetInBounds(item, vb.current_function_text, vb.current_is_ffi_wrapper, classified.parts[1], &amp;vb.interior, vb.origins, vb.state, item.operands[1].reg, staticByteOffset(item.operands[2]))) |tr| return tr;
+  284|     const dst_mask: u16 = if (has_borrow_lifetime) maskOf(.active) | maskOf(.interior_ptr) else maskOf(.active);
+  285|     if (assignValue(item, vb.current_function_text, vb.current_is_ffi_wrapper, classified.parts[0], item.operands[0].reg, vb.state, vb.flags, dst_mask, &amp;vb.interior)) |tr| return tr;
+  286|     if (has_borrow_lifetime) {
+  287|         attachInteriorChild(vb.state, vb.interior_parent, vb.interior_first_child, vb.interior_next_sibling, item.operands[1].reg, item.operands[0].reg);
+  288|     }
+  289|     if (has_field_identity) {
+  290|         setInteriorOffsetFromBase(&amp;vb.interior, item.operands[1].reg, item.operands[0].reg, staticByteOffset(item.operands[2]));
+  291|     }</pre>
+<p><strong>Repro and observed output</strong></p>
+<pre>a = alloc 16 ; store "AAAAAAAA"
+p = ptr_add a, 0
+!a
+b = alloc 16 ; store "BBBBBBBB"   (reuses a's chunk)
+v = load p+0 ; store p+0, "CCCCCCCC"
+print b</pre>
+<pre>$ sa check t10_uaf_ptradd.sa
+check ok: instructions=18 compile_tokens=36
+$ ./t10.exe
+AAAAAAAACCCCCCCC   rc=66</pre>
+<p>rc=66 is 'B': the dangling <code>p</code> read <code>b</code>'s contents and overwrote <code>b</code> with <code>CCCCCCCC</code>.</p>
+<p><strong>Root cause</strong></p>
+<p><code>has_borrow_lifetime</code> on line 279 is true only if the source carries <code>borrow_view</code>/<code>ffi_borrow</code>/<code>interior_ptr</code> or already has an interior tree; for a plain Active <code>alloc</code> it is false, so line 284 gives the result an independent <code>.active</code> mask and <code>attachInteriorChild</code> (lines 286-288) never runs. When the parent is released with <code>!a</code> there is no child to check or invalidate.</p>
+<p><strong>Suggested fix</strong></p>
+<p>Lines 284-288: always call <code>attachInteriorChild</code>, including for an Active source. When the parent is released with <code>!</code>, moved with <code>^</code>, or passed to a consuming call, require the child to have been released already (otherwise trap) or mark it Consumed together with the parent.</p>
+
+<h3 id="sci-03">SCI-03 — Negative offsets, register offsets and unknown sizes pass; no runtime bounds check in the backends</h3>
+<table>
+<tr><th>Severity</th><td><strong>Critical</strong></td><th>Category</th><td>Low-level vulnerability · Referee soundness / out-of-bounds</td></tr>
+<tr><th>Status</th><td colspan="3">Confirmed (re-run 2026-12-09)</td></tr>
+<tr><th>Location</th><td colspan="3"><code>sci@f28c8085 src/verifier/snapshot_merge_state_in_scope.zig:209-215</code><br><code>sci@f28c8085 src/verifier/snapshot_merge_state_in_scope.zig:345-353</code></td></tr>
+</table>
+<p><strong>Offending code</strong></p>
+<p><code>sci@f28c8085 src/verifier/snapshot_merge_state_in_scope.zig:209-215</code></p>
+<pre>  209| pub fn staticByteOffset(operand: inst.Operand) ?u64 {
+  210|     return switch (operand) {
+  211|         .imm_u64 =&gt; |value| value,
+  212|         .imm_i64 =&gt; |value| if (value &gt;= 0) @as(u64, @intCast(value)) else null,
+  213|         else =&gt; null,
+  214|     };
+  215| }</pre>
+<p><code>sci@f28c8085 src/verifier/snapshot_merge_state_in_scope.zig:345-353</code></p>
+<pre>  345|     const off = static_offset orelse return null;
+  346|     const root = resolveAllocRoot(interior, origins, id) orelse return null;
+  347|     const root_idx: usize = @intCast(root);
+  348|     if (root_idx &gt;= interior.alloc_size_known.len) return null;
+  349|     if (!interior.alloc_size_known[root_idx]) return null;
+  350|     const size = interior.alloc_size[root_idx];
+  351|     // Base offset accumulated along the interior/borrow chain (fresh views
+  352|     // count as zero; dynamic steps stay permissive).
+  353|     const base_off = chainBaseOffset(interior, origins, id) orelse return null;</pre>
+<p><strong>Repro and observed output</strong></p>
+<pre>; t4_hdr.sa
+a = alloc 32
+store a+0, 0x4141414141414141 as u64
+p = ptr_add a, -8
+store p+0, 1 as u64
+...
+$ sa check t4_hdr.sa   -&gt; check ok
+$ ./t4_hdr.exe
+AAAAAAAAfree(): invalid pointer
+Aborted   rc=134</pre>
+<pre>; t2_dyn.sa
+@poke(&amp;buf: ptr, off: i64) -&gt; i32:
+    p = ptr_add buf, off
+    store p+0, 1 as u64
+@main: r = call @poke(&amp;a, -8)
+$ sa check t2_dyn.sa   -&gt; check ok
+$ ./t2_dyn.exe
+AAAAAAAAfree(): invalid pointer   rc=134
+(WASM via node:wasi: rc=0, linear memory silently overwritten)</pre>
+<p><code>t3_neg.sa</code> (<code>p = ptr_add a, -64; store p+0, 7 as u64</code>) → <code>check ok</code>, run rc=0, heap silently corrupted.</p>
+<p><strong>Root cause</strong></p>
+<p><code>staticByteOffset</code> returns <code>null</code> for a negative <code>imm_i64</code> (line 212) and for any register offset (<code>else =&gt; null</code>, line 213); <code>checkStaticOffsetInBounds</code> turns every <code>null</code> — offset, alloc root or base offset unknown (lines 345, 346, 349, 353) — into <code>return null</code>, i.e. accept. A non-constant <code>alloc</code> size is also <code>null</code> via <code>parseAllocSizeOperand</code> (lines 217-224). The LLVM/WASM/JS backends lower <code>load/store/ptr_add</code> to a plain <code>getelementptr</code> with no compare. Note that the <code>sa run</code> interpreter reports <code>InvalidAddress</code> for t1/t3: the interpreter checks, the AOT backends do not.</p>
+<p><strong>Suggested fix</strong></p>
+<p>Statically: make the negative case on line 212 a trap, and replace the <code>orelse return null</code> on lines 345/353 with “require a dominating <code>br</code> range proof, else trap or fall back to a runtime check”. At run time: keep (base, size) provenance and emit an <code>off + width &lt;= size</code> check at dynamic-offset <code>ptr_add/load/store</code>, trapping on failure, identically in all four backends; make borrowed parameters such as <code>&amp;buf: ptr</code> fat pointers that carry a length, or forbid non-constant offsets on them.</p>
+
+<h3 id="sci-04">SCI-04 — Static bounds check compares only the start offset, not the access width</h3>
+<table>
+<tr><th>Severity</th><td><strong>High</strong></td><th>Category</th><td>Low-level vulnerability · Referee soundness / out-of-bounds</td></tr>
+<tr><th>Status</th><td colspan="3">Confirmed (re-run 2026-12-09)</td></tr>
+<tr><th>Location</th><td colspan="3"><code>sci@f28c8085 src/verifier/snapshot_merge_state_in_scope.zig:358-364</code></td></tr>
+</table>
+<p><strong>Offending code</strong></p>
+<p><code>sci@f28c8085 src/verifier/snapshot_merge_state_in_scope.zig:358-364</code></p>
+<pre>  358|     const total = sum[0];
+  359|     // Offset equal to size is one-past-the-end: forming it is legal only if
+  360|     // never dereferenced, but our load/store/ptr_add use sites all denote an
+  361|     // actual access here, so require strict containment.
+  362|     if (total &gt;= size) {
+  363|         return trapReport(.borrow_conflict, item, function_text, is_ffi_wrapper, name, maskOf(.active), state[@intCast(id)], "pointer offset exceeds allocation size", "shrink the constant offset or widen the allocation");
+  364|     }</pre>
+<p><strong>Repro and observed output</strong></p>
+<pre>; t1_width.sa
+a = alloc 8
+b = alloc 8
+store b+0, 0x4141414141414141 as u64
+store a+7, -1 as u64          ; writes bytes 7..14 of an 8-byte block
+call @sa_print_bytes(&amp;a, 8)
+call @sa_print_bytes(&amp;b, 8)
+$ sa check t1_width.sa   -&gt; check ok: instructions=13
+$ ./t1_width.exe | od -c
+0000000  \0  \0  \0  \0  \0  \0  \0 377   A   A   A   A   A   A   A   A
+# a = 7 x \0 then \377 (byte 0 of the u64 at a+7); its other 7 bytes went past
+# a's 8-byte block into malloc slack; b still reads AAAAAAAA.   rc=0</pre>
+<p>The earliest variant <code>store a+4 as u64; load a+4 as u64</code> on <code>alloc 8</code> is accepted too. The unit test at <code>tests_interior_pointers_are_consumed_whe.zig:413</code> only covers <code>off == size</code>.</p>
+<p><strong>Root cause</strong></p>
+<p>Line 362 tests <code>total &gt;= size</code> where <code>total</code> is just <code>base_off + off</code>; <code>sizeof(ty)</code> is never added, and the caller <code>armStore</code> (<code>verify_body_arms_alloc_borrow.zig:102</code>) does not pass the access width in.</p>
+<p><strong>Suggested fix</strong></p>
+<p>Add a <code>width</code> parameter to <code>checkStaticOffsetInBounds</code> and change line 362 to trap on <code>total + width &gt; size</code>; <code>load/store/take/atomic_*</code> pass their type width. <code>ptr_add</code> only forms a pointer and may pass 0 (keeping one-past-the-end), but every dereference must be width-checked.</p>
+
+<h3 id="sci-05">SCI-05 — <code>alloc</code> result is never null-checked: huge <code>alloc N</code> + <code>store a+K</code> writes absolute address K</h3>
+<table>
+<tr><th>Severity</th><td><strong>High</strong></td><th>Category</th><td>Low-level vulnerability · Code generation / null pointer + offset</td></tr>
+<tr><th>Status</th><td colspan="3">Confirmed (re-run 2026-12-09)</td></tr>
+<tr><th>Location</th><td colspan="3"><code>sci@f28c8085 src/emit_llvm_llvmc_shim.c:1862-1866</code></td></tr>
+</table>
+<p><strong>Offending code</strong></p>
+<p><code>sci@f28c8085 src/emit_llvm_llvmc_shim.c:1862-1866</code></p>
+<pre> 1862|                 if (operand_value(e, &amp;in-&gt;operand0, regs, reg_count, &amp;v0, &amp;t0)) { free(regs); free(labels); return 1; }
+ 1863|                 v0 = coerce(e, v0, t0, SA_T_I64);
+ 1864|                 v0 = coerce_to_size(e, v0, "alloc_size");
+ 1865| if (reg_store(e, regs, reg_count, in-&gt;dst, LLVMBuildCall2(e-&gt;builder, LLVMGlobalGetValueType(e-&gt;malloc_fn), e-&gt;malloc_fn, &amp;v0, 1, "malloced"), SA_T_PTR, 0, UINT_MAX)) { free(regs); free(labels); return 1; }
+ 1866|                 regs[in-&gt;dst].is_malloc = 1;</pre>
+<p><strong>Repro and observed output</strong></p>
+<pre>; t13_bigalloc.sa
+a = alloc 281474976710656
+store a+281474976710000, 7 as u64
+$ sa check t13_bigalloc.sa   -&gt; check ok   (offset &lt; size, so "in bounds")
+$ ./t13.exe
+Segmentation fault   rc=139
+
+IR:
+  %malloced = call i8* @malloc(i64 281474976710656)
+  %gep = getelementptr i8, i8* %malloced, i64 281474976710000
+  store i64 7, ...
+(WASM: rc=0, no error)</pre>
+<p>malloc returns NULL, so the store lands at absolute address 0xFFFF_FFFF_FD70; with an attacker-chosen offset this is an arbitrary write.</p>
+<p><strong>Root cause</strong></p>
+<p>Line 1865 stores <code>malloc</code>'s return value straight into the destination register and line 1866 only sets <code>is_malloc</code>; there is no <code>icmp eq null</code> branch in between, and the Referee treats <code>alloc_size</code> as an allocation that succeeded.</p>
+<p><strong>Suggested fix</strong></p>
+<p>After line 1865 emit <code>icmp eq %malloced, null</code> → trap/panic (or model <code>alloc</code> as fallible); cap the <code>alloc</code> size in the Referee; add the same check to the WASM/JS/C backends.</p>
+
+<h3 id="sci-06">SCI-06 — A <code>stack_alloc</code> pointer escapes through <code>store … as ptr</code> into caller memory</h3>
+<table>
+<tr><th>Severity</th><td><strong>High</strong></td><th>Category</th><td>Low-level vulnerability · Referee soundness / stack escape</td></tr>
+<tr><th>Status</th><td colspan="3">Confirmed (re-run 2026-12-09)</td></tr>
+<tr><th>Location</th><td colspan="3"><code>sci@f28c8085 src/verifier/verify_body_arms_alloc_borrow.zig:111-118</code><br><code>sci@f28c8085 src/verifier/clear_borrow_ctx.zig:144-146</code></td></tr>
+</table>
+<p><strong>Offending code</strong></p>
+<p><code>sci@f28c8085 src/verifier/verify_body_arms_alloc_borrow.zig:111-118</code></p>
+<pre>  111|     if (item.operands[2] == .text and isIdentLike(item.operands[2].text)) {
+  112|         if (vb.current_scope) |scope| {
+  113|             if (resolveScopedRegId(&amp;scope, &amp;vb.metadata.symbols, item.operands[2].text)) |value_id| {
+  114|                 if (readCheck(item, vb.current_function_text, vb.current_is_ffi_wrapper, item.operands[2].text, value_id, vb.state, vb.flags)) |tr| return tr;
+  115|             }
+  116|         }
+  117|     }
+  118|     return null;</pre>
+<p><code>sci@f28c8085 src/verifier/clear_borrow_ctx.zig:144-146</code></p>
+<pre>  144|     if (isStackAllocated(flags, origins, state, id)) {
+  145|         return trapReport(.stack_escape, item, function_text, is_ffi_wrapper, name, maskOf(.active), state[idx], "stack allocation cannot cross a native escape boundary", null);
+  146|     }</pre>
+<p><strong>Repro and observed output</strong></p>
+<pre>@leak(&amp;out: ptr) -&gt; i32:
+    s = stack_alloc 16
+    store s+0, 0x4141414141414141 as u64
+    store out+0, s as ptr        ; stack address written into caller's heap
+    !out
+    return 0
+@main: h = alloc 8; r = call @leak(&amp;h); c = call @clobber(66)
+       p = load h+0 as ptr; v = load p+0 as u64; return trunc v
+$ sa check t14_stack.sa   -&gt; check ok: instructions=28
+$ ./t14.exe   rc=65</pre>
+<p>rc=65 ('A') is a value read from a destroyed stack frame (UB). <code>s</code> is neither released nor reported as MemoryLeak or stack_escape.</p>
+<p><strong>Root cause</strong></p>
+<p><code>stack_escape</code> is only checked at native call boundaries (<code>clear_borrow_ctx.zig:144-145</code>); <code>armStore</code> only calls <code>readCheck</code> on the value operand (lines 111-117) — it neither asks whether it came from <code>stack_alloc</code> nor consumes its ownership.</p>
+<p><strong>Suggested fix</strong></p>
+<p>After line 111 in <code>armStore</code>: if the value operand satisfies <code>isStackAllocated(...)</code>, trap with <code>stack_escape</code>; if it is an Active pointer, consume it as a move (or forbid it outside ffi_wrapper).</p>
+
+<h3 id="sci-07">SCI-07 — <code>sa pkg install -g … --ref ../../…</code> builds a path outside the cache and runs <code>deleteTree</code> on it</h3>
+<table>
+<tr><th>Severity</th><td><strong>High</strong></td><th>Category</th><td>Low-level vulnerability · pkg / path traversal / arbitrary delete</td></tr>
+<tr><th>Status</th><td colspan="3">Confirmed (re-run 2026-12-09)</td></tr>
+<tr><th>Location</th><td colspan="3"><code>sci@f28c8085 src/pkg/fetch.zig:53-58</code><br><code>sci@f28c8085 src/pkg/fetch.zig:296-303</code><br><code>sci@f28c8085 src/pkg/fetch.zig:356-359</code><br><code>sci@f28c8085 src/cli/package.zig:161-163</code></td></tr>
+</table>
+<p><strong>Offending code</strong></p>
+<p><code>sci@f28c8085 src/pkg/fetch.zig:53-58</code></p>
+<pre>   53| fn validateRef(ref: []const u8) FetchError!void {
+   54|     const trimmed = trim(ref);
+   55|     if (trimmed.len == 0) return error.InvalidUrl;
+   56|     if (trimmed[0] == '-') return error.InvalidUrl;
+   57|     if (std.mem.indexOfAny(u8, trimmed, " \t\r\n\x00") != null) return error.InvalidUrl;
+   58| }</pre>
+<p><code>sci@f28c8085 src/pkg/fetch.zig:296-303</code></p>
+<pre>  296| fn fetchTargetRoot(allocator: std.mem.Allocator, identity: []const u8, ref: []const u8, global: bool) ![]u8 {
+  297|     if (global) {
+  298|         const home = try homeDir(allocator);
+  299|         defer allocator.free(home);
+  300|         const dir = try std.fmt.allocPrint(allocator, "{s}/.sa/pkg/{s}@{s}", .{ home, identity, ref });
+  301|         errdefer allocator.free(dir);
+  302|         return dir;
+  303|     }</pre>
+<p><code>sci@f28c8085 src/pkg/fetch.zig:356-359</code></p>
+<pre>  356|     } else {
+  357|         try deleteExistingDir(target_root);
+  358|         try sio.cwd().makePath(target_root);
+  359|         try runGitClone(allocator, mirrored_identity, ref, target_root);</pre>
+<p><code>sci@f28c8085 src/cli/package.zig:161-163</code></p>
+<pre>  161|     const leaf = try std.fmt.allocPrint(allocator, "{s}@{s}", .{ identity, ref });
+  162|     defer allocator.free(leaf);
+  163|     return try std.fs.path.join(allocator, &amp;.{ home, ".sa", "pkg", leaf });</pre>
+<p><strong>Repro and observed output</strong></p>
+<pre>T=/tmp/rr/pk; mkdir -p $T/home $T/victim/important; echo keep &gt; $T/victim/important/data.txt
+$ HOME=$T/home sa pkg install -g example.invalid/a/b --ref "../../../../../../../victim/important"
+error: SourceNotFound
+$ ls victim/important
+data.txt                      # 1st run: makePath creates home/.sa/pkg/example.invalid/a/b@..
+$ HOME=$T/home sa pkg install -g example.invalid/a/b --ref "../../../../../../../victim/important"
+error: SourceNotFound
+$ ls -la victim/important
+total 0                       # 2nd run: data.txt deleted</pre>
+<p>The first call physically creates the <code>b@..</code> directory via <code>makePath</code> (the kernel resolves <code>..</code> physically, so that segment must exist); on the second call <code>deleteExistingDir</code> hits <code>victim/important</code>, outside the cache.</p>
+<p><strong>Root cause</strong></p>
+<p><code>validateRef</code> (lines 53-58) only rejects empty strings, a leading <code>-</code>, and whitespace/NUL — not <code>/</code> or <code>..</code>. <code>fetchTargetRoot</code> line 300 concatenates <code>{home}/.sa/pkg/{identity}@{ref}</code>; lines 357-359 then run <code>deleteExistingDir</code>, <code>makePath</code> and <code>runGitClone</code> on that path before any clone. <code>globalCacheRoot</code> (<code>package.zig:161-163</code>) builds the path the same way.</p>
+<p><strong>Suggested fix</strong></p>
+<p>Make <code>validateRef</code> an allow-list <code>[A-Za-z0-9._+-]</code> that rejects <code>..</code>, <code>/</code>, <code>\</code> and <code>@</code>; after line 300 canonicalise the path and assert it starts with <code>~/.sa/pkg/</code>; re-check the prefix right before <code>deleteExistingDir</code> on line 357. Whether a manifest alone (<code>sa.mod</code>/<code>sa.lock</code> require lines) can carry such a ref was not confirmed (<code>sa install -g</code> returned InvalidFormat) and is recorded as suspected.</p>
+
+<h3 id="sci-08">SCI-08 — <code>require_plugin &lt;path&gt;</code> in <code>sa.mod</code> auto-runs <code>zig build</code> in that directory, dlopens the result and skips the runtime policy</h3>
+<table>
+<tr><th>Severity</th><td><strong>High</strong></td><th>Category</th><td>Low-level vulnerability · Plugins / code execution at compile time</td></tr>
+<tr><th>Status</th><td colspan="3">Suspected (code reading, not reproduced)</td></tr>
+<tr><th>Location</th><td colspan="3"><code>sci@f28c8085 src/plugins/runtime_load.zig:67-71</code><br><code>sci@f28c8085 src/plugins/runtime_load.zig:80-83</code><br><code>sci@f28c8085 src/plugins/runtime_load.zig:114-117</code><br><code>sci@f28c8085 src/plugins/util.zig:259-262</code><br><code>sci@f28c8085 src/plugins/runtime_frontends.zig:219-223</code></td></tr>
+</table>
+<p><strong>Offending code</strong></p>
+<p><code>sci@f28c8085 src/plugins/runtime_load.zig:67-71</code></p>
+<pre>   67|     for (project.plugin_requires) |entry| {
+   68|         self.stageWorkspacePlugin(project_root, entry.identity) catch |err| {
+   69|             self.addDiagnostic(entry.identity, @errorName(err)) catch {};
+   70|         };
+   71|     }</pre>
+<p><code>sci@f28c8085 src/plugins/runtime_load.zig:80-83</code></p>
+<pre>   80|     const candidate = if (std.fs.path.isAbsolute(identity))
+   81|         try allocator.dupe(u8, identity)
+   82|     else
+   83|         try std.fs.path.join(allocator, &amp;.{ project_root, identity });</pre>
+<p><code>sci@f28c8085 src/plugins/runtime_load.zig:114-117</code></p>
+<pre>  114|     if (!fresh) {
+  115|         var captured = std.array_list.Managed(u8).init(allocator);
+  116|         defer captured.deinit();
+  117|         const code = installFromPath(allocator, candidate, sio.managedWriter(&amp;captured), .{ .home_path = staging_root, .workspace_declared = true }) catch |err| {</pre>
+<p><code>sci@f28c8085 src/plugins/util.zig:259-262</code></p>
+<pre>  259|     const result = sio.Child.run(.{
+  260|         .allocator = allocator,
+  261|         .argv = &amp;.{ zig_exe, "build", optimize_arg, "--summary", "all" },
+  262|         .cwd = root_dir,</pre>
+<p><code>sci@f28c8085 src/plugins/runtime_frontends.zig:219-223</code></p>
+<pre>  219| pub fn runtimePolicyDenialForDirectoryImpl(self: *Runtime, dir_path: []const u8) !?[]u8 {
+  220|     if (pluginDevMode(self.allocator) or self.host_authorization.dev_mode) return null;
+  221|     for (self.workspace_plugin_dirs.items) |staged| {
+  222|         if (std.mem.eql(u8, staged, dir_path)) return null;
+  223|     }</pre>
+<p><strong>Repro and observed output</strong></p>
+<p>Not reproduced (code reading). Call chain: <code>loadWorkspacePluginsImpl</code> reads <code>plugin_requires</code> from the project's <code>sa.mod</code> (lines 67-71) → <code>stageWorkspacePluginImpl</code> takes an absolute identity verbatim (lines 80-83) → <code>installFromPath</code> (line 117) → <code>buildPluginProject</code> runs <code>zig build</code> with the plugin directory as cwd (<code>util.zig:259-262</code>, i.e. executes that directory's build.zig) → the artifact is dlopened; <code>runtimePolicyDenialForDirectoryImpl</code> returns <code>null</code> for any directory in <code>workspace_plugin_dirs</code> (lines 221-223). Also, <code>sap.json</code>'s <code>name</code> is spliced into <code>installed/&lt;name&gt;/current</code> and <code>&lt;name&gt;.stamp</code> (<code>runtime_load.zig:93-101</code>) without validation; <code>../</code> traversal there is likewise suspected.</p>
+<p><strong>Root cause</strong></p>
+<p>Workspace plugins are treated as trusted: there is no confirmation step between manifest, <code>zig build</code> and dlopen, and the path is not confined to the project root. <code>git clone &lt;malicious repo&gt; &amp;&amp; sa build</code> therefore executes arbitrary code, contrary to the zero-trust positioning.</p>
+<p><strong>Suggested fix</strong></p>
+<p>Lines 114-117: do not auto-build workspace plugins without an explicit <code>sa plugin confirm</code> or a signed permissions.lock. Lines 80-83: reject absolute identities and assert the canonical path is inside the project root. Validate the <code>name</code> character set. Lines 221-223: do not skip the policy unconditionally.</p>
+
+<h3 id="sci-09">SCI-09 — Pre-dlopen hash check fails open; every <code>*.so</code> in a plugin directory is loaded</h3>
+<table>
+<tr><th>Severity</th><td><strong>Medium</strong></td><th>Category</th><td>Low-level vulnerability · Plugins / integrity</td></tr>
+<tr><th>Status</th><td colspan="3">Suspected (code reading, not reproduced)</td></tr>
+<tr><th>Location</th><td colspan="3"><code>sci@f28c8085 src/plugins/runtime_frontends.zig:191-208</code><br><code>sci@f28c8085 src/plugins/runtime_load.zig:225-232</code><br><code>sci@f28c8085 src/plugins/runtime_load.zig:138-142</code></td></tr>
+</table>
+<p><strong>Offending code</strong></p>
+<p><code>sci@f28c8085 src/plugins/runtime_frontends.zig:191-208</code></p>
+<pre>  191| pub fn runtimeArtifactHashMismatchImpl(self: *Runtime, lib_path: []const u8) !?[]u8 {
+  192|     const dir_path = std.fs.path.dirname(lib_path) orelse return null;
+  193|     const sap_path = try std.fs.path.join(self.allocator, &amp;.{ dir_path, "sap.json" });
+  194|     defer self.allocator.free(sap_path);
+  195|     if (!fileExistsAbsolute(sap_path)) return null;
+  196| 
+  197|     var manifest = parseSapManifest(self.allocator, sap_path) catch |err| {
+  198|         return try std.fmt.allocPrint(self.allocator, "plugin manifest could not be parsed before load: {s}", .{@errorName(err)});
+  199|     };
+  200|     defer manifest.deinit(self.allocator);
+  201| 
+  202|     const expected = manifest.artifact_sha256 orelse return null;
+  203|     if (!std.mem.eql(u8, std.fs.path.basename(lib_path), std.fs.path.basename(manifest.artifact_rel))) return null;
+  204| 
+  205|     const actual = sha256File(self.allocator, lib_path) catch |err| {
+  206|         return try std.fmt.allocPrint(self.allocator, "plugin artifact sha256 could not be computed before load: {s}", .{@errorName(err)});
+  207|     };
+  208|     if (std.mem.eql(u8, actual[0..], expected[0..])) return null;</pre>
+<p><code>sci@f28c8085 src/plugins/runtime_load.zig:225-232</code></p>
+<pre>  225|     var it = dir.iterate();
+  226|     while (try it.next()) |entry| {
+  227|         if (entry.kind != .file and entry.kind != .sym_link) continue;
+  228|         if (!std.mem.endsWith(u8, entry.name, targetDynamicLibrarySuffix())) continue;
+  229|         const lib_path = try std.fs.path.join(self.allocator, &amp;.{ dir_path, entry.name });
+  230|         defer self.allocator.free(lib_path);
+  231|         try self.loadLibrary(lib_path);
+  232|     }</pre>
+<p><code>sci@f28c8085 src/plugins/runtime_load.zig:138-142</code></p>
+<pre>  138| pub fn loadFromEnvImpl(self: *Runtime) !void {
+  139|     if (sio.getEnvVarOwned(self.allocator, "SA_PLUGINS_PATH")) |path_list| {
+  140|         defer self.allocator.free(path_list);
+  141|         try self.loadPathList(path_list);
+  142|         return;</pre>
+<p><strong>Repro and observed output</strong></p>
+<p>Not reproduced (code reading). No sap.json (line 195), no <code>artifact_sha256</code> (line 202) or a basename mismatch (line 203) all <code>return null</code>, meaning “no objection, load it”. Lines 225-232 iterate the directory and <code>loadLibrary</code> every file with the dynamic-library suffix; lines 139-141 let <code>SA_PLUGINS_PATH</code> point anywhere; line 233 skips the policy whenever <code>!manifest.requires_sandbox</code>.</p>
+<p><strong>Root cause</strong></p>
+<p>The hash lives in the plugin's own sap.json, so whoever can replace the .so can rewrite it: it proves integrity, not origin. There is also a TOCTOU window between <code>sha256File</code> (line 205) and the later <code>DynLib.open</code>.</p>
+<p><strong>Suggested fix</strong></p>
+<p>Make lines 195/202/203 fail closed (return an error string instead of null); load only artifacts listed in permissions.lock (ideally signed) and verify against the lock's hash; open an fd, verify it, then dlopen via <code>/proc/self/fd/N</code> or a memfd to remove the TOCTOU; in lines 225-232 load only registered file names.</p>
+
+<h3 id="sci-10">SCI-10 — Gas is only instrumented in the C backend behind a flag; infinite loops and recursion pass <code>sa check</code></h3>
+<table>
+<tr><th>Severity</th><td><strong>Medium</strong></td><th>Category</th><td>Low-level vulnerability · Gas metering / resource exhaustion</td></tr>
+<tr><th>Status</th><td colspan="3">Confirmed (re-run 2026-12-09)</td></tr>
+<tr><th>Location</th><td colspan="3"><code>sci@f28c8085 src/emit_c/emit_fn.zig:426-430</code><br><code>sci@f28c8085 src/emit_c/preamble.zig:58-64</code></td></tr>
+</table>
+<p><strong>Offending code</strong></p>
+<p><code>sci@f28c8085 src/emit_c/emit_fn.zig:426-430</code></p>
+<pre>  426|         // Gas is charged per step segment on the C path (entry of each
+  427|         // step); the LLVM build-exe path is untouched.
+  428|         if (c_opt.gas) {
+  429|             try writer.writeAll("  SA_GAS_CHECK(1);\n");
+  430|         }</pre>
+<p><code>sci@f28c8085 src/emit_c/preamble.zig:58-64</code></p>
+<pre>   58|     if (c_opt.gas) {
+   59|         try writer.writeAll(
+   60|             \\#ifndef SA_GAS_LIMIT
+   61|             \\#define SA_GAS_LIMIT 10000ULL
+   62|             \\#endif
+   63|             \\static sa_u64 sa_gas = SA_GAS_LIMIT;
+   64|             \\#define SA_GAS_CHECK(n) do { if (sa_gas &lt; (sa_u64)(n)) sa_trap("out of gas"); sa_gas -= (sa_u64)(n); } while (0)</pre>
+<p><strong>Repro and observed output</strong></p>
+<pre>; t8_loop.sa
+@main() -&gt; i32:
+L_ENTRY:
+    jmp L_LOOP
+L_LOOP:
+    jmp L_LOOP
+$ sa check --json t8_loop.sa
+{"status":"ok","metrics":{"compile_tokens":10,"instruction_count":5,...}}
+; t9_rec.sa: @f(n) { m = add n, 1; r = call @f(m); return r }
+$ sa check --json t9_rec.sa
+{"status":"ok","metrics":{"compile_tokens":22,"instruction_count":11,...}}
+native run of t8: killed by `timeout 5` (rc=124)</pre>
+<p><strong>Root cause</strong></p>
+<p><code>SA_GAS_CHECK</code> is only written by <code>emit_c</code> when <code>c_opt.gas</code> is set (emit_fn.zig lines 428-429, also 460/500/510; the macro is defined in preamble.zig lines 58-64); the comment on lines 426-427 says outright that “the LLVM build-exe path is untouched”. There is no gas instrumentation in <code>src/emit_llvm_llvmc*</code>, <code>src/emit_wasm</code> or <code>src/emit_js</code>; <code>common/gas.zig</code> only has a static report field <code>has_unbounded_loop</code> (line 16) and never rejects a program. The README's “gas cap / physical circuit breaker for LLM agent sandboxes” does not exist on native/WASM/JS.</p>
+<p><strong>Suggested fix</strong></p>
+<p>Insert gas accounting at back-edges and function entry in the LLVM/WASM/JS backends (a global counter in WASM) and add a <code>--require-bounded</code> mode that rejects programs with unbounded loops; otherwise document that only the C backend supports it.</p>
+
+<h3 id="sci-11">SCI-11 — <code>@import</code> accepts absolute paths and <code>../</code>; the imported file's first line is echoed in diagnostics</h3>
+<table>
+<tr><th>Severity</th><td><strong>Medium</strong></td><th>Category</th><td>Low-level vulnerability · Compiler input / arbitrary file read</td></tr>
+<tr><th>Status</th><td colspan="3">Confirmed (re-run 2026-12-09)</td></tr>
+<tr><th>Location</th><td colspan="3"><code>sci@f28c8085 src/pkg/resolver.zig:422-427</code><br><code>sci@f28c8085 src/pkg/resolver.zig:595-603</code></td></tr>
+</table>
+<p><strong>Offending code</strong></p>
+<p><code>sci@f28c8085 src/pkg/resolver.zig:422-427</code></p>
+<pre>  422| fn validateImportPath(path: []const u8) ResolveError!void {
+  423|     const trimmed = trim(path);
+  424|     if (trimmed.len == 0) return error.InvalidImportPath;
+  425|     if (std.mem.indexOfScalar(u8, trimmed, '\x00') != null) return error.InvalidImportPath;
+  426|     if (std.mem.indexOfScalar(u8, trimmed, '\n') != null or std.mem.indexOfScalar(u8, trimmed, '\r') != null) return error.InvalidImportPath;
+  427| }</pre>
+<p><code>sci@f28c8085 src/pkg/resolver.zig:595-603</code></p>
+<pre>  595|     var current_path = import_path;
+  596|     while (true) {
+  597|         const candidate = if (std.fs.path.isAbsolute(current_path))
+  598|             try allocator.dupe(u8, current_path)
+  599|         else
+  600|             try pathJoin(allocator, &amp;.{ base_dir, current_path });
+  601|         defer allocator.free(candidate);
+  602| 
+  603|         const canonical = sio.cwd().realpathAlloc(allocator, candidate) catch {</pre>
+<p><strong>Repro and observed output</strong></p>
+<pre>$ cat imp/a.sa
+@import "/etc/passwd"
+@main() -&gt; i32:
+L:
+    return 0
+$ sa check --no-incremental imp/a.sa
+=== INVALID SYNTAX: .unknown line kind at line 1: 'root:x:0:0:root:/root:/bin/bash' ===
+error[ForbiddenSyntax]: InvalidSyntax
+
+$ cat imp/b.sa      # @import "../../../../../../../etc/hostname"
+$ sa check --no-incremental imp/b.sa
+=== INVALID SYNTAX: .unknown line kind at line 1: 'debuerreotype' ===</pre>
+<p><strong>Root cause</strong></p>
+<p><code>validateImportPath</code> (lines 422-427), called from <code>resolveImport</code> at line 973, only rejects empty strings, NUL and newlines; <code>validateIdentity</code> in the same file does reject <code>/</code> and <code>../</code> (lines 435-438), but relative imports go through <code>resolveRelativeImport</code>, whose lines 597-600 take an absolute path verbatim or join a relative one onto <code>base_dir</code> and <code>realpathAlloc</code> it, with no root-prefix check. The <code>..</code> rejection at <code>module_resolver/locator.zig:150</code> is not on this path. The file is then parsed as SA, and the first syntax error prints that line verbatim.</p>
+<p><strong>Suggested fix</strong></p>
+<p>Reject absolute paths and any <code>..</code> in <code>validateImportPath</code> by default; after <code>realpathAlloc</code> on line 603 in <code>resolveRelativeImport</code>, assert the result lies inside the project root, <code>sa_std</code> or a registered package directory; never echo the text of files outside the project in diagnostics. For a daemon, CI or online playground compiling untrusted .sa, this finding amounts to reading server files.</p>
+
+<h3 id="sci-12">SCI-12 — Malformed top-level lines such as <code>@a b = c</code> segfault <code>sa check</code></h3>
+<table>
+<tr><th>Severity</th><td><strong>Medium</strong></td><th>Category</th><td>Low-level vulnerability · Crash / DoS</td></tr>
+<tr><th>Status</th><td colspan="3">Confirmed (re-run; crash site located with addr2line)</td></tr>
+<tr><th>Location</th><td colspan="3"><code>sci@f28c8085 src/verifier/verify_body_arms_assign_branch.zig:36-45</code><br><code>sci@f28c8085 src/verifier/verify_body.zig:764-766</code></td></tr>
+</table>
+<p><strong>Offending code</strong></p>
+<p><code>sci@f28c8085 src/verifier/verify_body_arms_assign_branch.zig:36-45</code></p>
+<pre>   36| pub fn armAssign(vb: *VerifyBodyCtx, item: inst.Instruction, classified: classifier.ClassifiedLine) !?VerifyBodyResult {
+   37|     const dst_id = item.operands[0].reg;
+   38|     const source_is_ephemeral = switch (item.operands[1]) {
+   39|         .imm_i64, .imm_u64, .imm_int, .imm_float =&gt; true,
+   40|         // VERIFIER-BFULL (G4b): an untracked source (op result, raw
+   41|         // cast) is a scalar temporary: the copy inherits scalar status
+   42|         // instead of becoming a fresh owned register that would 1012
+   43|         // at function exit unless explicitly released.
+   44|         .reg =&gt; |src| (vb.flags[@intCast(src)] &amp; regFlagEphemeralScalar) != 0 or
+   45|             (vb.state[@intCast(src)] &amp; maskOf(.untracked)) != 0,</pre>
+<p><code>sci@f28c8085 src/verifier/verify_body.zig:764-766</code></p>
+<pre>  764|         .assign =&gt; {
+  765|             if (try armAssign(vb, item, classified)) |r| return r;
+  766|         },</pre>
+<p><strong>Repro and observed output</strong></p>
+<pre>$ printf '@a b M = utf8:"a"\n' &gt; m.sa; sa check --no-incremental m.sa      -&gt; Segmentation fault, rc=139
+$ printf '@const \377A = utf8:"x"\n' &gt; m2.sa; sa check --no-incremental m2.sa -&gt; rc=139
+$ printf '@cons t M = "a"\n' &gt; m3.sa; sa check m3.sa                       -&gt; rc=139
+$ printf '@cons t M = 1\n' &gt; m4.sa; sa check m4.sa                         -&gt; rc=1 (normal error)
+
+# SIGSEGV handler via LD_PRELOAD, then addr2line on the debug-info binary:
+SEGV pc=1174880 lr=117dbe4 addr=0x2
+$ addr2line -f -i -e zig-out/bin/sa 0x1174880 0x117dbe4
+verifier.verify_body_arms_assign_branch.armAssign
+  src/verifier/verify_body_arms_assign_branch.zig:44
+verifier.verify_body.verifyBodyStep
+  src/verifier/verify_body.zig:765</pre>
+<p>1000 mutation-fuzz iterations with 2 different seeds both produced SIGSEGV (original samples <code>fuzz/crash_1_125.sa</code>, <code>fuzz/crash_2_432.sa</code>).</p>
+<p><strong>Root cause</strong></p>
+<p>The crash is at <code>armAssign</code> line 44, <code>vb.flags[@intCast(src)]</code>, faulting address 0x2. Inferred mechanism: a top-level line shaped like “unknown <code>@</code> directive + <code>=</code> + identifier/string value” is classified as <code>.assign</code> (<code>verify_body.zig:765</code>) even though it is outside any function body, so <code>vb.flags</code>/<code>vb.state</code> have not been sized for registers; ReleaseFast has no bounds checks, so the read goes out of range. The classification detail is inferred; the crash line itself is confirmed by addr2line.</p>
+<p><strong>Suggested fix</strong></p>
+<p>Have the classifier reject <code>.assign</code> lines outside a function body with <code>ForbiddenSyntax</code>; in <code>armAssign</code> lines 44-45 assert <code>src &lt; vb.flags.len</code> before indexing; run the <code>fuzz.py</code> corpus under a ReleaseSafe build in CI. In daemon mode one segfault takes down the whole service, so this is also a DoS.</p>
+
+<h3 id="sci-13">SCI-13 — The JS backend emits 64-bit immediates as JS Numbers and loses precision</h3>
+<table>
+<tr><th>Severity</th><td><strong>Medium</strong></td><th>Category</th><td>Low-level vulnerability · Backend divergence (silent miscomputation)</td></tr>
+<tr><th>Status</th><td colspan="3">Confirmed (re-run 2026-12-09)</td></tr>
+<tr><th>Location</th><td colspan="3"><code>sci@f28c8085 src/emit_js/instr.zig:80-84</code><br><code>sci@f28c8085 src/emit_js/instr.zig:101-108</code></td></tr>
+</table>
+<p><strong>Offending code</strong></p>
+<p><code>sci@f28c8085 src/emit_js/instr.zig:80-84</code></p>
+<pre>   80|         .imm_int =&gt; |v| try writer.print("{d}", .{v}),
+   81|         // 64-bit immediates materialize as BigInt literals so the runtime
+   82|         // typeof-dispatch (number = 32-bit/float, bigint = 64-bit) stays
+   83|         // exact across the full u64 range. Plain digits would silently lose
+   84|         // precision above 2^53 and wrap 64-bit arithmetic at 32 bits.</pre>
+<p><code>sci@f28c8085 src/emit_js/instr.zig:101-108</code></p>
+<pre>  101|         .imm_i64 =&gt; |v| if (v &gt;= 0 and v &lt;= std.math.maxInt(i32))
+  102|             try writer.print("{d}", .{v})
+  103|         else
+  104|             try writer.print("{d}n", .{v}),
+  105|         .imm_u64 =&gt; |v| if (v &lt;= std.math.maxInt(u32))
+  106|             try writer.print("{d}", .{v})
+  107|         else
+  108|             try writer.print("{d}n", .{v}),</pre>
+<p><strong>Repro and observed output</strong></p>
+<pre>; j1.sa
+a = alloc 8
+store a+0, 4702111234474983745 as u64     ; 0x4141414141414141
+call @sa_print_bytes(&amp;a, 8)
+
+native:  $ ./j1.exe | od -An -tx1   -&gt;  41 41 41 41 41 41 41 41
+JS:      $ sa build-js j1.sa -o j1.mjs &amp;&amp; node j1.mjs | od -An -tx1
+                                     -&gt;  00 40 41 41 41 41 41 41
+generated JS: __sa_store_i64(r0, 4702111234474983745)</pre>
+<p><strong>Root cause</strong></p>
+<p>The immediate in the generated code is plain decimal digits with no <code>n</code> suffix. In <code>resolveValueToJs</code> the <code>.imm_i64</code>/<code>.imm_u64</code> arms (lines 101-108) emit a <code>…n</code> BigInt above 32 bits, but the <code>.imm_int</code> arm (line 80) always prints <code>{d}</code>; the unsuffixed output matches that arm (mapping inferred from the output). A JS Number rounds above 2^53, so 0x4141414141414141 becomes 0x4141414141414000.</p>
+<p><strong>Suggested fix</strong></p>
+<p>Make line 80 behave like lines 101-108: emit <code>{d}n</code> outside ±2^31 (or at least 2^53); add a cross-backend differential test over i64 boundary values (native/WASM/JS/C).</p>
+
+<h3 id="sci-15">SCI-15 — TrapReport's self-referential slices are copied by value; <code>suggested_alternatives</code> prints dangling memory</h3>
+<table>
+<tr><th>Severity</th><td><strong>Low</strong></td><th>Category</th><td>Low-level vulnerability · Compiler memory safety / information leak</td></tr>
+<tr><th>Status</th><td colspan="3">Confirmed (re-run; JSON diagnostic in <code>sa check</code> text output)</td></tr>
+<tr><th>Location</th><td colspan="3"><code>sci@f28c8085 src/common/trap.zig:104-106</code><br><code>sci@f28c8085 src/common/trap.zig:359-365</code><br><code>sci@f28c8085 src/cli/trap_errors.zig:605-614</code></td></tr>
+</table>
+<p><strong>Offending code</strong></p>
+<p><code>sci@f28c8085 src/common/trap.zig:104-106</code></p>
+<pre>  104|     repair_alternatives_buf: [3][64]u8 = std.mem.zeroes([3][64]u8),
+  105|     repair_alternatives: [3]?[]const u8 = .{ null, null, null },
+  106|     repair_alternatives_len: u8 = 0,</pre>
+<p><code>sci@f28c8085 src/common/trap.zig:359-365</code></p>
+<pre>  359| fn writeAlternativesJson(writer: anytype, report: TrapReport) !void {
+  360|     try writer.writeByte('[');
+  361|     for (report.repair_alternatives[0..report.repair_alternatives_len], 0..) |alt, idx| {
+  362|         if (idx != 0) try writer.writeByte(',');
+  363|         try writeMaybeString(writer, alt);
+  364|     }
+  365|     try writer.writeByte(']');</pre>
+<p><code>sci@f28c8085 src/cli/trap_errors.zig:605-614</code></p>
+<pre>  605| pub fn setRepairAlternatives(report: *trap.TrapReport, alternatives: []const []const u8) void {
+  606|     const limit = @min(report.repair_alternatives.len, alternatives.len);
+  607|     report.repair_alternatives_len = @intCast(limit);
+  608|     for (0..limit) |idx| {
+  609|         report.repair_alternatives[idx] = null;
+  610|         report.repair_alternatives_buf[idx] = std.mem.zeroes([64]u8);
+  611|         copyTextBuf(&amp;report.repair_alternatives_buf[idx], alternatives[idx]);
+  612|         const end = std.mem.indexOfScalar(u8, report.repair_alternatives_buf[idx][0..], 0) orelse alternatives[idx].len;
+  613|         report.repair_alternatives[idx] = report.repair_alternatives_buf[idx][0..end];
+  614|     }</pre>
+<p><strong>Repro and observed output</strong></p>
+<pre># g_straight_8000.sa with a stray top-level line appended: "; nonce 1519413935"
+$ sa check --no-incremental ... g_straight_8000.sa
+{"trap":"ForbiddenSyntax","trap_code":1001,...,"line":16006,...,
+ "repair":{"action":"rewrite",...,
+  "suggested_alternatives":["\u0000\u0000\u0000","\u0000\u0000\u0000\u0000\ufffd","\u0000\u0000\u0000"]},...}
+
+# same trap class on imp/a.sa prints the intended values:
+"suggested_alternatives":["jmp","label","ptr"]</pre>
+<p><strong>Root cause</strong></p>
+<p><code>setRepairAlternatives</code> (trap_errors.zig lines 611-613) copies text into the struct's own <code>repair_alternatives_buf</code> and points <code>repair_alternatives[idx]</code> at it; <code>writeAlternativesJson</code> (trap.zig line 359) and other paths take <code>TrapReport</code> by value, so the copy's slices still point into the original struct's buffer — possibly a dead stack frame — and read NULs and garbage.</p>
+<p><strong>Suggested fix</strong></p>
+<p>Drop the self-referential slices: store only lengths in place of line 105 and slice the current struct's <code>repair_alternatives_buf</code> at serialisation time, or pass <code>*const TrapReport</code> by pointer at line 359 and the other call sites.</p>
+
+<h3 id="sci-16">SCI-16 — Source and remote-plugin archive hashes are optional; absent means unchecked (TOFU)</h3>
+<table>
+<tr><th>Severity</th><td><strong>Low</strong></td><th>Category</th><td>Low-level vulnerability · pkg integrity</td></tr>
+<tr><th>Status</th><td colspan="3">Suspected (code reading, not reproduced)</td></tr>
+<tr><th>Location</th><td colspan="3"><code>sci@f28c8085 src/pkg/fetch.zig:156-159</code><br><code>sci@f28c8085 src/plugins/fetch.zig:298-300</code><br><code>sci@f28c8085 src/cli/package.zig:437-441</code></td></tr>
+</table>
+<p><strong>Offending code</strong></p>
+<p><code>sci@f28c8085 src/pkg/fetch.zig:156-159</code></p>
+<pre>  156| fn validateExpectedSourceHash(expected: ?[32]u8, actual: [32]u8) !void {
+  157|     const wanted = expected orelse return;
+  158|     if (!std.mem.eql(u8, wanted[0..], actual[0..])) return error.UpstreamShaMismatch;
+  159| }</pre>
+<p><code>sci@f28c8085 src/plugins/fetch.zig:298-300</code></p>
+<pre>  298|     if (spec.archive_sha256) |expected| {
+  299|         const actual = try sha256File(allocator, archive_path);
+  300|         if (!std.mem.eql(u8, actual[0..], expected[0..])) {</pre>
+<p><code>sci@f28c8085 src/cli/package.zig:437-441</code></p>
+<pre>  437|     for (manifest_file.plugin_requires) |entry| {
+  438|         _ = entry.abi;
+  439|         _ = entry.ref;
+  440|         const code = try plugins.installFromPath(allocator, entry.identity, stdout, .{});
+  441|         if (code != 0) return code;</pre>
+<p><strong>Repro and observed output</strong></p>
+<p>Not reproduced (code reading): <code>validateExpectedSourceHash</code> line 157 is <code>expected orelse return</code>; the remote-plugin path verifies only when <code>archive_sha256</code> is non-null (line 298); <code>installManifestPlugins</code> discards <code>entry.abi</code> and <code>entry.ref</code> (lines 438-439).</p>
+<p><strong>Root cause</strong></p>
+<p>Hash pinning is optional; when missing, whatever is fetched first is trusted silently.</p>
+<p><strong>Suggested fix</strong></p>
+<p>In non-interactive, CI and <code>--offline</code> modes make line 157 an error when no pinned hash exists; require <code>sha256:</code> for remote plugins; actually honour ref and abi at lines 438-439.</p>
+
+<h3 id="sci-17">SCI-17 — Fixed <code>/tmp/sa-daemon.sock</code>: delete, then listen, then chmod</h3>
+<table>
+<tr><th>Severity</th><td><strong>Low</strong></td><th>Category</th><td>Low-level vulnerability · Daemon socket</td></tr>
+<tr><th>Status</th><td colspan="3">Suspected (code reading, not reproduced)</td></tr>
+<tr><th>Location</th><td colspan="3"><code>sci@f28c8085 src/cli/daemon.zig:254</code><br><code>sci@f28c8085 src/cli/daemon.zig:269-279</code></td></tr>
+</table>
+<p><strong>Offending code</strong></p>
+<p><code>sci@f28c8085 src/cli/daemon.zig:254</code></p>
+<pre>  254|     var socket_path: []const u8 = "/tmp/sa-daemon.sock";</pre>
+<p><code>sci@f28c8085 src/cli/daemon.zig:269-279</code></p>
+<pre>  269|     sio.cwd().deleteFile(socket_path) catch {};
+  270|     const ua = try std.Io.net.UnixAddress.init(socket_path);
+  271|     var server = ua.listen(sio.io(), .{}) catch |err| {
+  272|         try stderr.print("daemon: failed to listen on {s}: {s}\n", .{ socket_path, @errorName(err) });
+  273|         return 1;
+  274|     };
+  275|     defer server.deinit(sio.io());
+  276|     if (!restrictDaemonSocket(socket_path)) {
+  277|         try stderr.print("daemon: failed to restrict socket permissions for {s}\n", .{socket_path});
+  278|         return 1;
+  279|     }</pre>
+<p><strong>Repro and observed output</strong></p>
+<p>Not reproduced (code reading). Line 269 deletes any old file, line 271 listens, and only line 276 (<code>restrictDaemonSocket</code>) tightens permissions.</p>
+<p><strong>Root cause</strong></p>
+<p>Before the chmod, other local users can connect with whatever the umask allows; in a shared /tmp another user can pre-create the path for a DoS or to make clients talk to a fake daemon.</p>
+<p><strong>Suggested fix</strong></p>
+<p>Move the line-254 default into a 0700 directory under <code>$XDG_RUNTIME_DIR</code> or <code>~/.sa/</code>; set <code>umask(0077)</code> before the listen on line 271; have clients verify the peer uid with <code>SO_PEERCRED</code>.</p>
+
+<h3 id="sci-18">SCI-18 — Identities containing <code>://</code> go to git verbatim; protocols are not restricted</h3>
+<table>
+<tr><th>Severity</th><td><strong>Low</strong></td><th>Category</th><td>Low-level vulnerability · pkg / git protocols</td></tr>
+<tr><th>Status</th><td colspan="3">Suspected (code reading, not reproduced)</td></tr>
+<tr><th>Location</th><td colspan="3"><code>sci@f28c8085 src/pkg/fetch.zig:97-102</code><br><code>sci@f28c8085 src/pkg/fetch.zig:260-266</code><br><code>sci@f28c8085 src/pkg/fetch.zig:268-275</code></td></tr>
+</table>
+<p><strong>Offending code</strong></p>
+<p><code>sci@f28c8085 src/pkg/fetch.zig:97-102</code></p>
+<pre>   97| fn remoteUrlFromIdentity(allocator: std.mem.Allocator, identity: []const u8) ![]u8 {
+   98|     if (std.mem.containsAtLeast(u8, identity, 1, "://") or looksLikeRemote(identity)) {
+   99|         return allocator.dupe(u8, identity);
+  100|     }
+  101|     return try std.fmt.allocPrint(allocator, "https://{s}.git", .{identity});
+  102| }</pre>
+<p><code>sci@f28c8085 src/pkg/fetch.zig:260-266</code></p>
+<pre>  260|     try argv.appendSlice(&amp;.{ "git", "clone", "--depth", "1" });
+  261|     if (!std.mem.eql(u8, ref, "HEAD")) {
+  262|         try argv.appendSlice(&amp;.{ "--branch", ref, "--single-branch" });
+  263|     }
+  264|     try argv.append("--");
+  265|     try argv.append(remote_url);
+  266|     try argv.append(target_root);</pre>
+<p><code>sci@f28c8085 src/pkg/fetch.zig:268-275</code></p>
+<pre>  268|     var env_map = sio.EnvMap.init(allocator);
+  269|     defer env_map.deinit();
+  270|     try inheritEnvIfPresent(allocator, &amp;env_map, "PATH");
+  271|     try inheritEnvIfPresent(allocator, &amp;env_map, "HOME");
+  272|     try inheritEnvIfPresent(allocator, &amp;env_map, "USERPROFILE");
+  273|     try inheritEnvIfPresent(allocator, &amp;env_map, "SSL_CERT_FILE");
+  274|     try inheritEnvIfPresent(allocator, &amp;env_map, "SSL_CERT_DIR");
+  275|     try env_map.put("GIT_TERMINAL_PROMPT", "0");</pre>
+<p><strong>Repro and observed output</strong></p>
+<p>Not reproduced (code reading). The <code>--</code> separator (line 264) and the leading-<code>-</code> rejection are correct, but lines 98-99 pass any identity containing <code>://</code> or <code>user@host:</code> through as the remote, and the environment built on lines 268-275 sets neither <code>GIT_ALLOW_PROTOCOL</code> nor <code>GIT_PROTOCOL_FROM_USER=0</code>, leaving <code>ext::</code> and <code>file://</code> to git's defaults.</p>
+<p><strong>Root cause</strong></p>
+<p>No protocol allow-list.</p>
+<p><strong>Suggested fix</strong></p>
+<p>Near line 275 add <code>env_map.put("GIT_ALLOW_PROTOCOL", "https:ssh")</code>, and allow-list URL schemes at line 98.</p>
+
+<h2>3. Part B: Performance issues</h2>
+
+<h3 id="sci-14">SCI-14 — Referee time is quadratic in function size</h3>
+<table>
+<tr><th>Severity</th><td><strong>Medium</strong></td><th>Category</th><td>Performance issue · Performance / O(n²)</td></tr>
+<tr><th>Status</th><td colspan="3">Confirmed (timings re-run 2026-12-09)</td></tr>
+<tr><th>Location</th><td colspan="3"><code>sci@f28c8085 src/verifier/const_trap.zig:352</code><br><code>sci@f28c8085 src/verifier/const_trap.zig:366-373</code></td></tr>
+</table>
+<p><strong>Offending code</strong></p>
+<p><code>sci@f28c8085 src/verifier/const_trap.zig:352</code></p>
+<pre>  352| pub fn captureLabelSnapshot(</pre>
+<p><code>sci@f28c8085 src/verifier/const_trap.zig:366-373</code></p>
+<pre>  366| ) !LabelSnapshot {
+  367|     var changes = std.array_list.Managed(LabelStateChange).init(allocator);
+  368|     errdefer changes.deinit();
+  369| 
+  370|     for (state, 0..) |mask, idx| {
+  371|         const origin = origins[idx];
+  372|         const lock = locks[idx];
+  373|         const flag = flags[idx];</pre>
+<p><strong>Repro and observed output</strong></p>
+<p>Command: <code>sa check --no-incremental --fn-size-error 100000000 --fn-size-warn 99999999 --fn-size-info 99999998 &lt;file&gt;</code> (files from <code>gen.py</code>; a unique empty function was appended to each to defeat the verdict cache, which still hits under <code>--no-incremental</code>). Wall time and peak child RSS:</p>
+<table>
+<tr><th>Shape (gen.py)</th><th>n</th><th>Instructions</th><th>Time</th><th>Peak RSS</th><th>Ratio per doubling</th></tr>
+<tr><td>Straight-line <code>g_straight</code></td><td>8k / 16k / 32k / 64k</td><td>≈2n</td><td>0.19 / 0.60 / 2.40 / 9.03 s</td><td>64 / 82 / 119 / 192 MB</td><td>×3.2 / ×4.0 / ×3.8</td></tr>
+<tr><td>n registers × n labels <code>g_mix</code></td><td>2k / 4k / 8k</td><td>—</td><td>0.39 / 1.12 / 3.64 s</td><td>55 / 64 / 82 MB</td><td>×2.9 / ×3.3</td></tr>
+<tr><td>n small functions <code>g_funcs</code></td><td>16k / 32k</td><td>—</td><td>0.22 / 0.45 s</td><td>108 / 172 MB</td><td>×2.0 (linear)</td></tr>
+</table>
+<p>The first audit's numbers (straight 4k/16k/32k/64k: 0.04/0.76/2.74/10.86 s; mix 2k/4k/8k: 0.31/1.03/3.30 s) agree with the re-run. The default <code>--fn-size-error 10000</code> rejects single huge functions, but generators such as bc2sa and sla easily produce functions near that limit.</p>
+<p><strong>Root cause</strong></p>
+<p>Doubling n multiplies time by about 3.2–4: O(n²), contrary to the README's “O(N) linear scan + O(1) bitmasks”. One confirmed contributor: <code>captureLabelSnapshot</code> iterates the whole <code>state</code> array (length = registers in the function) at line 370 while copying a dozen same-length arrays (parameters on lines 352-365), once per label — O(registers × labels); <code>restoreLabelSnapshot</code> (line 402) mirrors it. Straight-line code has no labels, so its quadratic term is suspected to come from per-instruction or per-return whole-table scans (not individually located).</p>
+<p><strong>Suggested fix</strong></p>
+<p>From line 370, snapshot only the registers live at that label (sparse or copy-on-write); renumber register ids per function so state arrays are sized per function, not by the global register count; replace the return-time leak scan with a maintained live set. Memory: 64k straight-line peaks at about 192 MB (about 100 MB in the first run); the incremental verdict cache correctly notices edits to imported files.</p>
+
+<h2>4. Not covered or incomplete</h2>
+
+<ul>
+<li><strong>bc2sa</strong> (the LLVM bitcode importer) was not audited. Its output goes through the same Referee, so SCI-01–06 apply to it as well (C code that lowers to <code>inttoptr</code> or a dynamic GEP can be constructed).</li>
+<li>The sla frontend is out of scope here (see the “sla Compiler” page).</li>
+<li>Whether SCI-07 can be triggered through a manifest alone: the <code>sa.mod</code> format was not exercised successfully and <code>sa install -g</code> returned InvalidFormat, so this stays suspected.</li>
+<li>Cross-backend checks covered native (LLVM), WASM (node WASI) and JS only; the C backend (<code>build-c</code>) was not compared.</li>
+<li>The <code>sa run</code> interpreter path was not explored in depth; it reports <code>InvalidAddress</code> for t1/t3, unlike the AOT backends (same root as SCI-03/04).</li>
+<li>The repro files (<code>t*.sa</code>, <code>imp/</code>, <code>pkgt/</code>, <code>fuzz/</code>, <code>gen.py</code>, etc.) stay in the audit workspace and were not added to this repository.</li>
+</ul>
+
+<div class="lang-switch" style="margin:16px 0 8px;font-size:13px;"><a href="../../cn/content/26_security_audit/02_sci_compiler.html">中文版</a></div>
+<footer class="copyright">© 2026 layola13 · SA / SLA Help Documentation · Please credit the source when reposting<br>The SA compiler (<a href="https://github.com/layola13/sci">sci</a>) is released under the Apache License 2.0, with copyright held by the authors listed in NOTICE; the plugins and upstream components mentioned in this documentation remain under their respective original licenses.</footer>
+</body>
+</html>

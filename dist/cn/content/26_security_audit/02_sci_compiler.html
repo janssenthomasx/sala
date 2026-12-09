@@ -1,0 +1,766 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>sci：编译器、Referee 与工具链</title>
+<link rel="stylesheet" href="../../assets/help.css">
+</head>
+<body class="topic">
+<div class="topic-header">安全与性能审计（2026-12） &gt; sci：编译器、Referee 与工具链</div>
+<h1>sci：编译器、Referee 与工具链</h1>
+
+<p>仓库 <code>sci</code> @ <code>f28c8085</code>（2026-12-09 10:14 +0800）。范围：parser/Flattener、Referee 静态验证器、LLVM-C / WASM / JS / C 后端、pkg、插件加载、CLI（缓存、daemon）。runtime 与 sa_std 见下一页。被测二进制为已构建的 <code>zig-out/bin/sa</code>（<code>sa 0.0.1-f28c8085</code>，aarch64，ReleaseFast 但带 debug_info）；WASM 用 node <code>node:wasi</code> 运行。下文的行号均已对照当前源码（<code>sed -n</code>）核实，代码摘录由脚本直接从该提交的文件截取；“复现”一栏的输出除特别注明外均为 2026-12-09 复跑的实测值。仓库本身未做任何修改。</p>
+
+<h2>1. 摘要</h2>
+
+<p>核心结论：Referee 只追踪寄存器所有权状态（Active / Borrow / Consumed），不追踪指针来源（provenance）和地址范围，后端也没有运行时边界检查或判空。只要有一个整数到指针的通道（bitcast、<code>load as ptr</code>、带动态或负偏移的 <code>ptr_add</code>），或一个与父对象脱钩的派生指针，“Rust 级内存安全”的承诺就不成立。SCI-01 至 SCI-06 都是被 <code>sa check</code> 接受、在 native 上实际破坏内存的程序；WASM 同样不报错，只是被限制在线性内存内（同模块内的数据照样能被改写）。</p>
+
+<p><strong>A. 底层漏洞</strong></p>
+
+<table>
+<tr><th>ID</th><th>严重度</th><th>状态</th><th>类别</th><th>一句话</th></tr>
+<tr><td><a href="#sci-01">SCI-01</a></td><td>Critical</td><td>已确认</td><td>Referee 健全性 / 类型混淆</td><td>普通函数里 <code>bitcast &lt;int&gt; as ptr</code>、<code>load … as ptr</code> 可伪造任意指针并读写</td></tr>
+<tr><td><a href="#sci-02">SCI-02</a></td><td>Critical</td><td>已确认</td><td>Referee 健全性 / UAF</td><td><code>ptr_add</code> 派生指针与 Active 父对象脱钩，<code>!a</code> 后仍可读写</td></tr>
+<tr><td><a href="#sci-03">SCI-03</a></td><td>Critical</td><td>已确认</td><td>Referee 健全性 / 越界</td><td>负偏移、寄存器偏移、未知大小一律放行，且后端无运行时边界检查</td></tr>
+<tr><td><a href="#sci-04">SCI-04</a></td><td>High</td><td>已确认</td><td>Referee 健全性 / 越界</td><td>静态边界检查只比起始偏移，不计访问宽度</td></tr>
+<tr><td><a href="#sci-05">SCI-05</a></td><td>High</td><td>已确认</td><td>代码生成 / 空指针 + 偏移</td><td><code>alloc</code> 失败不判空：超大 <code>alloc N</code> + <code>store a+K</code> 等于写绝对地址 K</td></tr>
+<tr><td><a href="#sci-06">SCI-06</a></td><td>High</td><td>已确认</td><td>Referee 健全性 / 栈逃逸</td><td><code>stack_alloc</code> 指针可经 <code>store … as ptr</code> 逃逸到调用方堆中</td></tr>
+<tr><td><a href="#sci-07">SCI-07</a></td><td>High</td><td>已确认</td><td>pkg / 路径穿越 / 任意删除</td><td><code>sa pkg install -g … --ref ../../…</code> 拼出缓存外路径并对其 <code>deleteTree</code></td></tr>
+<tr><td><a href="#sci-08">SCI-08</a></td><td>High</td><td>疑似</td><td>插件 / 编译即执行代码</td><td><code>sa.mod</code> 的 <code>require_plugin &lt;path&gt;</code> 会自动 <code>zig build</code> 该目录并 dlopen，且跳过运行时权限策略</td></tr>
+<tr><td><a href="#sci-09">SCI-09</a></td><td>Medium</td><td>疑似</td><td>插件 / 完整性</td><td>dlopen 前的哈希检查失败也放行，目录中所有 <code>*.so</code> 都会加载</td></tr>
+<tr><td><a href="#sci-10">SCI-10</a></td><td>Medium</td><td>已确认</td><td>Gas 计量 / 资源耗尽</td><td>Gas 只在 C 后端且需开关时插桩；死循环和无限递归通过 <code>sa check</code></td></tr>
+<tr><td><a href="#sci-11">SCI-11</a></td><td>Medium</td><td>已确认</td><td>编译器输入 / 任意文件读</td><td><code>@import</code> 接受绝对路径和 <code>../</code>，被导入文件首行回显在诊断里</td></tr>
+<tr><td><a href="#sci-12">SCI-12</a></td><td>Medium</td><td>已确认</td><td>崩溃 / DoS</td><td>顶层畸形行 <code>@a b = c</code> 等使 <code>sa check</code> 段错误</td></tr>
+<tr><td><a href="#sci-13">SCI-13</a></td><td>Medium</td><td>已确认</td><td>后端语义不一致（静默算错）</td><td>JS 后端把 64 位立即数写成 JS Number，丢失精度</td></tr>
+<tr><td><a href="#sci-15">SCI-15</a></td><td>Low</td><td>已确认</td><td>编译器内存安全 / 信息泄露</td><td>TrapReport 自引用切片被按值拷贝，<code>suggested_alternatives</code> 输出悬垂内存</td></tr>
+<tr><td><a href="#sci-16">SCI-16</a></td><td>Low</td><td>疑似</td><td>pkg 完整性</td><td>源码哈希与远程插件压缩包哈希均为可选，缺省即不校验（TOFU）</td></tr>
+<tr><td><a href="#sci-17">SCI-17</a></td><td>Low</td><td>疑似</td><td>daemon 套接字</td><td>固定路径 <code>/tmp/sa-daemon.sock</code>，先删、再 listen、最后 chmod</td></tr>
+<tr><td><a href="#sci-18">SCI-18</a></td><td>Low</td><td>疑似</td><td>pkg / git 协议</td><td>含 <code>://</code> 的 identity 原样交给 git，未限制协议</td></tr>
+</table>
+
+<p><strong>B. 性能问题</strong></p>
+
+<table>
+<tr><th>ID</th><th>严重度</th><th>状态</th><th>类别</th><th>一句话</th></tr>
+<tr><td><a href="#sci-14">SCI-14</a></td><td>Medium</td><td>已确认</td><td>性能 / O(n²)</td><td>Referee 对单函数规模呈二次复杂度</td></tr>
+</table>
+
+<h2>2. A 部分：底层漏洞（内存安全、健全性、注入、DoS、权限绕过）</h2>
+
+<h3 id="sci-01">SCI-01 — 普通函数里 <code>bitcast &lt;int&gt; as ptr</code>、<code>load … as ptr</code> 可伪造任意指针并读写</h3>
+<table>
+<tr><th>严重度</th><td><strong>Critical</strong></td><th>类别</th><td>底层漏洞 · Referee 健全性 / 类型混淆</td></tr>
+<tr><th>状态</th><td colspan="3">已确认（2026-12-09 复跑）</td></tr>
+<tr><th>位置</th><td colspan="3"><code>sci@f28c8085 src/verifier/verify_body_arms_alloc_borrow.zig:259-263</code><br><code>sci@f28c8085 src/verifier/verify_body_arms_alloc_borrow.zig:111-118</code></td></tr>
+</table>
+<p><strong>问题代码</strong></p>
+<p><code>sci@f28c8085 src/verifier/verify_body_arms_alloc_borrow.zig:259-263</code></p>
+<pre>  259|         }
+  260|     }
+  261|     if (assignValue(item, vb.current_function_text, vb.current_is_ffi_wrapper, classified.parts[0], item.operands[0].reg, vb.state, vb.flags, maskOf(.untracked), &amp;vb.interior)) |tr| return tr;
+  262|     vb.flags[@intCast(item.operands[0].reg)] = 0;
+  263|     return null;</pre>
+<p><code>sci@f28c8085 src/verifier/verify_body_arms_alloc_borrow.zig:111-118</code></p>
+<pre>  111|     if (item.operands[2] == .text and isIdentLike(item.operands[2].text)) {
+  112|         if (vb.current_scope) |scope| {
+  113|             if (resolveScopedRegId(&amp;scope, &amp;vb.metadata.symbols, item.operands[2].text)) |value_id| {
+  114|                 if (readCheck(item, vb.current_function_text, vb.current_is_ffi_wrapper, item.operands[2].text, value_id, vb.state, vb.flags)) |tr| return tr;
+  115|             }
+  116|         }
+  117|     }
+  118|     return null;</pre>
+<p><strong>复现与实测输出</strong></p>
+<p><code>t6_forge.sa</code>（无需 <code>@ffi_wrapper</code>）：</p>
+<pre>@main() -&gt; i32:
+L_ENTRY:
+    m = 4096 as i64
+    p = bitcast m as ptr
+    v = load p+0 as u64
+    store p+0, 1 as u64
+    ...</pre>
+<pre>$ sa check t6_forge.sa
+check ok: instructions=10 compile_tokens=20
+$ sa build t6_forge.sa -o t6.exe &amp;&amp; ./t6.exe
+Segmentation fault   rc=139</pre>
+<p><code>t12_conf.sa</code>：<code>store a+0, 4096 as u64; q = load a+0 as ptr; v = load q+0 as u64</code> → <code>check ok</code>，运行 rc=139。<code>t7_forge_free.sa</code>：<code>i = bitcast a as i64; p = bitcast i as ptr; !a; v = load p+0; store p+0, …</code> → <code>check ok</code>，运行输出 <code>AAAAAAAA</code> 后 rc=212（复跑值；首次审计为 61，均为 free 后读到的 tcache 元数据低字节），IR 中 <code>call void @free(i8* %malloced)</code> 之后仍有 <code>load</code>/<code>store %malloced</code>；WASM 下 rc=65，无报错。</p>
+<p><strong>根因</strong></p>
+<p><code>armOp</code>（第 259-263 行）对所有运算结果（含 <code>bitcast … as ptr</code>）一律以 <code>.untracked</code> 掩码赋值，不区分目标类型是否为指针；<code>armStore</code> 对存入的值操作数（第 111-117 行）只做 <code>readCheck</code>，所以 <code>store …, x as ptr</code> 与之后的 <code>load … as ptr</code> 之间没有任何 provenance。verifier 目录内对 bitcast/inttoptr 没有专门处理（<code>grep bitcast src/verifier src/referee</code> 为空）。</p>
+<p><strong>修复建议</strong></p>
+<p>在 <code>armOp</code>（第 261 行赋值前）识别结果类型为 <code>ptr</code> 的 bitcast，以及 <code>load/atomic_load … as ptr</code>、<code>cmpxchg</code> 的 ptr 结果：非 <code>@ffi_wrapper</code> 函数直接 trap，ffi_wrapper 内进入 <code>ffi_borrow</code>/<code>assume_safe</code> 流程。<code>ptr→int</code> 可保留但结果不可再转回指针；<code>armStore</code> 第 111 行处对 <code>as ptr</code> 值操作数按 move/escape 处理。</p>
+
+<h3 id="sci-02">SCI-02 — <code>ptr_add</code> 派生指针与 Active 父对象脱钩，<code>!a</code> 后仍可读写</h3>
+<table>
+<tr><th>严重度</th><td><strong>Critical</strong></td><th>类别</th><td>底层漏洞 · Referee 健全性 / UAF</td></tr>
+<tr><th>状态</th><td colspan="3">已确认（2026-12-09 复跑）</td></tr>
+<tr><th>位置</th><td colspan="3"><code>sci@f28c8085 src/verifier/verify_body_arms_alloc_borrow.zig:279-291</code></td></tr>
+</table>
+<p><strong>问题代码</strong></p>
+<p><code>sci@f28c8085 src/verifier/verify_body_arms_alloc_borrow.zig:279-291</code></p>
+<pre>  279|     const has_borrow_lifetime = (vb.state[src_idx] &amp; (maskOf(.borrow_view) | maskOf(.ffi_borrow) | maskOf(.interior_ptr))) != 0 or hasInteriorTree(vb.state, vb.interior_first_child, item.operands[1].reg);
+  280|     // Static OOB check before linking the child: forming an
+  281|     // out-of-bounds derived pointer is rejected even if it is
+  282|     // never dereferenced.
+  283|     if (checkStaticOffsetInBounds(item, vb.current_function_text, vb.current_is_ffi_wrapper, classified.parts[1], &amp;vb.interior, vb.origins, vb.state, item.operands[1].reg, staticByteOffset(item.operands[2]))) |tr| return tr;
+  284|     const dst_mask: u16 = if (has_borrow_lifetime) maskOf(.active) | maskOf(.interior_ptr) else maskOf(.active);
+  285|     if (assignValue(item, vb.current_function_text, vb.current_is_ffi_wrapper, classified.parts[0], item.operands[0].reg, vb.state, vb.flags, dst_mask, &amp;vb.interior)) |tr| return tr;
+  286|     if (has_borrow_lifetime) {
+  287|         attachInteriorChild(vb.state, vb.interior_parent, vb.interior_first_child, vb.interior_next_sibling, item.operands[1].reg, item.operands[0].reg);
+  288|     }
+  289|     if (has_field_identity) {
+  290|         setInteriorOffsetFromBase(&amp;vb.interior, item.operands[1].reg, item.operands[0].reg, staticByteOffset(item.operands[2]));
+  291|     }</pre>
+<p><strong>复现与实测输出</strong></p>
+<pre>a = alloc 16 ; store "AAAAAAAA"
+p = ptr_add a, 0
+!a
+b = alloc 16 ; store "BBBBBBBB"   (reuses a's chunk)
+v = load p+0 ; store p+0, "CCCCCCCC"
+print b</pre>
+<pre>$ sa check t10_uaf_ptradd.sa
+check ok: instructions=18 compile_tokens=36
+$ ./t10.exe
+AAAAAAAACCCCCCCC   rc=66</pre>
+<p>rc=66 即 'B'：经悬垂指针 <code>p</code> 读到了 <code>b</code> 的内容，并把 <code>b</code> 改写成了 <code>CCCCCCCC</code>。</p>
+<p><strong>根因</strong></p>
+<p>第 279 行 <code>has_borrow_lifetime</code> 只在源寄存器带 <code>borrow_view</code>/<code>ffi_borrow</code>/<code>interior_ptr</code> 或已有 interior 树时为真；对普通 <code>alloc</code> 出来的 Active 源它为假，于是第 284 行把结果设成独立的 <code>.active</code>，第 286-288 行的 <code>attachInteriorChild</code> 不执行。父对象被 <code>!a</code> 释放时没有子节点需要检查或失效。</p>
+<p><strong>修复建议</strong></p>
+<p>第 284-288 行：无论源状态如何都调用 <code>attachInteriorChild</code> 建立父子关系（Active 源也一样）；父对象被 <code>!</code>、<code>^</code>（move）或传入 consuming 调用时，要求子指针已释放，否则 trap，或把子指针一并置为 Consumed。</p>
+
+<h3 id="sci-03">SCI-03 — 负偏移、寄存器偏移、未知大小一律放行，且后端无运行时边界检查</h3>
+<table>
+<tr><th>严重度</th><td><strong>Critical</strong></td><th>类别</th><td>底层漏洞 · Referee 健全性 / 越界</td></tr>
+<tr><th>状态</th><td colspan="3">已确认（2026-12-09 复跑）</td></tr>
+<tr><th>位置</th><td colspan="3"><code>sci@f28c8085 src/verifier/snapshot_merge_state_in_scope.zig:209-215</code><br><code>sci@f28c8085 src/verifier/snapshot_merge_state_in_scope.zig:345-353</code></td></tr>
+</table>
+<p><strong>问题代码</strong></p>
+<p><code>sci@f28c8085 src/verifier/snapshot_merge_state_in_scope.zig:209-215</code></p>
+<pre>  209| pub fn staticByteOffset(operand: inst.Operand) ?u64 {
+  210|     return switch (operand) {
+  211|         .imm_u64 =&gt; |value| value,
+  212|         .imm_i64 =&gt; |value| if (value &gt;= 0) @as(u64, @intCast(value)) else null,
+  213|         else =&gt; null,
+  214|     };
+  215| }</pre>
+<p><code>sci@f28c8085 src/verifier/snapshot_merge_state_in_scope.zig:345-353</code></p>
+<pre>  345|     const off = static_offset orelse return null;
+  346|     const root = resolveAllocRoot(interior, origins, id) orelse return null;
+  347|     const root_idx: usize = @intCast(root);
+  348|     if (root_idx &gt;= interior.alloc_size_known.len) return null;
+  349|     if (!interior.alloc_size_known[root_idx]) return null;
+  350|     const size = interior.alloc_size[root_idx];
+  351|     // Base offset accumulated along the interior/borrow chain (fresh views
+  352|     // count as zero; dynamic steps stay permissive).
+  353|     const base_off = chainBaseOffset(interior, origins, id) orelse return null;</pre>
+<p><strong>复现与实测输出</strong></p>
+<pre>; t4_hdr.sa
+a = alloc 32
+store a+0, 0x4141414141414141 as u64
+p = ptr_add a, -8
+store p+0, 1 as u64
+...
+$ sa check t4_hdr.sa   -&gt; check ok
+$ ./t4_hdr.exe
+AAAAAAAAfree(): invalid pointer
+Aborted   rc=134</pre>
+<pre>; t2_dyn.sa
+@poke(&amp;buf: ptr, off: i64) -&gt; i32:
+    p = ptr_add buf, off
+    store p+0, 1 as u64
+@main: r = call @poke(&amp;a, -8)
+$ sa check t2_dyn.sa   -&gt; check ok
+$ ./t2_dyn.exe
+AAAAAAAAfree(): invalid pointer   rc=134
+(WASM via node:wasi: rc=0, linear memory silently overwritten)</pre>
+<p><code>t3_neg.sa</code>（<code>p = ptr_add a, -64; store p+0, 7 as u64</code>）→ <code>check ok</code>，运行 rc=0，堆被静默写坏。</p>
+<p><strong>根因</strong></p>
+<p><code>staticByteOffset</code> 第 212 行对负的 <code>imm_i64</code> 返回 <code>null</code>，寄存器偏移走第 213 行 <code>else =&gt; null</code>；<code>checkStaticOffsetInBounds</code> 第 345/346/349/353 行遇到 <code>null</code>（偏移、根分配或基址未知）直接 <code>return null</code>，即“放行”。<code>alloc</code> 大小非常量时 <code>parseAllocSizeOperand</code>（第 217-224 行）同样返回 null。LLVM/WASM/JS 后端在 <code>load/store/ptr_add</code> 处只发 <code>getelementptr</code>，不插比较。注意 <code>sa run</code> 解释器对 t1/t3 报 <code>InvalidAddress</code>——解释器有检查而 AOT 后端没有。</p>
+<p><strong>修复建议</strong></p>
+<p>静态：第 212 行负偏移改为直接 trap；第 345/353 行的 <code>orelse return null</code> 改为“要求有支配性的 <code>br</code> 范围证明，否则 trap 或降级为运行时检查”。运行时：保留 (base, size) provenance，在动态偏移的 <code>ptr_add/load/store</code> 处插 <code>off + width &lt;= size</code> 检查，失败 trap，四个后端行为一致；借用参数 <code>&amp;buf: ptr</code> 改为携带长度的胖指针，或禁止对其做非常量偏移。</p>
+
+<h3 id="sci-04">SCI-04 — 静态边界检查只比起始偏移，不计访问宽度</h3>
+<table>
+<tr><th>严重度</th><td><strong>High</strong></td><th>类别</th><td>底层漏洞 · Referee 健全性 / 越界</td></tr>
+<tr><th>状态</th><td colspan="3">已确认（2026-12-09 复跑）</td></tr>
+<tr><th>位置</th><td colspan="3"><code>sci@f28c8085 src/verifier/snapshot_merge_state_in_scope.zig:358-364</code></td></tr>
+</table>
+<p><strong>问题代码</strong></p>
+<p><code>sci@f28c8085 src/verifier/snapshot_merge_state_in_scope.zig:358-364</code></p>
+<pre>  358|     const total = sum[0];
+  359|     // Offset equal to size is one-past-the-end: forming it is legal only if
+  360|     // never dereferenced, but our load/store/ptr_add use sites all denote an
+  361|     // actual access here, so require strict containment.
+  362|     if (total &gt;= size) {
+  363|         return trapReport(.borrow_conflict, item, function_text, is_ffi_wrapper, name, maskOf(.active), state[@intCast(id)], "pointer offset exceeds allocation size", "shrink the constant offset or widen the allocation");
+  364|     }</pre>
+<p><strong>复现与实测输出</strong></p>
+<pre>; t1_width.sa
+a = alloc 8
+b = alloc 8
+store b+0, 0x4141414141414141 as u64
+store a+7, -1 as u64          ; writes bytes 7..14 of an 8-byte block
+call @sa_print_bytes(&amp;a, 8)
+call @sa_print_bytes(&amp;b, 8)
+$ sa check t1_width.sa   -&gt; check ok: instructions=13
+$ ./t1_width.exe | od -c
+0000000  \0  \0  \0  \0  \0  \0  \0 377   A   A   A   A   A   A   A   A
+# a = 7 x \0 then \377 (byte 0 of the u64 at a+7); its other 7 bytes went past
+# a's 8-byte block into malloc slack; b still reads AAAAAAAA.   rc=0</pre>
+<p>最早的变体 <code>store a+4 as u64; load a+4 as u64</code>（<code>alloc 8</code>）同样通过。单测 <code>tests_interior_pointers_are_consumed_whe.zig:413</code> 只覆盖 <code>off == size</code>。</p>
+<p><strong>根因</strong></p>
+<p>第 362 行条件是 <code>total &gt;= size</code>，<code>total</code> 只是 <code>base_off + off</code>，没有加上 <code>sizeof(ty)</code>；调用方 <code>armStore</code>（<code>verify_body_arms_alloc_borrow.zig:102</code>）也没有把访问宽度传进来。</p>
+<p><strong>修复建议</strong></p>
+<p>给 <code>checkStaticOffsetInBounds</code> 增加 <code>width</code> 参数，第 362 行改为 <code>total + width &gt; size</code> 即 trap；<code>load/store/take/atomic_*</code> 传入各自类型宽度。<code>ptr_add</code> 只构造指针，可传 0 并保留 one-past-the-end，但解引用时必须按宽度检查。</p>
+
+<h3 id="sci-05">SCI-05 — <code>alloc</code> 失败不判空：超大 <code>alloc N</code> + <code>store a+K</code> 等于写绝对地址 K</h3>
+<table>
+<tr><th>严重度</th><td><strong>High</strong></td><th>类别</th><td>底层漏洞 · 代码生成 / 空指针 + 偏移</td></tr>
+<tr><th>状态</th><td colspan="3">已确认（2026-12-09 复跑）</td></tr>
+<tr><th>位置</th><td colspan="3"><code>sci@f28c8085 src/emit_llvm_llvmc_shim.c:1862-1866</code></td></tr>
+</table>
+<p><strong>问题代码</strong></p>
+<p><code>sci@f28c8085 src/emit_llvm_llvmc_shim.c:1862-1866</code></p>
+<pre> 1862|                 if (operand_value(e, &amp;in-&gt;operand0, regs, reg_count, &amp;v0, &amp;t0)) { free(regs); free(labels); return 1; }
+ 1863|                 v0 = coerce(e, v0, t0, SA_T_I64);
+ 1864|                 v0 = coerce_to_size(e, v0, "alloc_size");
+ 1865| if (reg_store(e, regs, reg_count, in-&gt;dst, LLVMBuildCall2(e-&gt;builder, LLVMGlobalGetValueType(e-&gt;malloc_fn), e-&gt;malloc_fn, &amp;v0, 1, "malloced"), SA_T_PTR, 0, UINT_MAX)) { free(regs); free(labels); return 1; }
+ 1866|                 regs[in-&gt;dst].is_malloc = 1;</pre>
+<p><strong>复现与实测输出</strong></p>
+<pre>; t13_bigalloc.sa
+a = alloc 281474976710656
+store a+281474976710000, 7 as u64
+$ sa check t13_bigalloc.sa   -&gt; check ok   (offset &lt; size, so "in bounds")
+$ ./t13.exe
+Segmentation fault   rc=139
+
+IR:
+  %malloced = call i8* @malloc(i64 281474976710656)
+  %gep = getelementptr i8, i8* %malloced, i64 281474976710000
+  store i64 7, ...
+(WASM: rc=0, no error)</pre>
+<p>malloc 返回 NULL，于是写到绝对地址 0xFFFF_FFFF_FD70；偏移若由攻击者控制即为任意地址写。</p>
+<p><strong>根因</strong></p>
+<p>第 1865 行把 <code>malloc</code> 的返回值直接 <code>reg_store</code> 进目标寄存器，第 1866 行只标记 <code>is_malloc</code>，中间没有任何 <code>icmp eq null</code> 分支；Referee 侧把 <code>alloc_size</code> 当作已分配成功的事实。</p>
+<p><strong>修复建议</strong></p>
+<p>在第 1865 行之后插入 <code>icmp eq %malloced, null</code> → trap/panic 分支（或把 <code>alloc</code> 建模为 fallible）；Referee 侧为 <code>alloc</code> 大小设上限；WASM/JS/C 后端做同样的检查。</p>
+
+<h3 id="sci-06">SCI-06 — <code>stack_alloc</code> 指针可经 <code>store … as ptr</code> 逃逸到调用方堆中</h3>
+<table>
+<tr><th>严重度</th><td><strong>High</strong></td><th>类别</th><td>底层漏洞 · Referee 健全性 / 栈逃逸</td></tr>
+<tr><th>状态</th><td colspan="3">已确认（2026-12-09 复跑）</td></tr>
+<tr><th>位置</th><td colspan="3"><code>sci@f28c8085 src/verifier/verify_body_arms_alloc_borrow.zig:111-118</code><br><code>sci@f28c8085 src/verifier/clear_borrow_ctx.zig:144-146</code></td></tr>
+</table>
+<p><strong>问题代码</strong></p>
+<p><code>sci@f28c8085 src/verifier/verify_body_arms_alloc_borrow.zig:111-118</code></p>
+<pre>  111|     if (item.operands[2] == .text and isIdentLike(item.operands[2].text)) {
+  112|         if (vb.current_scope) |scope| {
+  113|             if (resolveScopedRegId(&amp;scope, &amp;vb.metadata.symbols, item.operands[2].text)) |value_id| {
+  114|                 if (readCheck(item, vb.current_function_text, vb.current_is_ffi_wrapper, item.operands[2].text, value_id, vb.state, vb.flags)) |tr| return tr;
+  115|             }
+  116|         }
+  117|     }
+  118|     return null;</pre>
+<p><code>sci@f28c8085 src/verifier/clear_borrow_ctx.zig:144-146</code></p>
+<pre>  144|     if (isStackAllocated(flags, origins, state, id)) {
+  145|         return trapReport(.stack_escape, item, function_text, is_ffi_wrapper, name, maskOf(.active), state[idx], "stack allocation cannot cross a native escape boundary", null);
+  146|     }</pre>
+<p><strong>复现与实测输出</strong></p>
+<pre>@leak(&amp;out: ptr) -&gt; i32:
+    s = stack_alloc 16
+    store s+0, 0x4141414141414141 as u64
+    store out+0, s as ptr        ; stack address written into caller's heap
+    !out
+    return 0
+@main: h = alloc 8; r = call @leak(&amp;h); c = call @clobber(66)
+       p = load h+0 as ptr; v = load p+0 as u64; return trunc v
+$ sa check t14_stack.sa   -&gt; check ok: instructions=28
+$ ./t14.exe   rc=65</pre>
+<p>rc=65（'A'）是从已销毁栈帧读出的值（UB）。<code>s</code> 既未释放也没报 MemoryLeak 或 stack_escape。</p>
+<p><strong>根因</strong></p>
+<p><code>stack_escape</code> 只在 <code>clear_borrow_ctx.zig:144-145</code> 的原生调用边界检查；<code>armStore</code> 对值操作数（第 111-117 行）只调用 <code>readCheck</code>，不检查其是否来自 <code>stack_alloc</code>，也不消耗其所有权。</p>
+<p><strong>修复建议</strong></p>
+<p>在 <code>armStore</code> 第 111 行之后：值操作数若满足 <code>isStackAllocated(...)</code> 则报 <code>stack_escape</code>；若为 Active 指针，则按 move 消耗所有权（或除 ffi_wrapper 外禁止）。</p>
+
+<h3 id="sci-07">SCI-07 — <code>sa pkg install -g … --ref ../../…</code> 拼出缓存外路径并对其 <code>deleteTree</code></h3>
+<table>
+<tr><th>严重度</th><td><strong>High</strong></td><th>类别</th><td>底层漏洞 · pkg / 路径穿越 / 任意删除</td></tr>
+<tr><th>状态</th><td colspan="3">已确认（2026-12-09 复跑）</td></tr>
+<tr><th>位置</th><td colspan="3"><code>sci@f28c8085 src/pkg/fetch.zig:53-58</code><br><code>sci@f28c8085 src/pkg/fetch.zig:296-303</code><br><code>sci@f28c8085 src/pkg/fetch.zig:356-359</code><br><code>sci@f28c8085 src/cli/package.zig:161-163</code></td></tr>
+</table>
+<p><strong>问题代码</strong></p>
+<p><code>sci@f28c8085 src/pkg/fetch.zig:53-58</code></p>
+<pre>   53| fn validateRef(ref: []const u8) FetchError!void {
+   54|     const trimmed = trim(ref);
+   55|     if (trimmed.len == 0) return error.InvalidUrl;
+   56|     if (trimmed[0] == '-') return error.InvalidUrl;
+   57|     if (std.mem.indexOfAny(u8, trimmed, " \t\r\n\x00") != null) return error.InvalidUrl;
+   58| }</pre>
+<p><code>sci@f28c8085 src/pkg/fetch.zig:296-303</code></p>
+<pre>  296| fn fetchTargetRoot(allocator: std.mem.Allocator, identity: []const u8, ref: []const u8, global: bool) ![]u8 {
+  297|     if (global) {
+  298|         const home = try homeDir(allocator);
+  299|         defer allocator.free(home);
+  300|         const dir = try std.fmt.allocPrint(allocator, "{s}/.sa/pkg/{s}@{s}", .{ home, identity, ref });
+  301|         errdefer allocator.free(dir);
+  302|         return dir;
+  303|     }</pre>
+<p><code>sci@f28c8085 src/pkg/fetch.zig:356-359</code></p>
+<pre>  356|     } else {
+  357|         try deleteExistingDir(target_root);
+  358|         try sio.cwd().makePath(target_root);
+  359|         try runGitClone(allocator, mirrored_identity, ref, target_root);</pre>
+<p><code>sci@f28c8085 src/cli/package.zig:161-163</code></p>
+<pre>  161|     const leaf = try std.fmt.allocPrint(allocator, "{s}@{s}", .{ identity, ref });
+  162|     defer allocator.free(leaf);
+  163|     return try std.fs.path.join(allocator, &amp;.{ home, ".sa", "pkg", leaf });</pre>
+<p><strong>复现与实测输出</strong></p>
+<pre>T=/tmp/rr/pk; mkdir -p $T/home $T/victim/important; echo keep &gt; $T/victim/important/data.txt
+$ HOME=$T/home sa pkg install -g example.invalid/a/b --ref "../../../../../../../victim/important"
+error: SourceNotFound
+$ ls victim/important
+data.txt                      # 1st run: makePath creates home/.sa/pkg/example.invalid/a/b@..
+$ HOME=$T/home sa pkg install -g example.invalid/a/b --ref "../../../../../../../victim/important"
+error: SourceNotFound
+$ ls -la victim/important
+total 0                       # 2nd run: data.txt deleted</pre>
+<p>第一次调用由 <code>makePath</code> 物理创建 <code>b@..</code> 目录（内核按物理路径解析 <code>..</code>，所以该段必须存在）；第二次调用时 <code>deleteExistingDir</code> 就作用到缓存外的 <code>victim/important</code>。</p>
+<p><strong>根因</strong></p>
+<p><code>validateRef</code>（第 53-58 行）只拒绝空串、前导 <code>-</code> 和空白/NUL，不拒绝 <code>/</code>、<code>..</code>；<code>fetchTargetRoot</code> 第 300 行用 <code>{home}/.sa/pkg/{identity}@{ref}</code> 直接拼接；第 357-359 行在 clone 之前对拼出的路径 <code>deleteExistingDir</code>、<code>makePath</code>、<code>runGitClone</code>。<code>globalCacheRoot</code>（<code>package.zig:161-163</code>）用同样的拼法。</p>
+<p><strong>修复建议</strong></p>
+<p><code>validateRef</code> 改为白名单 <code>[A-Za-z0-9._+-]</code> 并拒绝 <code>..</code>、<code>/</code>、<code>\</code>、<code>@</code>；第 300 行拼出路径后规范化并断言以 <code>~/.sa/pkg/</code> 开头；第 357 行 <code>deleteExistingDir</code> 前再做一次前缀校验。能否仅经 manifest（<code>sa.mod</code>/<code>sa.lock</code> 的 require 行）触发本次未确认（<code>sa install -g</code> 返回 InvalidFormat），记为疑似。</p>
+
+<h3 id="sci-08">SCI-08 — <code>sa.mod</code> 的 <code>require_plugin &lt;path&gt;</code> 会自动 <code>zig build</code> 该目录并 dlopen，且跳过运行时权限策略</h3>
+<table>
+<tr><th>严重度</th><td><strong>High</strong></td><th>类别</th><td>底层漏洞 · 插件 / 编译即执行代码</td></tr>
+<tr><th>状态</th><td colspan="3">疑似（读代码，未实机复现）</td></tr>
+<tr><th>位置</th><td colspan="3"><code>sci@f28c8085 src/plugins/runtime_load.zig:67-71</code><br><code>sci@f28c8085 src/plugins/runtime_load.zig:80-83</code><br><code>sci@f28c8085 src/plugins/runtime_load.zig:114-117</code><br><code>sci@f28c8085 src/plugins/util.zig:259-262</code><br><code>sci@f28c8085 src/plugins/runtime_frontends.zig:219-223</code></td></tr>
+</table>
+<p><strong>问题代码</strong></p>
+<p><code>sci@f28c8085 src/plugins/runtime_load.zig:67-71</code></p>
+<pre>   67|     for (project.plugin_requires) |entry| {
+   68|         self.stageWorkspacePlugin(project_root, entry.identity) catch |err| {
+   69|             self.addDiagnostic(entry.identity, @errorName(err)) catch {};
+   70|         };
+   71|     }</pre>
+<p><code>sci@f28c8085 src/plugins/runtime_load.zig:80-83</code></p>
+<pre>   80|     const candidate = if (std.fs.path.isAbsolute(identity))
+   81|         try allocator.dupe(u8, identity)
+   82|     else
+   83|         try std.fs.path.join(allocator, &amp;.{ project_root, identity });</pre>
+<p><code>sci@f28c8085 src/plugins/runtime_load.zig:114-117</code></p>
+<pre>  114|     if (!fresh) {
+  115|         var captured = std.array_list.Managed(u8).init(allocator);
+  116|         defer captured.deinit();
+  117|         const code = installFromPath(allocator, candidate, sio.managedWriter(&amp;captured), .{ .home_path = staging_root, .workspace_declared = true }) catch |err| {</pre>
+<p><code>sci@f28c8085 src/plugins/util.zig:259-262</code></p>
+<pre>  259|     const result = sio.Child.run(.{
+  260|         .allocator = allocator,
+  261|         .argv = &amp;.{ zig_exe, "build", optimize_arg, "--summary", "all" },
+  262|         .cwd = root_dir,</pre>
+<p><code>sci@f28c8085 src/plugins/runtime_frontends.zig:219-223</code></p>
+<pre>  219| pub fn runtimePolicyDenialForDirectoryImpl(self: *Runtime, dir_path: []const u8) !?[]u8 {
+  220|     if (pluginDevMode(self.allocator) or self.host_authorization.dev_mode) return null;
+  221|     for (self.workspace_plugin_dirs.items) |staged| {
+  222|         if (std.mem.eql(u8, staged, dir_path)) return null;
+  223|     }</pre>
+<p><strong>复现与实测输出</strong></p>
+<p>未实机复现（读代码）。调用链：<code>loadWorkspacePluginsImpl</code> 读项目 <code>sa.mod</code> 的 <code>plugin_requires</code>（第 67-71 行）→ <code>stageWorkspacePluginImpl</code> 中 identity 为绝对路径时原样采用（第 80-83 行）→ <code>installFromPath</code>（第 117 行）→ <code>buildPluginProject</code> 以插件目录为 cwd 运行 <code>zig build</code>（<code>util.zig:259-262</code>，即执行该目录的 build.zig）→ 产物被 dlopen；<code>runtimePolicyDenialForDirectoryImpl</code> 对 <code>workspace_plugin_dirs</code> 中的目录直接 <code>return null</code>（第 221-223 行）。另：<code>sap.json</code> 的 <code>name</code> 被拼进 <code>installed/&lt;name&gt;/current</code> 与 <code>&lt;name&gt;.stamp</code>（<code>runtime_load.zig:93-101</code>）未校验，<code>../</code> 穿越亦属疑似。</p>
+<p><strong>根因</strong></p>
+<p>工作区插件被视为可信：从 manifest 到 <code>zig build</code> 到 dlopen 没有确认步骤，也没有把路径限制在项目根内；结果是 <code>git clone 恶意仓库 &amp;&amp; sa build</code> 即执行任意代码，与“零信任”定位不符。</p>
+<p><strong>修复建议</strong></p>
+<p>第 114-117 行：workspace 插件默认不自动构建，需显式 <code>sa plugin confirm</code> 或带签名的 permissions.lock；第 80-83 行：拒绝绝对路径并在规范化后断言位于项目根内；校验 <code>name</code> 字符集；第 221-223 行不要无条件跳过策略。</p>
+
+<h3 id="sci-09">SCI-09 — dlopen 前的哈希检查失败也放行，目录中所有 <code>*.so</code> 都会加载</h3>
+<table>
+<tr><th>严重度</th><td><strong>Medium</strong></td><th>类别</th><td>底层漏洞 · 插件 / 完整性</td></tr>
+<tr><th>状态</th><td colspan="3">疑似（读代码，未实机复现）</td></tr>
+<tr><th>位置</th><td colspan="3"><code>sci@f28c8085 src/plugins/runtime_frontends.zig:191-208</code><br><code>sci@f28c8085 src/plugins/runtime_load.zig:225-232</code><br><code>sci@f28c8085 src/plugins/runtime_load.zig:138-142</code></td></tr>
+</table>
+<p><strong>问题代码</strong></p>
+<p><code>sci@f28c8085 src/plugins/runtime_frontends.zig:191-208</code></p>
+<pre>  191| pub fn runtimeArtifactHashMismatchImpl(self: *Runtime, lib_path: []const u8) !?[]u8 {
+  192|     const dir_path = std.fs.path.dirname(lib_path) orelse return null;
+  193|     const sap_path = try std.fs.path.join(self.allocator, &amp;.{ dir_path, "sap.json" });
+  194|     defer self.allocator.free(sap_path);
+  195|     if (!fileExistsAbsolute(sap_path)) return null;
+  196| 
+  197|     var manifest = parseSapManifest(self.allocator, sap_path) catch |err| {
+  198|         return try std.fmt.allocPrint(self.allocator, "plugin manifest could not be parsed before load: {s}", .{@errorName(err)});
+  199|     };
+  200|     defer manifest.deinit(self.allocator);
+  201| 
+  202|     const expected = manifest.artifact_sha256 orelse return null;
+  203|     if (!std.mem.eql(u8, std.fs.path.basename(lib_path), std.fs.path.basename(manifest.artifact_rel))) return null;
+  204| 
+  205|     const actual = sha256File(self.allocator, lib_path) catch |err| {
+  206|         return try std.fmt.allocPrint(self.allocator, "plugin artifact sha256 could not be computed before load: {s}", .{@errorName(err)});
+  207|     };
+  208|     if (std.mem.eql(u8, actual[0..], expected[0..])) return null;</pre>
+<p><code>sci@f28c8085 src/plugins/runtime_load.zig:225-232</code></p>
+<pre>  225|     var it = dir.iterate();
+  226|     while (try it.next()) |entry| {
+  227|         if (entry.kind != .file and entry.kind != .sym_link) continue;
+  228|         if (!std.mem.endsWith(u8, entry.name, targetDynamicLibrarySuffix())) continue;
+  229|         const lib_path = try std.fs.path.join(self.allocator, &amp;.{ dir_path, entry.name });
+  230|         defer self.allocator.free(lib_path);
+  231|         try self.loadLibrary(lib_path);
+  232|     }</pre>
+<p><code>sci@f28c8085 src/plugins/runtime_load.zig:138-142</code></p>
+<pre>  138| pub fn loadFromEnvImpl(self: *Runtime) !void {
+  139|     if (sio.getEnvVarOwned(self.allocator, "SA_PLUGINS_PATH")) |path_list| {
+  140|         defer self.allocator.free(path_list);
+  141|         try self.loadPathList(path_list);
+  142|         return;</pre>
+<p><strong>复现与实测输出</strong></p>
+<p>未实机复现（读代码）。第 195 行无 sap.json、第 202 行无 <code>artifact_sha256</code>、第 203 行 basename 不匹配都 <code>return null</code>（= 不报错、继续加载）；第 225-232 行遍历目录，凡以动态库后缀结尾的文件都 <code>loadLibrary</code>；第 139-141 行 <code>SA_PLUGINS_PATH</code> 可指向任意目录；第 233 行 <code>!manifest.requires_sandbox</code> 时也不做策略检查。</p>
+<p><strong>根因</strong></p>
+<p>哈希写在插件自带的 sap.json 里，能替换 .so 的人也能改 sap.json，所以它只能证明完整性、不能证明来源；<code>sha256File</code>（第 205 行）与之后的 <code>DynLib.open</code> 之间还有 TOCTOU 窗口。</p>
+<p><strong>修复建议</strong></p>
+<p>第 195/202/203 行改为 fail-closed（返回错误字符串而非 null）；只加载 permissions.lock（最好带签名）中登记的 artifact 并以 lock 中的哈希校验；先打开 fd、校验后用 <code>/proc/self/fd/N</code> 或 memfd dlopen 以消除 TOCTOU；第 225-232 行只加载登记过的文件名。</p>
+
+<h3 id="sci-10">SCI-10 — Gas 只在 C 后端且需开关时插桩；死循环和无限递归通过 <code>sa check</code></h3>
+<table>
+<tr><th>严重度</th><td><strong>Medium</strong></td><th>类别</th><td>底层漏洞 · Gas 计量 / 资源耗尽</td></tr>
+<tr><th>状态</th><td colspan="3">已确认（2026-12-09 复跑）</td></tr>
+<tr><th>位置</th><td colspan="3"><code>sci@f28c8085 src/emit_c/emit_fn.zig:426-430</code><br><code>sci@f28c8085 src/emit_c/preamble.zig:58-64</code></td></tr>
+</table>
+<p><strong>问题代码</strong></p>
+<p><code>sci@f28c8085 src/emit_c/emit_fn.zig:426-430</code></p>
+<pre>  426|         // Gas is charged per step segment on the C path (entry of each
+  427|         // step); the LLVM build-exe path is untouched.
+  428|         if (c_opt.gas) {
+  429|             try writer.writeAll("  SA_GAS_CHECK(1);\n");
+  430|         }</pre>
+<p><code>sci@f28c8085 src/emit_c/preamble.zig:58-64</code></p>
+<pre>   58|     if (c_opt.gas) {
+   59|         try writer.writeAll(
+   60|             \\#ifndef SA_GAS_LIMIT
+   61|             \\#define SA_GAS_LIMIT 10000ULL
+   62|             \\#endif
+   63|             \\static sa_u64 sa_gas = SA_GAS_LIMIT;
+   64|             \\#define SA_GAS_CHECK(n) do { if (sa_gas &lt; (sa_u64)(n)) sa_trap("out of gas"); sa_gas -= (sa_u64)(n); } while (0)</pre>
+<p><strong>复现与实测输出</strong></p>
+<pre>; t8_loop.sa
+@main() -&gt; i32:
+L_ENTRY:
+    jmp L_LOOP
+L_LOOP:
+    jmp L_LOOP
+$ sa check --json t8_loop.sa
+{"status":"ok","metrics":{"compile_tokens":10,"instruction_count":5,...}}
+; t9_rec.sa: @f(n) { m = add n, 1; r = call @f(m); return r }
+$ sa check --json t9_rec.sa
+{"status":"ok","metrics":{"compile_tokens":22,"instruction_count":11,...}}
+native run of t8: killed by `timeout 5` (rc=124)</pre>
+<p><strong>根因</strong></p>
+<p><code>SA_GAS_CHECK</code> 只由 <code>emit_c</code> 在 <code>c_opt.gas</code> 为真时写出（emit_fn.zig 第 428-429 行，另见第 460/500/510 行；preamble.zig 第 58-64 行定义宏）；第 426-427 行注释明说“LLVM build-exe path is untouched”。<code>src/emit_llvm_llvmc*</code>、<code>src/emit_wasm</code>、<code>src/emit_js</code> 中搜不到 gas 插桩；<code>common/gas.zig</code> 只有静态报告字段 <code>has_unbounded_loop</code>（第 16 行），不拒绝程序。README 宣传的“Gas cap / LLM agent 沙箱物理熔断”在 native/WASM/JS 上不存在。</p>
+<p><strong>修复建议</strong></p>
+<p>在 LLVM/WASM/JS 后端的回边和函数入口统一插 gas 计数（WASM 用全局计数器），并提供“含无界循环即拒绝”的 <code>--require-bounded</code> 模式；否则在文档中写明仅 C 后端支持。</p>
+
+<h3 id="sci-11">SCI-11 — <code>@import</code> 接受绝对路径和 <code>../</code>，被导入文件首行回显在诊断里</h3>
+<table>
+<tr><th>严重度</th><td><strong>Medium</strong></td><th>类别</th><td>底层漏洞 · 编译器输入 / 任意文件读</td></tr>
+<tr><th>状态</th><td colspan="3">已确认（2026-12-09 复跑）</td></tr>
+<tr><th>位置</th><td colspan="3"><code>sci@f28c8085 src/pkg/resolver.zig:422-427</code><br><code>sci@f28c8085 src/pkg/resolver.zig:595-603</code></td></tr>
+</table>
+<p><strong>问题代码</strong></p>
+<p><code>sci@f28c8085 src/pkg/resolver.zig:422-427</code></p>
+<pre>  422| fn validateImportPath(path: []const u8) ResolveError!void {
+  423|     const trimmed = trim(path);
+  424|     if (trimmed.len == 0) return error.InvalidImportPath;
+  425|     if (std.mem.indexOfScalar(u8, trimmed, '\x00') != null) return error.InvalidImportPath;
+  426|     if (std.mem.indexOfScalar(u8, trimmed, '\n') != null or std.mem.indexOfScalar(u8, trimmed, '\r') != null) return error.InvalidImportPath;
+  427| }</pre>
+<p><code>sci@f28c8085 src/pkg/resolver.zig:595-603</code></p>
+<pre>  595|     var current_path = import_path;
+  596|     while (true) {
+  597|         const candidate = if (std.fs.path.isAbsolute(current_path))
+  598|             try allocator.dupe(u8, current_path)
+  599|         else
+  600|             try pathJoin(allocator, &amp;.{ base_dir, current_path });
+  601|         defer allocator.free(candidate);
+  602| 
+  603|         const canonical = sio.cwd().realpathAlloc(allocator, candidate) catch {</pre>
+<p><strong>复现与实测输出</strong></p>
+<pre>$ cat imp/a.sa
+@import "/etc/passwd"
+@main() -&gt; i32:
+L:
+    return 0
+$ sa check --no-incremental imp/a.sa
+=== INVALID SYNTAX: .unknown line kind at line 1: 'root:x:0:0:root:/root:/bin/bash' ===
+error[ForbiddenSyntax]: InvalidSyntax
+
+$ cat imp/b.sa      # @import "../../../../../../../etc/hostname"
+$ sa check --no-incremental imp/b.sa
+=== INVALID SYNTAX: .unknown line kind at line 1: 'debuerreotype' ===</pre>
+<p><strong>根因</strong></p>
+<p><code>resolveImport</code> 在第 973 行调用的 <code>validateImportPath</code>（第 422-427 行）只拒绝空串、NUL 和换行；同文件 <code>validateIdentity</code> 拒绝 <code>/</code>、<code>../</code>（第 435-438 行），但相对导入走的是 <code>resolveRelativeImport</code>，第 597-600 行对绝对路径原样采用、对相对路径与 <code>base_dir</code> 拼接后 <code>realpathAlloc</code>，没有根目录前缀校验。<code>module_resolver/locator.zig:150</code> 的 <code>..</code> 拒绝不在这条路径上。被读入的内容按 SA 源解析，第一处语法错误时把该行原文写入诊断。</p>
+<p><strong>修复建议</strong></p>
+<p>在 <code>validateImportPath</code> 中默认拒绝绝对路径和含 <code>..</code> 的路径；<code>resolveRelativeImport</code> 第 603 行 <code>realpathAlloc</code> 之后断言结果位于项目根、<code>sa_std</code> 或已登记包目录之内；诊断中不回显项目外文件的原文。在 daemon、CI 或在线 playground 编译不可信 .sa 时，这一项等同于读取服务器文件。</p>
+
+<h3 id="sci-12">SCI-12 — 顶层畸形行 <code>@a b = c</code> 等使 <code>sa check</code> 段错误</h3>
+<table>
+<tr><th>严重度</th><td><strong>Medium</strong></td><th>类别</th><td>底层漏洞 · 崩溃 / DoS</td></tr>
+<tr><th>状态</th><td colspan="3">已确认（复跑；崩溃点经 addr2line 定位）</td></tr>
+<tr><th>位置</th><td colspan="3"><code>sci@f28c8085 src/verifier/verify_body_arms_assign_branch.zig:36-45</code><br><code>sci@f28c8085 src/verifier/verify_body.zig:764-766</code></td></tr>
+</table>
+<p><strong>问题代码</strong></p>
+<p><code>sci@f28c8085 src/verifier/verify_body_arms_assign_branch.zig:36-45</code></p>
+<pre>   36| pub fn armAssign(vb: *VerifyBodyCtx, item: inst.Instruction, classified: classifier.ClassifiedLine) !?VerifyBodyResult {
+   37|     const dst_id = item.operands[0].reg;
+   38|     const source_is_ephemeral = switch (item.operands[1]) {
+   39|         .imm_i64, .imm_u64, .imm_int, .imm_float =&gt; true,
+   40|         // VERIFIER-BFULL (G4b): an untracked source (op result, raw
+   41|         // cast) is a scalar temporary: the copy inherits scalar status
+   42|         // instead of becoming a fresh owned register that would 1012
+   43|         // at function exit unless explicitly released.
+   44|         .reg =&gt; |src| (vb.flags[@intCast(src)] &amp; regFlagEphemeralScalar) != 0 or
+   45|             (vb.state[@intCast(src)] &amp; maskOf(.untracked)) != 0,</pre>
+<p><code>sci@f28c8085 src/verifier/verify_body.zig:764-766</code></p>
+<pre>  764|         .assign =&gt; {
+  765|             if (try armAssign(vb, item, classified)) |r| return r;
+  766|         },</pre>
+<p><strong>复现与实测输出</strong></p>
+<pre>$ printf '@a b M = utf8:"a"\n' &gt; m.sa; sa check --no-incremental m.sa      -&gt; Segmentation fault, rc=139
+$ printf '@const \377A = utf8:"x"\n' &gt; m2.sa; sa check --no-incremental m2.sa -&gt; rc=139
+$ printf '@cons t M = "a"\n' &gt; m3.sa; sa check m3.sa                       -&gt; rc=139
+$ printf '@cons t M = 1\n' &gt; m4.sa; sa check m4.sa                         -&gt; rc=1 (normal error)
+
+# SIGSEGV handler via LD_PRELOAD, then addr2line on the debug-info binary:
+SEGV pc=1174880 lr=117dbe4 addr=0x2
+$ addr2line -f -i -e zig-out/bin/sa 0x1174880 0x117dbe4
+verifier.verify_body_arms_assign_branch.armAssign
+  src/verifier/verify_body_arms_assign_branch.zig:44
+verifier.verify_body.verifyBodyStep
+  src/verifier/verify_body.zig:765</pre>
+<p>变异 fuzz 1000 次、2 个种子都出现过 SIGSEGV（原始样本 <code>fuzz/crash_1_125.sa</code>、<code>fuzz/crash_2_432.sa</code>）。</p>
+<p><strong>根因</strong></p>
+<p>崩溃点在 <code>armAssign</code> 第 44 行 <code>vb.flags[@intCast(src)]</code>，访问地址 0x2。推断：形如“未知 <code>@</code> 指令 + <code>=</code> + 标识符/字符串值”的顶层行被分类为 <code>.assign</code>（<code>verify_body.zig:765</code>），但它不在任何函数体内，<code>vb.flags</code>/<code>vb.state</code> 尚未按寄存器数分配，ReleaseFast 构建没有边界检查，于是越界读。分类细节为推断，崩溃行已由 addr2line 确认。</p>
+<p><strong>修复建议</strong></p>
+<p>分类器对函数体外的 <code>.assign</code> 行直接报 <code>ForbiddenSyntax</code>；<code>armAssign</code> 第 44-45 行在索引前断言 <code>src &lt; vb.flags.len</code>；用 ReleaseSafe 构建跑 <code>fuzz.py</code> 样本并接入 CI。daemon 模式下一次段错误会打掉整个服务，所以这也是 DoS。</p>
+
+<h3 id="sci-13">SCI-13 — JS 后端把 64 位立即数写成 JS Number，丢失精度</h3>
+<table>
+<tr><th>严重度</th><td><strong>Medium</strong></td><th>类别</th><td>底层漏洞 · 后端语义不一致（静默算错）</td></tr>
+<tr><th>状态</th><td colspan="3">已确认（2026-12-09 复跑）</td></tr>
+<tr><th>位置</th><td colspan="3"><code>sci@f28c8085 src/emit_js/instr.zig:80-84</code><br><code>sci@f28c8085 src/emit_js/instr.zig:101-108</code></td></tr>
+</table>
+<p><strong>问题代码</strong></p>
+<p><code>sci@f28c8085 src/emit_js/instr.zig:80-84</code></p>
+<pre>   80|         .imm_int =&gt; |v| try writer.print("{d}", .{v}),
+   81|         // 64-bit immediates materialize as BigInt literals so the runtime
+   82|         // typeof-dispatch (number = 32-bit/float, bigint = 64-bit) stays
+   83|         // exact across the full u64 range. Plain digits would silently lose
+   84|         // precision above 2^53 and wrap 64-bit arithmetic at 32 bits.</pre>
+<p><code>sci@f28c8085 src/emit_js/instr.zig:101-108</code></p>
+<pre>  101|         .imm_i64 =&gt; |v| if (v &gt;= 0 and v &lt;= std.math.maxInt(i32))
+  102|             try writer.print("{d}", .{v})
+  103|         else
+  104|             try writer.print("{d}n", .{v}),
+  105|         .imm_u64 =&gt; |v| if (v &lt;= std.math.maxInt(u32))
+  106|             try writer.print("{d}", .{v})
+  107|         else
+  108|             try writer.print("{d}n", .{v}),</pre>
+<p><strong>复现与实测输出</strong></p>
+<pre>; j1.sa
+a = alloc 8
+store a+0, 4702111234474983745 as u64     ; 0x4141414141414141
+call @sa_print_bytes(&amp;a, 8)
+
+native:  $ ./j1.exe | od -An -tx1   -&gt;  41 41 41 41 41 41 41 41
+JS:      $ sa build-js j1.sa -o j1.mjs &amp;&amp; node j1.mjs | od -An -tx1
+                                     -&gt;  00 40 41 41 41 41 41 41
+generated JS: __sa_store_i64(r0, 4702111234474983745)</pre>
+<p><strong>根因</strong></p>
+<p>生成代码里的立即数是不带 <code>n</code> 后缀的十进制数字。<code>resolveValueToJs</code> 的 <code>.imm_i64</code>/<code>.imm_u64</code> 分支（第 101-108 行）在超出 32 位时会输出 <code>…n</code> BigInt，但 <code>.imm_int</code> 分支（第 80 行）无条件 <code>print("{d}")</code>；观察到的无后缀输出与 <code>.imm_int</code> 分支一致（这一对应关系由输出推断）。JS Number 在 2^53 以上舍入，0x4141414141414141 变成 0x4141414141414000。</p>
+<p><strong>修复建议</strong></p>
+<p>第 80 行改为与第 101-108 行一致：超出 ±2^31（或至少 2^53）时输出 <code>{d}n</code>；补一组 i64 边界值的跨后端差分测试（native/WASM/JS/C）。</p>
+
+<h3 id="sci-15">SCI-15 — TrapReport 自引用切片被按值拷贝，<code>suggested_alternatives</code> 输出悬垂内存</h3>
+<table>
+<tr><th>严重度</th><td><strong>Low</strong></td><th>类别</th><td>底层漏洞 · 编译器内存安全 / 信息泄露</td></tr>
+<tr><th>状态</th><td colspan="3">已确认（复跑，<code>sa check</code> 文本输出中的 JSON 诊断）</td></tr>
+<tr><th>位置</th><td colspan="3"><code>sci@f28c8085 src/common/trap.zig:104-106</code><br><code>sci@f28c8085 src/common/trap.zig:359-365</code><br><code>sci@f28c8085 src/cli/trap_errors.zig:605-614</code></td></tr>
+</table>
+<p><strong>问题代码</strong></p>
+<p><code>sci@f28c8085 src/common/trap.zig:104-106</code></p>
+<pre>  104|     repair_alternatives_buf: [3][64]u8 = std.mem.zeroes([3][64]u8),
+  105|     repair_alternatives: [3]?[]const u8 = .{ null, null, null },
+  106|     repair_alternatives_len: u8 = 0,</pre>
+<p><code>sci@f28c8085 src/common/trap.zig:359-365</code></p>
+<pre>  359| fn writeAlternativesJson(writer: anytype, report: TrapReport) !void {
+  360|     try writer.writeByte('[');
+  361|     for (report.repair_alternatives[0..report.repair_alternatives_len], 0..) |alt, idx| {
+  362|         if (idx != 0) try writer.writeByte(',');
+  363|         try writeMaybeString(writer, alt);
+  364|     }
+  365|     try writer.writeByte(']');</pre>
+<p><code>sci@f28c8085 src/cli/trap_errors.zig:605-614</code></p>
+<pre>  605| pub fn setRepairAlternatives(report: *trap.TrapReport, alternatives: []const []const u8) void {
+  606|     const limit = @min(report.repair_alternatives.len, alternatives.len);
+  607|     report.repair_alternatives_len = @intCast(limit);
+  608|     for (0..limit) |idx| {
+  609|         report.repair_alternatives[idx] = null;
+  610|         report.repair_alternatives_buf[idx] = std.mem.zeroes([64]u8);
+  611|         copyTextBuf(&amp;report.repair_alternatives_buf[idx], alternatives[idx]);
+  612|         const end = std.mem.indexOfScalar(u8, report.repair_alternatives_buf[idx][0..], 0) orelse alternatives[idx].len;
+  613|         report.repair_alternatives[idx] = report.repair_alternatives_buf[idx][0..end];
+  614|     }</pre>
+<p><strong>复现与实测输出</strong></p>
+<pre># g_straight_8000.sa with a stray top-level line appended: "; nonce 1519413935"
+$ sa check --no-incremental ... g_straight_8000.sa
+{"trap":"ForbiddenSyntax","trap_code":1001,...,"line":16006,...,
+ "repair":{"action":"rewrite",...,
+  "suggested_alternatives":["\u0000\u0000\u0000","\u0000\u0000\u0000\u0000\ufffd","\u0000\u0000\u0000"]},...}
+
+# same trap class on imp/a.sa prints the intended values:
+"suggested_alternatives":["jmp","label","ptr"]</pre>
+<p><strong>根因</strong></p>
+<p><code>setRepairAlternatives</code>（trap_errors.zig 第 611-613 行）把文本拷进结构体内的 <code>repair_alternatives_buf</code>，再让 <code>repair_alternatives[idx]</code> 切片指向该缓冲区；<code>writeAlternativesJson</code>（trap.zig 第 359 行）及其他路径按值接收 <code>TrapReport</code>，副本中的切片仍指向原结构体（可能已出栈）的缓冲区，于是读到 NUL 和乱码。</p>
+<p><strong>修复建议</strong></p>
+<p>不要用自引用切片：第 105 行改存“长度”，序列化时从当前结构体的 <code>repair_alternatives_buf</code> 取；或第 359 行等处一律改为 <code>*const TrapReport</code> 按指针传递。</p>
+
+<h3 id="sci-16">SCI-16 — 源码哈希与远程插件压缩包哈希均为可选，缺省即不校验（TOFU）</h3>
+<table>
+<tr><th>严重度</th><td><strong>Low</strong></td><th>类别</th><td>底层漏洞 · pkg 完整性</td></tr>
+<tr><th>状态</th><td colspan="3">疑似（读代码，未实机复现）</td></tr>
+<tr><th>位置</th><td colspan="3"><code>sci@f28c8085 src/pkg/fetch.zig:156-159</code><br><code>sci@f28c8085 src/plugins/fetch.zig:298-300</code><br><code>sci@f28c8085 src/cli/package.zig:437-441</code></td></tr>
+</table>
+<p><strong>问题代码</strong></p>
+<p><code>sci@f28c8085 src/pkg/fetch.zig:156-159</code></p>
+<pre>  156| fn validateExpectedSourceHash(expected: ?[32]u8, actual: [32]u8) !void {
+  157|     const wanted = expected orelse return;
+  158|     if (!std.mem.eql(u8, wanted[0..], actual[0..])) return error.UpstreamShaMismatch;
+  159| }</pre>
+<p><code>sci@f28c8085 src/plugins/fetch.zig:298-300</code></p>
+<pre>  298|     if (spec.archive_sha256) |expected| {
+  299|         const actual = try sha256File(allocator, archive_path);
+  300|         if (!std.mem.eql(u8, actual[0..], expected[0..])) {</pre>
+<p><code>sci@f28c8085 src/cli/package.zig:437-441</code></p>
+<pre>  437|     for (manifest_file.plugin_requires) |entry| {
+  438|         _ = entry.abi;
+  439|         _ = entry.ref;
+  440|         const code = try plugins.installFromPath(allocator, entry.identity, stdout, .{});
+  441|         if (code != 0) return code;</pre>
+<p><strong>复现与实测输出</strong></p>
+<p>未实机复现（读代码）：<code>validateExpectedSourceHash</code> 第 157 行 <code>expected orelse return</code>；远程插件第 298 行仅在 <code>archive_sha256</code> 非 null 时校验；<code>installManifestPlugins</code> 第 438-439 行丢弃 <code>entry.abi</code>、<code>entry.ref</code>。</p>
+<p><strong>根因</strong></p>
+<p>哈希锁定是可选项，缺失时静默信任首次获取的内容。</p>
+<p><strong>修复建议</strong></p>
+<p>非交互、CI、<code>--offline</code> 模式下，第 157 行缺少锁定哈希时报错；远程插件要求 <code>sha256:</code>；第 438-439 行实际使用 ref 与 abi。</p>
+
+<h3 id="sci-17">SCI-17 — 固定路径 <code>/tmp/sa-daemon.sock</code>，先删、再 listen、最后 chmod</h3>
+<table>
+<tr><th>严重度</th><td><strong>Low</strong></td><th>类别</th><td>底层漏洞 · daemon 套接字</td></tr>
+<tr><th>状态</th><td colspan="3">疑似（读代码，未实机复现）</td></tr>
+<tr><th>位置</th><td colspan="3"><code>sci@f28c8085 src/cli/daemon.zig:254</code><br><code>sci@f28c8085 src/cli/daemon.zig:269-279</code></td></tr>
+</table>
+<p><strong>问题代码</strong></p>
+<p><code>sci@f28c8085 src/cli/daemon.zig:254</code></p>
+<pre>  254|     var socket_path: []const u8 = "/tmp/sa-daemon.sock";</pre>
+<p><code>sci@f28c8085 src/cli/daemon.zig:269-279</code></p>
+<pre>  269|     sio.cwd().deleteFile(socket_path) catch {};
+  270|     const ua = try std.Io.net.UnixAddress.init(socket_path);
+  271|     var server = ua.listen(sio.io(), .{}) catch |err| {
+  272|         try stderr.print("daemon: failed to listen on {s}: {s}\n", .{ socket_path, @errorName(err) });
+  273|         return 1;
+  274|     };
+  275|     defer server.deinit(sio.io());
+  276|     if (!restrictDaemonSocket(socket_path)) {
+  277|         try stderr.print("daemon: failed to restrict socket permissions for {s}\n", .{socket_path});
+  278|         return 1;
+  279|     }</pre>
+<p><strong>复现与实测输出</strong></p>
+<p>未实机复现（读代码）。第 269 行删除旧文件，第 271 行 listen，第 276 行 <code>restrictDaemonSocket</code> 才收紧权限。</p>
+<p><strong>根因</strong></p>
+<p>chmod 之前同机其他用户可按 umask 允许的权限连上；共享 /tmp 中其他用户可抢先占用该路径，造成 DoS 或让客户端连到假 daemon。</p>
+<p><strong>修复建议</strong></p>
+<p>第 254 行默认路径改到 <code>$XDG_RUNTIME_DIR</code> 或 <code>~/.sa/</code> 下的 0700 目录；第 271 行 listen 前 <code>umask(0077)</code>；客户端用 <code>SO_PEERCRED</code> 校验对端 uid。</p>
+
+<h3 id="sci-18">SCI-18 — 含 <code>://</code> 的 identity 原样交给 git，未限制协议</h3>
+<table>
+<tr><th>严重度</th><td><strong>Low</strong></td><th>类别</th><td>底层漏洞 · pkg / git 协议</td></tr>
+<tr><th>状态</th><td colspan="3">疑似（读代码，未实机复现）</td></tr>
+<tr><th>位置</th><td colspan="3"><code>sci@f28c8085 src/pkg/fetch.zig:97-102</code><br><code>sci@f28c8085 src/pkg/fetch.zig:260-266</code><br><code>sci@f28c8085 src/pkg/fetch.zig:268-275</code></td></tr>
+</table>
+<p><strong>问题代码</strong></p>
+<p><code>sci@f28c8085 src/pkg/fetch.zig:97-102</code></p>
+<pre>   97| fn remoteUrlFromIdentity(allocator: std.mem.Allocator, identity: []const u8) ![]u8 {
+   98|     if (std.mem.containsAtLeast(u8, identity, 1, "://") or looksLikeRemote(identity)) {
+   99|         return allocator.dupe(u8, identity);
+  100|     }
+  101|     return try std.fmt.allocPrint(allocator, "https://{s}.git", .{identity});
+  102| }</pre>
+<p><code>sci@f28c8085 src/pkg/fetch.zig:260-266</code></p>
+<pre>  260|     try argv.appendSlice(&amp;.{ "git", "clone", "--depth", "1" });
+  261|     if (!std.mem.eql(u8, ref, "HEAD")) {
+  262|         try argv.appendSlice(&amp;.{ "--branch", ref, "--single-branch" });
+  263|     }
+  264|     try argv.append("--");
+  265|     try argv.append(remote_url);
+  266|     try argv.append(target_root);</pre>
+<p><code>sci@f28c8085 src/pkg/fetch.zig:268-275</code></p>
+<pre>  268|     var env_map = sio.EnvMap.init(allocator);
+  269|     defer env_map.deinit();
+  270|     try inheritEnvIfPresent(allocator, &amp;env_map, "PATH");
+  271|     try inheritEnvIfPresent(allocator, &amp;env_map, "HOME");
+  272|     try inheritEnvIfPresent(allocator, &amp;env_map, "USERPROFILE");
+  273|     try inheritEnvIfPresent(allocator, &amp;env_map, "SSL_CERT_FILE");
+  274|     try inheritEnvIfPresent(allocator, &amp;env_map, "SSL_CERT_DIR");
+  275|     try env_map.put("GIT_TERMINAL_PROMPT", "0");</pre>
+<p><strong>复现与实测输出</strong></p>
+<p>未实机复现（读代码）。已有 <code>--</code>（第 264 行）并拒绝前导 <code>-</code>，这点正确；但第 98-99 行含 <code>://</code> 或 <code>user@host:</code> 形式的 identity 原样作为 remote；第 268-275 行构造的环境未设 <code>GIT_ALLOW_PROTOCOL</code>/<code>GIT_PROTOCOL_FROM_USER=0</code>，只靠 git 默认配置拦 <code>ext::</code>、<code>file://</code>。</p>
+<p><strong>根因</strong></p>
+<p>协议白名单缺失。</p>
+<p><strong>修复建议</strong></p>
+<p>在第 275 行附近加入 <code>env_map.put("GIT_ALLOW_PROTOCOL", "https:ssh")</code>，并在第 98 行对 URL 方案做白名单。</p>
+
+<h2>3. B 部分：性能问题</h2>
+
+<h3 id="sci-14">SCI-14 — Referee 对单函数规模呈二次复杂度</h3>
+<table>
+<tr><th>严重度</th><td><strong>Medium</strong></td><th>类别</th><td>性能问题 · 性能 / O(n²)</td></tr>
+<tr><th>状态</th><td colspan="3">已确认（2026-12-09 复跑计时）</td></tr>
+<tr><th>位置</th><td colspan="3"><code>sci@f28c8085 src/verifier/const_trap.zig:352</code><br><code>sci@f28c8085 src/verifier/const_trap.zig:366-373</code></td></tr>
+</table>
+<p><strong>问题代码</strong></p>
+<p><code>sci@f28c8085 src/verifier/const_trap.zig:352</code></p>
+<pre>  352| pub fn captureLabelSnapshot(</pre>
+<p><code>sci@f28c8085 src/verifier/const_trap.zig:366-373</code></p>
+<pre>  366| ) !LabelSnapshot {
+  367|     var changes = std.array_list.Managed(LabelStateChange).init(allocator);
+  368|     errdefer changes.deinit();
+  369| 
+  370|     for (state, 0..) |mask, idx| {
+  371|         const origin = origins[idx];
+  372|         const lock = locks[idx];
+  373|         const flag = flags[idx];</pre>
+<p><strong>复现与实测输出</strong></p>
+<p>命令：<code>sa check --no-incremental --fn-size-error 100000000 --fn-size-warn 99999999 --fn-size-info 99999998 &lt;file&gt;</code>（<code>gen.py</code> 生成；每个文件末尾追加一个唯一的空函数以避开 verdict 缓存——实测 <code>--no-incremental</code> 下仍会命中缓存）。时间为墙钟，RSS 为子进程峰值：</p>
+<table>
+<tr><th>形状（gen.py）</th><th>n</th><th>指令数</th><th>时间</th><th>峰值 RSS</th><th>n 翻倍时的倍率</th></tr>
+<tr><td>直线代码 <code>g_straight</code></td><td>8k / 16k / 32k / 64k</td><td>≈2n</td><td>0.19 / 0.60 / 2.40 / 9.03 s</td><td>64 / 82 / 119 / 192 MB</td><td>×3.2 / ×4.0 / ×3.8</td></tr>
+<tr><td>n 寄存器 × n 标签 <code>g_mix</code></td><td>2k / 4k / 8k</td><td>—</td><td>0.39 / 1.12 / 3.64 s</td><td>55 / 64 / 82 MB</td><td>×2.9 / ×3.3</td></tr>
+<tr><td>n 个小函数 <code>g_funcs</code></td><td>16k / 32k</td><td>—</td><td>0.22 / 0.45 s</td><td>108 / 172 MB</td><td>×2.0（线性）</td></tr>
+</table>
+<p>首次审计的数字（直线 4k/16k/32k/64k：0.04/0.76/2.74/10.86 s；mix 2k/4k/8k：0.31/1.03/3.30 s）与复跑一致。默认 <code>--fn-size-error 10000</code> 会拒绝单个超大函数，但 bc2sa、sla 等生成器产出的大函数容易碰到上限。</p>
+<p><strong>根因</strong></p>
+<p>n 翻倍时间约 ×3.2–4，是 O(n²)，与 README 的“O(N) 线性扫描 + O(1) 位掩码”不符。可确认的一处：<code>captureLabelSnapshot</code> 第 370 行对整个 <code>state</code> 数组（长度 = 函数寄存器总数）逐项遍历，且同时拷贝十余个等长数组（参数见第 352-365 行），每个标签一次，即 O(寄存器 × 标签)；<code>restoreLabelSnapshot</code>（第 402 行）对称。直线代码没有标签，其二次项疑似来自每条指令或 return 时对整表的扫描（未逐一定位）。</p>
+<p><strong>修复建议</strong></p>
+<p>第 370 行起改为只记录该标签处实际活跃的寄存器（稀疏快照或写时复制）；寄存器 id 按函数重新编号，使状态数组按函数而非全局寄存器数分配；return 时的泄漏扫描改为维护活跃集合。内存方面：64k 直线代码峰值约 192 MB（首次审计约 100 MB），增量 verdict 缓存能正确感知被 import 文件的修改。</p>
+
+<h2>4. 未覆盖或未完成</h2>
+
+<ul>
+<li><strong>bc2sa</strong>（LLVM bitcode 导入器）未审计。其输出经同一个 Referee，因此 SCI-01～06 对它同样成立（可构造会降级为 <code>inttoptr</code> 或动态 GEP 的 C 代码）。</li>
+<li>sla 前端不在本页范围（见“sla 编译器”页）。</li>
+<li>SCI-07 能否仅通过 manifest 触发：<code>sa.mod</code> 格式未试通，<code>sa install -g</code> 返回 InvalidFormat，暂记疑似。</li>
+<li>跨后端只抽查了 native（LLVM）、WASM（node WASI）和 JS；C 后端（<code>build-c</code>）未跑对比。</li>
+<li><code>sa run</code>（解释器路径）未深入；观察到它对 t1/t3 报 <code>InvalidAddress</code>，与 AOT 后端不一致（与 SCI-03/04 同源）。</li>
+<li>复现文件（<code>t*.sa</code>、<code>imp/</code>、<code>pkgt/</code>、<code>fuzz/</code>、<code>gen.py</code> 等）保存在审计工作区，未放入本仓库。</li>
+</ul>
+
+<div class="lang-switch" style="margin:16px 0 8px;font-size:13px;"><a href="../../../content/26_security_audit/02_sci_compiler.html">English version</a></div>
+<footer class="copyright">© 2026 layola13 · SA / SLA 帮助文档 · 转载请注明出处<br>SA 编译器（<a href="https://github.com/layola13/sci">sci</a>）为 Apache License 2.0 授权发布，版权归 NOTICE 所列作者所有；本文档提及的各插件与上游组件遵循各自原始许可证。</footer>
+</body>
+</html>
