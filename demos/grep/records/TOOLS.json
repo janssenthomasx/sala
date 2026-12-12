@@ -1,0 +1,73 @@
+{
+  "versions": {
+    "go": "1.24.13",
+    "node": "24.22.3",
+    "tsc": "6.0.3",
+    "gnu": "3.11",
+    "rg": "15.2.0"
+  },
+  "sha256": {
+    "go-1.24.13": "84a0e87421e4cc48036b48ee32374de17479b7f8592822dcc57c93aa3ff337a7",
+    "sa-20e6e650": "f823e67728291204a99b4ca436575c8c345cbc346e97d2ffe7fa555b4b3fee83",
+    "bridge-06b63f21": "b24b34ad1df73222e137b60f263ff8b122de00734cd9ff973bed4f20a0b535fa",
+    "gosla-2356bebc": "09fe3218360fb53b103a8f6a74d8eea2cceb5ef72c006d1ec4ad084a337dd496",
+    "gosla-9c5fb800": "d76295782ca9cc6946f6561c86957dcf7c123a422a8114f40f39b6cdc1961960",
+    "tsa-original": "7e315b41b5f73af25f6e321a033ea60bbb604c7cd3185c3aff890d98d27a3e72",
+    "golang-original": "35fb4fce3943277a487d2e12869bbc084e65620ca76c32186ac9381a38fa1985",
+    "ts-emitted-sa": "113d682dc5f8319f72df9bcb20caf4a0294807523ba6f6cddfcc9e4037afb701",
+    "ts-translator": "96a0a2ab408c7e419269713ed7796d0aa614da55b127d97cde136a42fd6df633",
+    "sala-verify-fb058a32": "bab22ba95e8ddf3dc6133e541e51c927b033147d61869af1d151c78dde2d6686"
+  },
+  "stages": {
+    "asm-c": {
+      "rc": 0,
+      "stdout": "",
+      "stderr": ""
+    },
+    "ts-strict": {
+      "rc": 0,
+      "stdout": "",
+      "stderr": ""
+    },
+    "ts-emit": {
+      "rc": 0,
+      "stdout": "",
+      "stderr": ""
+    },
+    "ts-check": {
+      "rc": 0,
+      "stdout": "check ok: instructions=14731 compile_tokens=29857 verdict_cache=miss\n",
+      "stderr": "fn-size-guard: warning: function 'f_sagrep_main' has 3156 instructions (limit 3000; effective thresholds info=2000/warn=3000/error=10000); split the function into smaller units, or replace mechanical repetition with a loop or a shared helper\n"
+    },
+    "ts-build": {
+      "rc": 0,
+      "stdout": "",
+      "stderr": "fn-size-guard: warning: function 'f_sagrep_main' has 3156 instructions (limit 3000; effective thresholds info=2000/warn=3000/error=10000); split the function into smaller units, or replace mechanical repetition with a loop or a shared helper\n"
+    },
+    "go-build": {
+      "rc": 0,
+      "stdout": "",
+      "stderr": ""
+    },
+    "build-gosla-official": {
+      "rc": 0,
+      "stdout": "",
+      "stderr": ""
+    },
+    "build-gosla-fork": {
+      "rc": 0,
+      "stdout": "",
+      "stderr": ""
+    },
+    "golang-gosla-official": {
+      "rc": 1,
+      "stdout": "",
+      "stderr": "main.go:80:6: gosla: interface/any: no dynamic-value surface in sla_std yet (frontend does not rebuild dynamic-value lowering; see LANG-CANDIDATE-SLA-STD-DYN)\n"
+    },
+    "golang-gosla-fork": {
+      "rc": 1,
+      "stdout": "",
+      "stderr": "main.go:80:6: gosla: interface/any: no dynamic-value surface in sla_std yet (frontend does not rebuild dynamic-value lowering; see LANG-CANDIDATE-SLA-STD-DYN)\n"
+    }
+  }
+}

@@ -1,0 +1,471 @@
+{
+  "artifacts": [
+    {
+      "blob": "137c973065ff1ced6a3ae9e99ef077ac784b53cd",
+      "category": "source",
+      "lane": "asm",
+      "origin_relative_path": "platform.c",
+      "relative_path": "asm/platform.c",
+      "sha256": "953ee21722c4be7004c2434289de0f1b1a48e8f096b727eb02053164e5068b6c"
+    },
+    {
+      "blob": "ba1c48d3de228e536bd46190be7f0a25d8388b62",
+      "category": "source",
+      "lane": "asm",
+      "origin_relative_path": "platform.sai",
+      "relative_path": "asm/platform.sai",
+      "sha256": "78926d6497a28ede56459a87ba4dfe452994a019bf70fb107b3a5f7f264339c4"
+    },
+    {
+      "blob": "ed51922aed62f085dbe733e7c3922413ea723d09",
+      "category": "source",
+      "lane": "asm",
+      "origin_relative_path": "sagrep.sa",
+      "relative_path": "asm/sagrep.sa",
+      "sha256": "60c2ee6f9e2a171feed5ad7a55681c64eb184ca5a4408ee6be7b57a62040823e"
+    },
+    {
+      "blob": "b4b4eb7616a6f8b57bb0e8411d8f608c2783f77f",
+      "category": "source",
+      "lane": "asm",
+      "origin_relative_path": "sagrep.sla",
+      "relative_path": "asm/sagrep.sla",
+      "sha256": "71da35a9c95cd5984e4ab163b49bb424bad6d45afa1bf0e988ffdba2977aa0e6"
+    },
+    {
+      "blob": "34744391d944db1e17581eb2ce3082b351813963",
+      "category": "historical",
+      "lane": "asm",
+      "origin_relative_path": "build-asm.log",
+      "relative_path": "asm/historical/build-asm.log",
+      "sha256": "55c098a3d6adb34b3063cc1c35385cf3a210a60806e3d72600eb2c44e0d6635f"
+    },
+    {
+      "blob": "653ee33065cf292732793b371423dbe9aa2ab147",
+      "category": "historical",
+      "lane": "asm",
+      "origin_relative_path": "verify-bench15.log",
+      "relative_path": "asm/historical/verify-bench15.log",
+      "sha256": "5e1b7def33b9b9b2ae0fe879548bd8462d3d741eb35905cd2b1d17ab11e2d8e2"
+    },
+    {
+      "blob": "a067203b01396cb3c8311fb3e756851cb016bc1a",
+      "category": "historical",
+      "lane": "asm",
+      "origin_relative_path": "verify-check.log",
+      "relative_path": "asm/historical/verify-check.log",
+      "sha256": "c67942ab23d26d65147a13c55c11d698c317bce14886d8d23627a63202dec952"
+    },
+    {
+      "blob": "654abdf5d84e1be1df0d70b8a9572e061f428cac",
+      "category": "source",
+      "lane": "tsa",
+      "origin_relative_path": "sagrep.ts",
+      "relative_path": "tsa/sagrep.ts",
+      "sha256": "122abd3a9ba237caedca26d6e00f9eb3fb798ca45f1a3e8b893ec82462d8c453"
+    },
+    {
+      "blob": "f1363647cb2c8348a74c126b709b9d2fe542d986",
+      "category": "historical",
+      "lane": "tsa",
+      "origin_relative_path": "bench15f.log",
+      "relative_path": "tsa/historical/bench15f.log",
+      "sha256": "e4d74933e001179598fdf62989c0907998c48fe3e258bfbe79beeebd36c3f306"
+    },
+    {
+      "blob": "7eaf1260ad9ded8f189a0bfeb8a8046ac2fa0e7a",
+      "category": "source",
+      "lane": "psa",
+      "origin_relative_path": "work/sagrep.psa",
+      "relative_path": "psa/work/sagrep.psa",
+      "sha256": "e758594a14f9ad7a98e0b751bc4a64ceeaea4d3895c4d64cb30882907c354676"
+    },
+    {
+      "blob": "b5ee7257929600ee7e5296dab2909f8ef8b1920d",
+      "category": "historical",
+      "lane": "psa",
+      "origin_relative_path": "bench49215/bench49215b.log",
+      "relative_path": "psa/historical/bench49215/bench49215b.log",
+      "sha256": "d7aced57bcb8218e87a969c8bc4ec4eb81c67ba0c387b7f2eaa9e654ff26e952"
+    },
+    {
+      "blob": "95422d49aa63fa9ab0b46d4a69e4afa268898a2f",
+      "category": "historical",
+      "lane": "psa",
+      "origin_relative_path": "work/verify49151/a.txt",
+      "relative_path": "psa/historical/work/verify49151/a.txt",
+      "sha256": "8ec355a5dc59efe56e98a06aaf654845d9fada478c2ddcbfeb95a4b3c2248309"
+    },
+    {
+      "blob": "40a635d97a619a8007b998bdbef6f623c3a5f637",
+      "category": "historical",
+      "lane": "psa",
+      "origin_relative_path": "work/verify49151/b.txt",
+      "relative_path": "psa/historical/work/verify49151/b.txt",
+      "sha256": "1db0cd80787f20169ff7e1a6134b363a5368055c4a2d6832028f8e160efde1ac"
+    },
+    {
+      "blob": "35c250a2b5fb794c67112eb3f05345a3b6de1e29",
+      "category": "historical",
+      "lane": "psa",
+      "origin_relative_path": "work/verify49151/err.gnu",
+      "relative_path": "psa/historical/work/verify49151/err.gnu",
+      "sha256": "06d8cfd93ac105d93ee363599d9beca9b9395d72f26cd3ca1620447f894e7b2b"
+    },
+    {
+      "blob": "b911cee74956d41cb3d4578da09b9727ec8b20e2",
+      "category": "historical",
+      "lane": "psa",
+      "origin_relative_path": "work/verify49151/err.sag",
+      "relative_path": "psa/historical/work/verify49151/err.sag",
+      "sha256": "77979bb4df16a855127d1aa407152b4468928953d6221a874bff8d87955135d3"
+    },
+    {
+      "blob": "1ef3a8c0ab2c07b43fba2bc9e81c9ba17b05f8eb",
+      "category": "historical",
+      "lane": "psa",
+      "origin_relative_path": "work/verify49151/out.gnu",
+      "relative_path": "psa/historical/work/verify49151/out.gnu",
+      "sha256": "0dc620fd20018d460b34d763f94d61b38f0fc3e92481371f11eff7b3f0357f6e"
+    },
+    {
+      "blob": "e69de29bb2d1d6434b8b29ae775ad8c2e48c5391",
+      "category": "historical",
+      "lane": "psa",
+      "origin_relative_path": "work/verify49151/out.sag",
+      "relative_path": "psa/historical/work/verify49151/out.sag",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "blob": "3aecdd5a38390f6786fb609db75279c5ac3e1bf5",
+      "category": "source",
+      "lane": "esa",
+      "origin_relative_path": "core2.esa",
+      "relative_path": "esa/core2.esa",
+      "sha256": "3f46616104bd66049727068d03f7bafcb6ecb4a3c285660bd89f0b85ca11c775"
+    },
+    {
+      "blob": "17484f3bed49e721a3fb074eb5cb3387b73e1874",
+      "category": "historical",
+      "lane": "esa",
+      "origin_relative_path": "RESULT.md",
+      "relative_path": "esa/historical/RESULT.md",
+      "sha256": "9d0d88d730008779798482ccd0069a068288bd378c29d87061a67b2b4943b39b"
+    },
+    {
+      "blob": "b72ce5eaa580bce913365055dd3d8eb3c7ae1a9a",
+      "category": "source",
+      "lane": "rsa",
+      "origin_relative_path": "sagrep.rsa",
+      "relative_path": "rsa/sagrep.rsa",
+      "sha256": "5677b5cd90c56edf5c9e4100c313370a02b0047371b36fad446e2b7d2b690f1b"
+    },
+    {
+      "blob": "4c09a5d6bb1469627e2068c485413bd949a21648",
+      "category": "source",
+      "lane": "rsa",
+      "origin_relative_path": "sagrep_core.rsa",
+      "relative_path": "rsa/sagrep_core.rsa",
+      "sha256": "e5e9d75b69e8d641cd8e6d0c56798a1c5b39d3bb0b0dc079cd23c6e89d83a60d"
+    },
+    {
+      "blob": "128f55f935ab7f41998c64c05a30d68757ff6d9b",
+      "category": "source",
+      "lane": "rsa",
+      "origin_relative_path": "sagrep.sla",
+      "relative_path": "rsa/sagrep.sla",
+      "sha256": "7cba4b92e44e6984cbf3ccdab839fab02587b7e7d1afbbd11d6613d598a1dfc9"
+    },
+    {
+      "blob": "a88c5756894eb7960143615d6a323b61fac6f5b2",
+      "category": "source",
+      "lane": "rsa",
+      "origin_relative_path": "sagrep_core.sla",
+      "relative_path": "rsa/sagrep_core.sla",
+      "sha256": "79414b26a885c67486e7fd3c2cd098793fff8bf1be25fe6b117c92dacd74dfb6"
+    },
+    {
+      "blob": "c23fb15282edb4f2ce58d48276ff71031faecace",
+      "category": "source",
+      "lane": "rsa",
+      "origin_relative_path": "sagrep_core.sa",
+      "relative_path": "rsa/sagrep_core.sa",
+      "sha256": "4461468c052b3bdf326d6696ef686c5066bd5caf298cdc2956db591124e30708"
+    },
+    {
+      "blob": "27e483a32d9eb11b77d400364e749b89cf43f849",
+      "category": "historical",
+      "lane": "rsa",
+      "origin_relative_path": "text.txt",
+      "relative_path": "rsa/historical/text.txt",
+      "sha256": "577ace4bf8c71aaecf5d35d979e5e6c3d1963e4382ba85904b9213e70888f23a"
+    },
+    {
+      "blob": "a686c1bac5911276f78b051aca0e52d0eea7c547",
+      "category": "historical",
+      "lane": "rsa",
+      "origin_relative_path": "build-core-zig.log",
+      "relative_path": "rsa/historical/build-core-zig.log",
+      "sha256": "bbd25439d6a57a83a9823dfa5bf069c332475d7995e413bf5691b100c1f5d929"
+    },
+    {
+      "blob": "5d6aeb67859a8af2490bb12a3b8c72c61a17df42",
+      "category": "historical",
+      "lane": "rsa",
+      "origin_relative_path": "build-core.log",
+      "relative_path": "rsa/historical/build-core.log",
+      "sha256": "44d703699f83910950904915c6b673238d81645b9fddf10552511d2c007e481b"
+    },
+    {
+      "blob": "a08078cabbc8480653760ed1d5c1391064cd0179",
+      "category": "historical",
+      "lane": "rsa",
+      "origin_relative_path": "core-n.out",
+      "relative_path": "rsa/historical/core-n.out",
+      "sha256": "13935fc659f2da689732de7cef28d06a1692ac98a8f05756170043b227795697"
+    },
+    {
+      "blob": "e69de29bb2d1d6434b8b29ae775ad8c2e48c5391",
+      "category": "historical",
+      "lane": "rsa",
+      "origin_relative_path": "core.err",
+      "relative_path": "rsa/historical/core.err",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "blob": "979b319c1523ba66a1345d45268affec267ebf75",
+      "category": "historical",
+      "lane": "rsa",
+      "origin_relative_path": "core.out",
+      "relative_path": "rsa/historical/core.out",
+      "sha256": "ead270c91b8138ec09a1fefbe8057e826a647660e1f1c1350502bba06e9c7612"
+    },
+    {
+      "blob": "a08078cabbc8480653760ed1d5c1391064cd0179",
+      "category": "historical",
+      "lane": "rsa",
+      "origin_relative_path": "grep-n.out",
+      "relative_path": "rsa/historical/grep-n.out",
+      "sha256": "13935fc659f2da689732de7cef28d06a1692ac98a8f05756170043b227795697"
+    },
+    {
+      "blob": "ad667b0a365f4f77d40a020116360e199cbe4d67",
+      "category": "source",
+      "lane": "gsa",
+      "origin_relative_path": "main.go",
+      "relative_path": "gsa/main.go",
+      "sha256": "18dcab5cb2d2106169402274b31b3b3ec6d424fbfc85e821b519e31b93f5e7f4"
+    }
+  ],
+  "host_delta": {
+    "base_blob": "5e9ac854609337639296569dfdffa66beafa2e9d",
+    "base_commit": "b93e32a3fb488011216f23717468a7cd2aa5e595",
+    "format": "git diff --full-index --unified=0; original delta only, not a build-time preprocessor",
+    "path": "tssla/translate.mjs",
+    "sha256": "8496e147e31b1d173e12219c1317061198fd6e45b8bc2d527731ce970b1c2c89",
+    "target_blob": "79bc453ad670d74b8d603faf90c2a46913cc4796"
+  },
+  "licenses": [
+    {
+      "filename": "LICENSE",
+      "lane": "asm",
+      "origin_sha256": "9568a2b155e66ac3e0ba1fd80b52b827b9460e6cf6f233125e7cbca8e206ddc3",
+      "transport_sha256": "9568a2b155e66ac3e0ba1fd80b52b827b9460e6cf6f233125e7cbca8e206ddc3"
+    },
+    {
+      "filename": "NOTICE",
+      "lane": "asm",
+      "origin_sha256": "369b2d06db22fa4bc22b8b44b9b97d967aad744d72143f666876009161a57238",
+      "transport_sha256": "369b2d06db22fa4bc22b8b44b9b97d967aad744d72143f666876009161a57238"
+    },
+    {
+      "filename": "LICENSE",
+      "lane": "tsa",
+      "origin_sha256": "a7d00bfd54525bc694b6e32f64c7ebcf5e6b7ae3657be5cc12767bce74654a47",
+      "transport_sha256": "527adf9d4c760f7367c2aeffed6a89afba8ba40ea1b0efbc8f56496ad30ea9cf"
+    },
+    {
+      "filename": "NOTICE.txt",
+      "lane": "tsa",
+      "origin_sha256": "f5c708b59114507b8b27b48181b6883d106bbca0c1634bbee45b5e344237b66b",
+      "transport_sha256": "be50140d7df427d80727a30ae6a2168f4db21f9569f58f3c09bdf08856893466"
+    }
+  ],
+  "method": "git ls-remote --heads, fetch explicit refs to private scratch, verify commit/tree, compare blobs",
+  "mirror_only": [
+    {
+      "file": "bench15f.log",
+      "lane": "tsa"
+    },
+    {
+      "file": "README.md",
+      "lane": "esa"
+    }
+  ],
+  "snapshot": "2026-12-12T02:55Z",
+  "sources": [
+    {
+      "branch": "xiaohuoji/sagrep-asm-49267",
+      "commit": "a09b0e8e10ccbb6f571c0c23717eb405031373d8",
+      "lane": "asm",
+      "parents": [
+        "ca28dc0f160e1bc2211a0badae6b26ecb5deff2c"
+      ],
+      "path": "demos/sagrep-asm",
+      "repo": "layola13/sci",
+      "subtree": "e714ae5fc75e03f8dc202b0bf75190b77527cc46",
+      "tracked_handoff_count": 14,
+      "tree": "2a49a9e69144c3040ae3b473d891940ce82bf1a2"
+    },
+    {
+      "branch": "kit/esa-grep",
+      "commit": "76b93624303dbadfbfda28f9f2df4b73ca176499",
+      "lane": "esa",
+      "parents": [
+        "fb058a32d577b00ed0da4468dae0a2191d05ecfb"
+      ],
+      "path": "demos/esa-grep",
+      "repo": "layola13/sala",
+      "subtree": "23fd65c2cd89f6f788003a23b69301afb0517216",
+      "tracked_handoff_count": 3,
+      "tree": "ff597884d10824fba5176935eb714d5335937a7c"
+    },
+    {
+      "branch": "sagrep-gsa-xiaohuoche",
+      "commit": "009abc1344e6cc76ff819a2b3fbd80e90d66bdaf",
+      "lane": "gsa",
+      "parents": [
+        "fb058a32d577b00ed0da4468dae0a2191d05ecfb"
+      ],
+      "path": "demos/sagrep-gsa-xiaohuoche",
+      "repo": "layola13/sala",
+      "subtree": "1448849eca105141a162782875651968dde43b70",
+      "tracked_handoff_count": 24,
+      "tree": "e2b6e92e125b0ae1164de28b4ba47b432fe414c7"
+    },
+    {
+      "branch": "sagrep-psa-xiaomao-49267",
+      "commit": "7c23e856d79146e2f4e4e5d5beac732d1a09c49d",
+      "lane": "psa",
+      "parents": [
+        "fb058a32d577b00ed0da4468dae0a2191d05ecfb"
+      ],
+      "path": "demos/sagrep-psa-xiaomao",
+      "repo": "layola13/sala",
+      "subtree": "d2da0af0ccb622432a6f1aa43771046c89d7541b",
+      "tracked_handoff_count": 19,
+      "tree": "75493f18122580b0f2762252ea3955361c2266a3"
+    },
+    {
+      "branch": "sagrep-rsa-submit-49267",
+      "commit": "8e81eaa520b5b4d2958c34daa2f9478fc7adb291",
+      "lane": "rsa",
+      "parents": [
+        "fb058a32d577b00ed0da4468dae0a2191d05ecfb"
+      ],
+      "path": "demos/grep-rsa",
+      "repo": "layola13/sala",
+      "subtree": "2fbb0e8a8508481173435a562b26301c9255f07d",
+      "tracked_handoff_count": 71,
+      "tree": "683097c1f5bc0c4d5a42f65bf7b4afe22e4da032"
+    },
+    {
+      "branch": "sagrep-tsa-sunny",
+      "commit": "b2aa645b6060f1922e1a4f9479f16315091ae288",
+      "lane": "tsa",
+      "parents": [
+        "fb058a32d577b00ed0da4468dae0a2191d05ecfb"
+      ],
+      "path": "demos/sagrep-tsa-sunny",
+      "repo": "layola13/sala",
+      "subtree": "a93a39314e593a6862a664d2bcfb58e459e6ab2a",
+      "tracked_handoff_count": 4,
+      "tree": "7c86c9e18604bccfea909636fb10ce6812d0ae63"
+    },
+    {
+      "branch": "xiaohuoji/sagrep-asm-49267",
+      "commit": "68746271dc67833abac27f6df518f27f5acc66fd",
+      "lane": "asm",
+      "parents": [
+        "fb058a32d577b00ed0da4468dae0a2191d05ecfb"
+      ],
+      "path": "demos/asm",
+      "repo": "layola13/sala",
+      "subtree": "e714ae5fc75e03f8dc202b0bf75190b77527cc46",
+      "tracked_handoff_count": 14,
+      "tree": "640219184e66dca0ed00dde086b3051658118cb1"
+    },
+    {
+      "additional_file": {
+        "blob": "79bc453ad670d74b8d603faf90c2a46913cc4796",
+        "mode": "100644",
+        "path": "tssla/translate.mjs",
+        "sha256": "96a0a2ab408c7e419269713ed7796d0aa614da55b127d97cde136a42fd6df633",
+        "size": 928254
+      },
+      "branch": "task-host-io",
+      "commit": "bd987169b29f4638a7fd64dcaa9386036433fbd8",
+      "lane": "tsa",
+      "parents": [
+        "b93e32a3fb488011216f23717468a7cd2aa5e595"
+      ],
+      "path": "tssla/tests/host-io",
+      "repo": "layola13/tsgosa",
+      "subtree": "1ba4c25ab7aec4857cc9178cdbcdbdd6de45b919",
+      "tracked_handoff_count": 3,
+      "tree": "88fa729795f45bce155e29cddcb485a41a4b0b10"
+    },
+    {
+      "branch": "sagrep-psa-xiaomao-49267",
+      "commit": "18af5dc368ab75abbc2b12c36b83c890ecf1342e",
+      "lane": "psa",
+      "parents": [
+        "c86dadee75800296a1f14c1efb0fbbd22c9bd952"
+      ],
+      "path": "sagrep-psa-xiaomao",
+      "repo": "layola13/sapy",
+      "subtree": "d2da0af0ccb622432a6f1aa43771046c89d7541b",
+      "tracked_handoff_count": 19,
+      "tree": "a8a60753076efced2c5cc85fce916edfefe858b5"
+    },
+    {
+      "branch": "kit/sagrep",
+      "commit": "513b63f8fb53cb13f92ccdae9440b446c0fdb9d1",
+      "lane": "esa",
+      "parents": [
+        "4761db57355c5e76b4bb8617ff7a8b60d240f6c8"
+      ],
+      "path": "sagrep",
+      "repo": "layola13/esa",
+      "subtree": "12c9e306aa472659bfc560c0e1ba2dc622e8c225",
+      "tracked_handoff_count": 2,
+      "tree": "aa63aa2052f7b0f5defb8208c0e9c7a7e94049bc"
+    },
+    {
+      "branch": "sagrep-rsa-submit-49267",
+      "commit": "db4baf0ee3c86df99e863fd3347c369f9a062603",
+      "lane": "rsa",
+      "parents": [
+        "d4f72c89c7f15b487de69ec12dc249177153ad04"
+      ],
+      "path": "examples/sagrep-rsa",
+      "repo": "layola13/sarust",
+      "subtree": "2fbb0e8a8508481173435a562b26301c9255f07d",
+      "tracked_handoff_count": 71,
+      "tree": "364abebae6de95780dd91b33a6e6cb7d6c3f1747"
+    },
+    {
+      "branch": "sagrep-gsa-xiaohuoche",
+      "commit": "2356bebc90224c3df8c03f9c98e3d12cab3a8234",
+      "lane": "gsa",
+      "parents": [
+        "081ee649539eef199775940e5d6e9dba56656518"
+      ],
+      "path": "demos/sagrep-gsa-xiaohuoche",
+      "repo": "layola13/gosa",
+      "subtree": "1448849eca105141a162782875651968dde43b70",
+      "tracked_handoff_count": 24,
+      "tree": "3220af3f2b32ae419dda023166ecc0a32d81f4e5"
+    }
+  ]
+}
