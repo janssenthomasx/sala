@@ -1,0 +1,273 @@
+{
+  "date_utc": "2026-12-12",
+  "intake": {
+    "repository": "janssenthomasx/sala",
+    "branch": "xiaowan-sagrep-20261212",
+    "commit": "f784ec9b12461b1905eacf3cd4e8c4fe8f51c563",
+    "tree": "6608717891f2ac81e924c48f2e32d7dca5465dcc",
+    "intake_subtree": "3809c44da7ac52f1f56e06e6967e8efe60aaa1c9",
+    "handoff_sha256": "5fad4dcf3143f9e1c946bc652e10f5294424ca19bf3c3edfb94b330d43950ef0"
+  },
+  "published": {
+    "tsa": {
+      "repository": "janssenthomasx/tsgosa",
+      "branch": "xiaowan-sagrep-tsa-20261212",
+      "commit": "cd9c68523d6b16a4ba9478aa1d940a1325371a22",
+      "tree": "71a169d4e86ba09a0daeb0e7bb503da5fd1008fe",
+      "result": "tssla/tests/host-io/RESULT.md",
+      "result_sha256": "d3f4d63a08710e954de0369adcbcc0492a3c296bc1749e84d8ecbfc878c00df3",
+      "scope": "SA native CLI; single-host correctness only; opt-in host I/O is not a sandbox",
+      "binary_sha256": "6db190490110cc841f52809bed9aeefa1271ee0e2eac2b8dfa270ce0e9df1563",
+      "gates": {
+        "base": {
+          "passed": 13,
+          "total": 13,
+          "record_sha256": "3b0e5120f433f432c8ef8f4c49c2d5d89d82c07f52435cb2f099315a64a234af"
+        },
+        "argv": {
+          "passed": 13,
+          "total": 13,
+          "record_sha256": "e2f8d683b4411ebf1e968aaf3c295f98018e302f0b27f6a226a2fccb1f9c0e65"
+        },
+        "mini": {
+          "passed": 13,
+          "total": 13,
+          "record_sha256": "fcaea524eac3aefec8422a9ee63085ac4d572eaa77005bbf300218734465095e"
+        }
+      },
+      "correctness": {
+        "spec_commit": "fb058a32d577b00ed0da4468dae0a2191d05ecfb",
+        "verify_py_sha256": "bab22ba95e8ddf3dc6133e541e51c927b033147d61869af1d151c78dde2d6686",
+        "sci_commit": "20e6e650cde5887386c30d4912c1caec206a98fb",
+        "sci_src_tree": "0e3bf2dd9289f1327a13931f0d4ef18230989b6e",
+        "result": "pass",
+        "processes_by_tool": {
+          "grep": 38,
+          "tsa": 46,
+          "rg": 17
+        },
+        "record_sha256": "91f99b3c5b43419c3be7898027b0efff6e4a5344a01bd25aa2dc4dc30333467e"
+      },
+      "default_emit_controls": 7
+    },
+    "esa": {
+      "repository": "janssenthomasx/esa",
+      "branch": "xiaowan-sagrep-esa-20261212",
+      "commit": "6c291b0fbdbe4f97638f290def6516e5e87313ed",
+      "tree": "01f366b231127c70da5c868b01073ce85c1c7817",
+      "result": "harness/probes/sagrep-head/RESULT.md",
+      "result_sha256": "3011acdfa777457ce22704a7ddc4b7b62ff3e0aadb122d3455ef251e97e472af",
+      "scope": "search core, no CLI",
+      "core2_baseline": 20,
+      "core2_otp_and_fixed": 2,
+      "native_equal_to_otp": [
+        "core2",
+        "head_distinct",
+        "head_effect",
+        "head_guard",
+        "head_overlap",
+        "head_pairs"
+      ],
+      "separate_sa_tests": 6,
+      "explicit_boundaries": 6,
+      "io_refusals": 5
+    },
+    "rsa": {
+      "repository": "janssenthomasx/sarust",
+      "branch": "xiaowan-sagrep-rsa-20261212",
+      "commit": "f65eb67b8e1ae52c881f4e690a84441e1dc21a1d",
+      "tree": "2ca62dc79754a2768d4ea7e5d00d79d5dbc7d75b",
+      "result": "rust2asm/tests/sagrep/RESULT.md",
+      "result_sha256": "bda1937620a7243a1d3ad3297a160064f6df7c47306a40806ed8ad91c0611ff1",
+      "scope": "direct chars() item as i32; no CLI",
+      "sample_names": [
+        "mini",
+        "display",
+        "projection",
+        "collision",
+        "scope",
+        "classify"
+      ],
+      "native_vs_rustc_of_six": {
+        "p42-zig": 1,
+        "p42-rust": 1,
+        "fix-zig": 5,
+        "fix-rust": 6
+      },
+      "one_common_sa_backend": true,
+      "remaining": {
+        "classify_on_zig": "SLA build CodegenError",
+        "full_application_on_fork": "emit: unresolved std::io::read_to_string",
+        "separate_submission_diagnostic_only": "SLA check: match cases have mismatched types"
+      }
+    }
+  },
+  "held": {
+    "asm": {
+      "state": "blocked, no CLI",
+      "scope": "original inputs, text SLA to LLVM only; no generated edits, no ASM execution",
+      "input_sa_sha256": "60c2ee6f9e2a171feed5ad7a55681c64eb184ca5a4408ee6be7b57a62040823e",
+      "compiler_commits": {
+        "sla": "c6e85c54a22096586e498c34569512822b160314",
+        "sa": "20e6e650cde5887386c30d4912c1caec206a98fb"
+      },
+      "required_symbols": [
+        "sla__sagrep_run",
+        "sla__scan_file",
+        "sla__scan_span"
+      ],
+      "pub_fn_same_sa": true,
+      "extern_c_preserved_names": true,
+      "exported_required_symbols": 0,
+      "llvm_object_rc": 0,
+      "platform_c_link_rc": 1
+    },
+    "gsa": {
+      "repository": "janssenthomasx/gosa",
+      "state": "local only; no published branch",
+      "scope": "Go source only",
+      "passed_of_13": {
+        "base": 13,
+        "argv": 13,
+        "mini": 9
+      },
+      "mini_failed": [
+        "sagrep/recursive",
+        "sagrep/small",
+        "sagrep/list",
+        "sagrep/files"
+      ],
+      "first_stop": "gosla emit, both drivers: main.go:91:6, error interface comparison; no SLA"
+    },
+    "psa": {
+      "repository": "janssenthomasx/sapy",
+      "state": "local only; no published branch",
+      "scope": "held; no native pass",
+      "original_main": 11490,
+      "default_limit": 10000,
+      "isolated_main_counts": [
+        8146,
+        8062
+      ],
+      "outcome": "both app-only trials built, then stopped on abnormal exit; no rerun"
+    }
+  },
+  "cli_policy": {
+    "scope": "CLI base and argv controls, not timing. GNU grep 3.11 -F versus sala-compatible TSA. Operands omit the GNU driver prefix.",
+    "cases": {
+      "empty_file": {
+        "operands": [
+          "needle",
+          "empty"
+        ],
+        "gnu": {
+          "rc": 1,
+          "stdout_bytes": 0,
+          "stderr_bytes": 0
+        },
+        "tsa": {
+          "rc": 1,
+          "stdout_bytes": 0,
+          "stderr_bytes": 0
+        }
+      },
+      "empty_pattern": {
+        "operands": [
+          "",
+          "text"
+        ],
+        "gnu": {
+          "rc": 0,
+          "stdout_bytes": 48,
+          "stderr_bytes": 0
+        },
+        "tsa": {
+          "rc": 2,
+          "stdout_bytes": 0,
+          "stderr_bytes": 22
+        }
+      },
+      "no_match": {
+        "operands": [
+          "missing",
+          "text"
+        ],
+        "gnu": {
+          "rc": 1,
+          "stdout_bytes": 0,
+          "stderr_bytes": 0
+        },
+        "tsa": {
+          "rc": 1,
+          "stdout_bytes": 0,
+          "stderr_bytes": 0
+        }
+      },
+      "empty_after_barrier": {
+        "operands": [
+          "-F",
+          "--",
+          "",
+          "text"
+        ],
+        "gnu": {
+          "rc": 0,
+          "stdout_bytes": 48,
+          "stderr_bytes": 0
+        },
+        "tsa": {
+          "rc": 2,
+          "stdout_bytes": 0,
+          "stderr_bytes": 22
+        }
+      },
+      "missing_pattern": {
+        "operands": [],
+        "gnu": {
+          "rc": 2,
+          "stdout_bytes": 0,
+          "stderr_bytes": 83
+        },
+        "tsa": {
+          "rc": 2,
+          "stdout_bytes": 0,
+          "stderr_bytes": 62
+        }
+      }
+    }
+  },
+  "performance": {
+    "state": "not run; no ranking",
+    "bgrep_version_windows": [
+      "0.1.5",
+      "0.1.7"
+    ],
+    "required_independent_hosts": 2,
+    "planned_cores_per_host": 8,
+    "timed_runs_per_cell_per_tool": 15,
+    "max_median_candidate_over_bgrep_ratio_each_cell": 0.98,
+    "cells": [
+      "100MB low",
+      "100MB high",
+      "100MB high -c",
+      "100MB high -i",
+      "SCI -r",
+      "5000 small -r",
+      "SCI -l",
+      "SCI --files"
+    ],
+    "storage_plan": {
+      "basis": "Two immutable 100 MB inputs, unlike the verifier single rewritable slot. File-only planning; excludes directories, logs and build outputs. No performance files were created.",
+      "sci_regular_files": 525,
+      "sci_regular_bytes": 9937088,
+      "symlinks_excluded": 1,
+      "small_files": 5000,
+      "small_bytes": 4433000,
+      "regular_files": 5527,
+      "logical_bytes": 214370088,
+      "estimated_file_bytes_4KiB_blocks": 231497728,
+      "extra_if_sci_present_bytes_4KiB_blocks": 220487680,
+      "suggested_free_MiB_per_host": 512
+    }
+  }
+}
